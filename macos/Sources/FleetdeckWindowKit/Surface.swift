@@ -95,9 +95,9 @@ private final class Surface {
 
     init(board: WKWebView, container: NSView, name: String, scripts: [String]) {
         configuration = WKWebViewConfiguration()
-        // One process and one store with the board: a surface on a store of its
-        // own would have a localStorage of its own, and the theme would split.
-        configuration.processPool = board.configuration.processPool
+        // One store with the board: a surface on a store of its own would have a
+        // localStorage of its own, and the theme would split. (Process pools have
+        // had no effect since macOS 12, so there is none to share.)
         configuration.websiteDataStore = board.configuration.websiteDataStore
         // What Board.swift turns on for the board: paste into a terminal needs them.
         for key in ["fullScreenEnabled", "javaScriptCanAccessClipboard", "DOMPasteAllowed"] {
@@ -243,13 +243,6 @@ public func testDrawsBackground(_ pointer: UnsafeMutableRawPointer) -> Int32 {
     }
 }
 
-@_cdecl("fd_test_shares_pool")
-public func testSharesPool(_ pointer: UnsafeMutableRawPointer, _ board: UnsafeMutableRawPointer) -> Int32 {
-    nonisolated(unsafe) let pointer = pointer, board = board
-    return MainActor.assumeIsolated {
-        surface(pointer).webView.configuration.processPool === object(board, as: WKWebView.self).configuration.processPool ? 1 : 0
-    }
-}
 
 @_cdecl("fd_test_shares_store")
 public func testSharesStore(_ pointer: UnsafeMutableRawPointer, _ board: UnsafeMutableRawPointer) -> Int32 {

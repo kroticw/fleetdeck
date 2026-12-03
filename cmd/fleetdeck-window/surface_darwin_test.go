@@ -17,8 +17,8 @@ func TestASurfaceIsATransparentWebViewSharingTheBoardsProcess(t *testing.T) {
 	if r.drawsBackground {
 		t.Fatal("a surface web view must not paint a background over the glass")
 	}
-	if !r.sharesPool || !r.sharesStore {
-		t.Fatalf("pool shared = %v, store shared = %v: a surface on its own store splits localStorage", r.sharesPool, r.sharesStore)
+	if !r.sharesStore {
+		t.Fatal("the store is not shared: a surface on its own store splits localStorage")
 	}
 	if r.userScripts != 2 {
 		t.Fatalf("user scripts = %d, want the host script and the page load script", r.userScripts)
