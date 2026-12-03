@@ -5,6 +5,8 @@ let package = Package(
     name: "Fleetdeck",
     platforms: [.macOS(.v26)],
     products: [
+        // The window's AppKit layer, linked into cmd/fleetdeck-window through cgo.
+        .library(name: "FleetdeckWindowKit", type: .static, targets: ["FleetdeckWindowKit"]),
         .executable(name: "fleetdeck-spike", targets: ["FleetdeckSpike"]),
     ],
     dependencies: [
@@ -12,6 +14,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "FleetdeckCore"),
+        .target(name: "FleetdeckWindowKit"),
         .executableTarget(
             name: "FleetdeckSpike",
             dependencies: ["FleetdeckCore", "SwiftTerm"]
