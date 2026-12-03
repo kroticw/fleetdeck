@@ -74,6 +74,7 @@ final class TerminalBridge: TerminalViewDelegate {
         }
         let socket = URLSession.shared.webSocketTask(
             with: TerminalProtocol.ptyURL(port: port, short: short, geometry: geometry))
+        socket.maximumMessageSize = TerminalProtocol.maxMessageBytes
         self.socket = socket
         gate = ResizeGate(attachedAt: geometry)
         socket.resume()

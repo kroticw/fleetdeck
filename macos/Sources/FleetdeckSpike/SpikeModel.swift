@@ -2,54 +2,30 @@ import FleetdeckCore
 import Foundation
 import Observation
 
-/// Starts the panel as this process's child and waits until it answers.
+/// Connects to a panel that is already running.
+///
+/// The spike never starts a panel of its own: a panel started on the operator's
+/// config adopts the Claude Code daemon the installed panel recorded and stops
+/// it on exit, taking every background session down with it, and two panels on
+/// one config file lose each other's changes. Owning the panel is phase 1's job.
 @MainActor @Observable
 final class SpikeModel {
-    private(set) var status = "starting the panel…"
+    private(set) var status = "looking for the panel…"
     private(set) var port: Int?
     let feed = SnapshotFeed()
-    private var panel: Process?
 
     func start() async {
-        let env = ProcessInfo.processInfo.environment
-        let port = env["FLEETDECK_SPIKE_PORT"].flatMap(Int.init) ?? 7779
-        guard let binary = env["FLEETDECK_PANEL_BIN"] else {
-            status = "set FLEETDECK_PANEL_BIN to the fleetdeck panel binary"
-            return
-        }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: binary)
-        process.arguments = Panel.arguments(ownerPID: getpid(), port: port)
-        do {
-            try process.run()
-        } catch {
-            status = "the panel did not start: \(error.localizedDescription)"
-            return
-        }
-        panel = process
-        guard await answers(port: port, within: .seconds(15)) else {
-            status = "the panel on port \(port) did not answer within 15 s"
+        let port = ProcessInfo.processInfo.environment["FLEETDECK_PANEL_PORT"].flatMap(Int.init) ?? 7777
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/snapshot")!)
+        request.timeoutInterval = 5
+        guard let (_, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200 else {
+            status = "no panel answers on port \(port): open fleetdeck first, or set FLEETDECK_PANEL_PORT"
             return
         }
         self.port = port
         status = "pick a session"
         feed.connect(port: port)
-    }
-
-    private func answers(port: Int, within limit: Duration) async -> Bool {
-        let url = URL(string: "http://127.0.0.1:\(port)/api/snapshot")!
-        let deadline = ContinuousClock.now + limit
-        while ContinuousClock.now < deadline {
-            if panel?.isRunning == false { return false }
-            var request = URLRequest(url: url)
-            request.timeoutInterval = 2
-            if let (_, response) = try? await URLSession.shared.data(for: request),
-               (response as? HTTPURLResponse)?.statusCode == 200 {
-                return true
-            }
-            try? await Task.sleep(for: .milliseconds(200))
-        }
-        return false
     }
 }
 
@@ -73,6 +49,7 @@ final class SnapshotFeed {
     private func run(url: URL) async {
         while !Task.isCancelled {
             let socket = URLSession.shared.webSocketTask(with: url)
+            socket.maximumMessageSize = TerminalProtocol.maxMessageBytes
             socket.resume()
             do {
                 while true {

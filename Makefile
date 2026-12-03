@@ -125,14 +125,14 @@ build:
 		go build -ldflags "$(LDFLAGS)" -o $(BINDIR)/$$b ./cmd/$$b || exit 1; \
 	done
 
-# native-spike builds phase 0 of the native client (macos/): the panel binary it
-# starts as its own child, and the SwiftUI app with the SwiftTerm terminal. It is
-# not opened here: it attaches to real sessions, so the operator runs it.
-SPIKE_PORT ?= 7779
+# native-spike builds phase 0 of the native client (macos/): a SwiftUI app with a
+# SwiftTerm terminal over a panel that is already running (7777 by default). It
+# starts no panel of its own, and is not opened here: it attaches to real
+# sessions, so the operator runs it.
+SPIKE_PANEL_PORT ?= 7777
 native-spike:
-	go build -ldflags "$(LDFLAGS)" -o $(BINDIR)/fleetdeck ./cmd/fleetdeck
 	swift build --package-path macos -c release
-	@echo "run: FLEETDECK_PANEL_BIN=$(abspath $(BINDIR))/fleetdeck FLEETDECK_SPIKE_PORT=$(SPIKE_PORT) $$(swift build --package-path macos -c release --show-bin-path)/fleetdeck-spike"
+	@echo "run: FLEETDECK_PANEL_PORT=$(SPIKE_PANEL_PORT) $$(swift build --package-path macos -c release --show-bin-path)/fleetdeck-spike"
 
 # test-native runs the native client's Swift tests.
 test-native:

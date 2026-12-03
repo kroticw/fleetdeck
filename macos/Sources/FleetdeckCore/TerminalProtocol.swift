@@ -31,6 +31,11 @@ public struct ResizeGate: Sendable {
 
 /// The frames of GET /api/sessions/{id}/pty (internal/server/pty.go).
 public enum TerminalProtocol {
+    /// URLSession's WebSocket refuses messages over 1 MB by default; the
+    /// snapshot alone was 3.4 MB on 2026-12-03, and a paste is bounded only by
+    /// the panel's body limit.
+    public static let maxMessageBytes = 64 << 20
+
     public enum Control: Equatable, Sendable {
         case ready(writable: Bool)
         case error(String)
