@@ -853,6 +853,20 @@ body {
   background: var(--neutral-soft);
 }
 
+/* Reordering by dragging: what is held fades, and a line in the accent shows
+   where it will land, above or below the item under the pointer. */
+.dragging {
+  opacity: 0.45;
+}
+
+.drop-before {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+.drop-after {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
 .repo-group-name {
   min-width: 0;
   overflow: hidden;
