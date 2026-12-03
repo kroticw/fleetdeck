@@ -83,9 +83,19 @@ func TestCollectFillsEachSessionsRepo(t *testing.T) {
 			`{"short":"card0001","state":"working","cwd":"`+filepath.Join(home, "work/infra")+`"},`+
 			`{"short":"home0001","state":"working","cwd":"`+home+`"}`)
 
-	for short, want := range map[string]string{"wtwt0001": "vpn/ksh-client", "card0001": "x/y", "home0001": ""} {
+	// The card's x/y does not exist in this home: a repo a card names that is
+	// not on disk (a project since moved) says nothing about where the session
+	// works, so its working directory decides.
+	for short, want := range map[string]string{"wtwt0001": "vpn/ksh-client", "card0001": "work/infra", "home0001": ""} {
 		if got := sessionByShort(t, snap, short).Repo; got != want {
 			t.Errorf("%s: repo = %q, want %q", short, got, want)
 		}
+	}
+
+	mkdirs(t, home, "x/y")
+	snap = collectWith(t, boardWith(t, "card0001"),
+		`{"short":"card0001","state":"working","cwd":"`+filepath.Join(home, "work/infra")+`"}`)
+	if got := sessionByShort(t, snap, "card0001").Repo; got != "x/y" {
+		t.Errorf("a card's repo that exists wins over the working directory: got %q", got)
 	}
 }

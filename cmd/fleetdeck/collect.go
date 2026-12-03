@@ -658,9 +658,16 @@ func (c *Collector) Collect(ctx context.Context) state.Snapshot {
 		if entries[i].silentFor > 0 {
 			snap.Sessions[i].SilentFor = entries[i].silentFor
 		}
-		// The card's repo, when Link found one, is the operator's word. Without
-		// it the session works in the worktree its record says it entered, which
-		// the daemon's cwd never follows, and failing that where it started.
+		// The card's repo, when Link found one, is the operator's word — unless
+		// it names nothing on disk, as a card written before its project moved
+		// does. Without it the session works in the worktree its record says it
+		// entered, which the daemon's cwd never follows, and failing that where
+		// it started.
+		if r := snap.Sessions[i].Repo; r != "" {
+			if info, err := os.Stat(filepath.Join(homeDir, r)); err != nil || !info.IsDir() {
+				snap.Sessions[i].Repo = ""
+			}
+		}
 		if snap.Sessions[i].Repo == "" {
 			dir := worktrees[snap.Sessions[i].Short]
 			if dir == "" {
