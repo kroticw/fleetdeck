@@ -189,9 +189,17 @@ function lookSection(page) {
     { value: "", label: t("set_term_bg_theme") },
     { value: "dark", label: t("set_term_bg_dark") },
   ];
+  // Each language is named in itself, so it can be found by someone who
+  // cannot read the one on screen.
+  const languages = [
+    { value: "", label: t("set_language_auto") },
+    { value: "en", label: "English" },
+    { value: "ru", label: "Русский" },
+  ];
   return `<h1 id="settings-look" class="set-h1 spaced">${h(t("set_nav_look"))}</h1>
 <section class="set-card set-list">
 <div class="set-row"><div class="set-titles"><h2>${h(t("set_theme"))}</h2><span class="set-muted">${h(t("set_theme_hint"))}</span></div>${segmented("ui.theme", t("set_theme"), themes, v["ui.theme"])}</div>
+<div class="set-row"><div class="set-titles"><h2>${h(t("set_language"))}</h2><span class="set-muted">${h(t("set_language_hint"))}</span></div>${segmented("ui.language", t("set_language"), languages, v["ui.language"] ?? "")}</div>
 <div class="set-row set-row-stack"><div class="set-titles"><h2>${h(t("set_accent"))}</h2><span class="set-muted">${h(t("set_accent_hint"))}</span></div><div class="set-swatches" role="radiogroup" aria-label="${h(t("set_accent"))}">${swatches}</div></div>
 <div class="set-row last"><div class="set-titles"><h2>${h(t("set_glass"))}</h2><span class="set-muted">${h(t("set_glass_hint"))}</span></div>${segmented("ui.glass", t("set_glass"), glasses, v["ui.glass"] ?? "")}</div>
 </section>

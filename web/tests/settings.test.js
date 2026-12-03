@@ -124,6 +124,13 @@ test("settings: a section asked for before the values load is the one drawn", as
   assert.match(root.innerHTML, /class="set-nav-link on" data-section="panel"/);
 });
 
+test("settings: the language is chosen among the system's, English and Russian", () => {
+  const html = settingsHTML(page({ "ui.language": "ru" }));
+  assert.match(html, /aria-checked="false" data-key="ui.language" data-value="" data-kind="string"/);
+  assert.match(html, /aria-checked="false" data-key="ui.language" data-value="en"[^>]*>English</);
+  assert.match(html, /aria-checked="true" data-key="ui.language" data-value="ru"[^>]*>Русский</);
+});
+
 test("settings: each model's subscription label is a field beside the limits switch", () => {
   const html = settingsHTML(page({ "usage.labels.claude": "подписка Max", "usage.labels.codex": "" }));
   assert.match(html, /data-key="usage.labels.claude" value="подписка Max"/);

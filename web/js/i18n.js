@@ -284,6 +284,9 @@ const en = {
   accent_violet: "Violet",
   accent_rose: "Rose",
   accent_graphite: "Graphite",
+  set_language: "Language",
+  set_language_hint: "The interface's language. Every open window reloads into it.",
+  set_language_auto: "System",
   set_glass: "Glass",
   set_glass_hint: "“Opaque” is for when glass gets in the way of reading; it turns on by itself when the system reduces transparency.",
   set_glass_full: "Full",
@@ -890,6 +893,9 @@ const ru = {
   accent_violet: "Фиалка",
   accent_rose: "Роза",
   accent_graphite: "Графит",
+  set_language: "Язык",
+  set_language_hint: "Язык интерфейса. Все открытые окна перезагрузятся на нём.",
+  set_language_auto: "Как в системе",
   set_glass: "Стекло",
   set_glass_hint: "«Без прозрачности» — когда стекло мешает читать; включается само, если в системе включено «Уменьшить прозрачность».",
   set_glass_full: "Полное",
@@ -1230,7 +1236,42 @@ const ru = {
 // The language the page speaks, as a code the panel understands: what the
 // orchestrator wizard asks the working order in, so the session reads it in the
 // same language the person read the wizard in.
-export const langCode = (navigator.language || "en").toLowerCase().startsWith("ru") ? "ru" : "en";
+//
+// The settings may choose it (ui.language); the choice is kept by the browser,
+// so a page opens in it before its first snapshot. Without one the system's
+// language decides. The words are taken once, at load: a page that has to
+// speak another language reloads (followLanguage).
+const LANGUAGE_KEY = "fleetdeck-language";
+const LANGUAGES = new Set(["en", "ru"]);
+
+function storedLanguage() {
+  try {
+    const kept = globalThis.localStorage?.getItem(LANGUAGE_KEY) ?? "";
+    return LANGUAGES.has(kept) ? kept : "";
+  } catch {
+    return "";
+  }
+}
+
+const loadedChoice = storedLanguage();
+
+export const langCode = loadedChoice || ((navigator.language || "en").toLowerCase().startsWith("ru") ? "ru" : "en");
+
+// followLanguage is a snapshot's ui.language reaching the page: a choice other
+// than the one the page loaded with is kept and the page reloads into it. Each
+// web view follows on its own snapshot, so every one of them changes.
+export function followLanguage(choice, reload = () => globalThis.location?.reload()) {
+  const next = LANGUAGES.has(choice) ? choice : "";
+  if ((choice ?? "") !== next || next === loadedChoice) return;
+  try {
+    if (next) globalThis.localStorage?.setItem(LANGUAGE_KEY, next);
+    else globalThis.localStorage?.removeItem(LANGUAGE_KEY);
+  } catch {
+    // Without storage the page cannot open in the choice; reloading would loop.
+    return;
+  }
+  reload();
+}
 
 const lang = langCode === "ru" ? ru : en;
 

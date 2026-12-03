@@ -21,7 +21,7 @@ import { renderSession } from "./session.js";
 import { renderBuildBanner, pageStorage, rememberOpenSession, takeOpenSession } from "./buildcheck.js";
 import { rememberFleet, switchFleet, fleetEntries } from "./fleet.js";
 import { isWaiting } from "./needs.js";
-import { t } from "./i18n.js";
+import { t, followLanguage } from "./i18n.js";
 import { readHost, callHost } from "./host.js";
 import { regionsFor, layoutReport } from "./surfaces.js";
 import { wireHostActions } from "./hostactions.js";
@@ -305,9 +305,12 @@ function followLook(theme, fontSize, look) {
 function followSettings(page) {
   const v = page.values;
   followLook(v["ui.theme"], v["ui.terminal_font_size"], { accent: v["ui.accent"], glass: v["ui.glass"], terminalBackground: v["ui.terminal_background"] });
+  followLanguage(v["ui.language"] ?? "");
 }
 subscribe((snap) => {
-  if (snap) followLook(snap.theme ?? "", snap.terminalFontSize ?? 0, { accent: snap.accent, glass: snap.glass, terminalBackground: snap.terminalBackground });
+  if (!snap) return;
+  followLook(snap.theme ?? "", snap.terminalFontSize ?? 0, { accent: snap.accent, glass: snap.glass, terminalBackground: snap.terminalBackground });
+  followLanguage(snap.language ?? "");
 });
 // A step at a terminal (A−/A+, Cmd+=) is the panel's size: written once the
 // steps stop, so a run of presses is one write.
