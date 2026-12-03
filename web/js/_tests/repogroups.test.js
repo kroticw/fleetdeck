@@ -5,7 +5,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groupByRepo, sessionGroups, goneRowHtml, foldedStripHtml, renderSessions, toggleRepoFold } from "../sessions.js";
+import { groupByRepo, sessionGroups, foldedStripHtml, renderSessions, toggleRepoFold } from "../sessions.js";
 import { installDOM, settle } from "../../tests/fake-dom.js";
 
 globalThis.navigator ??= { language: "en" };
@@ -27,11 +27,30 @@ test("groups are ordered by repository, with the sessions in none last", () => {
   assert.deepEqual(groups[1].sessions.map((s) => s.short), ["a", "d"], "the given order holds inside a group");
 });
 
-test("a stopped row names its repository", () => {
-  const html = goneRowHtml({ short: "aa11", name: "n", lifecycle: "stopped", repo: "vpn/ksh-client" });
-  assert.match(html, /class="srepo"[^>]*>vpn\/ksh-client</);
-  assert.ok(!goneRowHtml({ short: "bb22", name: "n", lifecycle: "stopped" }).includes("srepo"),
-    "no repository is no chip, not an empty one");
+test("a stopped session sits in its repository, below the running ones, and folds away with it", async () => {
+  const snap = {
+    sessions: [
+      { short: "aa11", name: "running", lifecycle: "live", state: "working", needs: "", repo: "vpn/ksh-client" },
+      { short: "bb22", name: "stopped", lifecycle: "stopped", repo: "vpn/ksh-client" },
+      { short: "cc33", name: "stopped elsewhere", lifecycle: "stopped", repo: "homelab/infra" },
+    ],
+  };
+  let { root, dom } = await list(snap);
+  let html = root.innerHTML;
+  const at = (s) => html.indexOf(s);
+  assert.ok(at('data-repo="vpn/ksh-client"') < at('data-short="aa11"'));
+  assert.ok(at('data-short="aa11"') < at('class="sgone sgone-stopped" data-short="bb22"'), "stopped below running, in the same group");
+  assert.ok(at('data-repo="homelab/infra"') < at('data-short="cc33"'), "a repository with only stopped sessions has its group");
+  assert.match(html, /data-repo="homelab\/infra"[^>]*>[\s\S]*?<span class="kcount">0<\/span><span class="repo-group-stopped">1 stopped<\/span>/);
+  assert.ok(!html.includes(">Stopped <"), "no separate stopped section");
+  dom.restore();
+
+  const storage = new MemoryStorage();
+  toggleRepoFold("homelab/infra", storage);
+  ({ root, dom } = await list(snap, storage));
+  html = root.innerHTML;
+  assert.ok(!html.includes('data-short="cc33"'), "folding the repository puts its stopped sessions away");
+  dom.restore();
 });
 
 test("the folded strip keeps the groups' order and divides them", () => {

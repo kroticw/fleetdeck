@@ -1003,14 +1003,11 @@ body {
   color: var(--danger);
 }
 
-/* A stopped session's repository, on its meta line. */
-.srepo {
-  font-family: var(--font-mono);
+/* How many of a group's sessions have stopped, quiet beside the running count. */
+.repo-group-stopped {
   font-size: var(--fs-2xs);
-  color: var(--text-muted);
-  background: var(--neutral-soft);
-  border-radius: var(--radius-sm);
-  padding: 1px 6px;
+  font-weight: 400;
+  color: var(--text-faint);
 }
 
 .fleet-group-head {
