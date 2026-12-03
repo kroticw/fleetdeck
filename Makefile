@@ -130,23 +130,13 @@ build: swift-layer
 # looks for it (swift_darwin.go). Universal, because dist cross-builds each
 # architecture and the linker takes the matching slice. Every build of the window,
 # its tests included, needs it first.
-#
-# One architecture a build, joined by lipo: built for both at once, Xcode 26.6's
-# SwiftPM (CI's runner, 2026-12-03) made the product an object file,
-# FleetdeckWindowKit_Module.o, where Swift 6.4's makes libFleetdeckWindowKit.a.
-# Each library is copied as soon as it is built: Swift 6.4 puts both
-# architectures' at the same path.
+# How, and why one architecture at a time with the objects merged: the script.
+# Nothing but the library may sit in SWIFT_LAYER_DIR: go checks every library
+# under a -L directory before it links.
 SWIFT_LAYER_DIR := macos/.build/layer
-SWIFT_LAYER_ARCHES := arm64 x86_64
 swift-layer:
 ifeq ($(shell uname -s),Darwin)
-	@mkdir -p $(SWIFT_LAYER_DIR)
-	@for arch in $(SWIFT_LAYER_ARCHES); do \
-		swift build --package-path macos -c release --product FleetdeckWindowKit --arch $$arch || exit 1; \
-		cp "$$(swift build --package-path macos -c release --arch $$arch --show-bin-path)/libFleetdeckWindowKit.a" \
-			$(SWIFT_LAYER_DIR)/libFleetdeckWindowKit-$$arch.a || exit 1; \
-	done
-	lipo -create -output $(SWIFT_LAYER_DIR)/libFleetdeckWindowKit.a $(foreach arch,$(SWIFT_LAYER_ARCHES),$(SWIFT_LAYER_DIR)/libFleetdeckWindowKit-$(arch).a)
+	scripts/build-swift-layer.sh $(SWIFT_LAYER_DIR)/libFleetdeckWindowKit.a "arm64 x86_64"
 endif
 
 # native-spike builds phase 0 of the native client (macos/): a SwiftUI app with a
