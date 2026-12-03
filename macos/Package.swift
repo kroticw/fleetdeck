@@ -14,7 +14,8 @@ let package = Package(
     ],
     targets: [
         .target(name: "FleetdeckCore"),
-        .target(name: "FleetdeckWindowKit"),
+        .target(name: "FleetdeckGoExports"),
+        .target(name: "FleetdeckWindowKit", dependencies: ["FleetdeckGoExports"]),
         .executableTarget(
             name: "FleetdeckSpike",
             dependencies: ["FleetdeckCore", "SwiftTerm"]
