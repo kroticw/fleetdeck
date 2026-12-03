@@ -59,6 +59,9 @@ jobs:
       - run: govulncheck ./...
       - run: make lint
       - run: make test
+      # The native client's Swift tests (macos/); the package builds only on macOS.
+      - if: runner.os == 'macOS'
+        run: make test-native
       - run: make build
       - run: make verify-ldflags
 
@@ -749,7 +752,10 @@ jobs:
       # window's own tests pass.
       - name: The window's tests on macOS 26
         if: ${{ !cancelled() }}
-        run: go test -count=1 ./cmd/fleetdeck-window/
+        # The window links its Swift layer, which make swift-layer builds first.
+        run: |
+          make swift-layer
+          go test -count=1 ./cmd/fleetdeck-window/
       - name: The runner's transparency and contrast as they were
         if: always()
         run: |
