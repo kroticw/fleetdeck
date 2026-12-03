@@ -5,7 +5,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groupByRepo, sessionGroups, foldedStripHtml, renderSessions, toggleRepoFold } from "../sessions.js";
+import { groupByRepo, sessionGroups, marqueeSeconds, foldedStripHtml, renderSessions, toggleRepoFold } from "../sessions.js";
 import { installDOM, settle } from "../../tests/fake-dom.js";
 
 globalThis.navigator ??= { language: "en" };
@@ -193,4 +193,10 @@ test("folding again opens the group", () => {
   const storage = new MemoryStorage();
   assert.ok(toggleRepoFold("x/y", storage).has("x/y"));
   assert.ok(!toggleRepoFold("x/y", storage).has("x/y"));
+});
+
+test("a longer overflow scrolls for longer, at a reading pace", () => {
+  assert.equal(marqueeSeconds(0), 0, "a name that fits does not move");
+  assert.ok(marqueeSeconds(200) > marqueeSeconds(40));
+  assert.ok(marqueeSeconds(40) >= 2, "even a short scroll has time to be read at both ends");
 });

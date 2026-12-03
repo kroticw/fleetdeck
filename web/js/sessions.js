@@ -169,6 +169,18 @@ const RESUME_ICON = `<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden
 // the + on a domain's head, which adds a repository.
 const DOMAIN_NEW_ICON = `<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.75 4.25h4.5l1.5 1.5h6.5v7.5H1.75z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"></path><path d="M8 7.5v4M6 9.5h4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"></path></svg>`;
 
+// marqueeSeconds is how long a name that overflows its line by shift pixels
+// takes to scroll to its end and back: 40 px a second each way, plus a pause
+// at both ends (fd-marquee's flat stretches) to read what is there.
+export function marqueeSeconds(shift) {
+  if (shift <= 1) return 0;
+  return Math.round(((shift / 40) * 2 + 1.6) * 10) / 10;
+}
+
+// The names that scroll on hover when they do not fit: a session's, a
+// repository's and a domain's.
+const MARQUEE_NAMES = ".sname, .repo-group-name, .domain-group-name";
+
 // How long a click on a session's name waits for a second one before it
 // opens the session: macOS's default double-click interval is about this.
 const DOUBLE_CLICK_MS = 300;
@@ -1178,10 +1190,39 @@ export function renderSessions(
     input.addEventListener("blur", () => finish(true));
   };
 
+  // A name that does not fit scrolls to its end and back while the pointer is
+  // on it, once. The column is rewritten as snapshots arrive, which would
+  // replace the scrolling name mid-way, so snapshots wait until it is done.
+  let marquee = null;
+  const stopMarquee = () => {
+    if (!marquee) return;
+    marquee.classList.remove("marquee");
+    marquee = null;
+    if (editingShort === null && held === null) render(lastSnap, lastConnected);
+  };
+  root.addEventListener("mouseover", (event) => {
+    const name = event.target?.closest?.(MARQUEE_NAMES);
+    if (!name || name === marquee || reducedMotion()) return;
+    stopMarquee();
+    const seconds = marqueeSeconds(name.scrollWidth - name.clientWidth);
+    if (!seconds) return;
+    name.style.setProperty("--marquee-shift", `-${name.scrollWidth - name.clientWidth}px`);
+    name.style.setProperty("--marquee-time", `${seconds}s`);
+    name.classList.add("marquee");
+    marquee = name;
+    name.addEventListener("animationend", stopMarquee, { once: true });
+    // However the animation ends, or if it never does, the column is held no
+    // longer than it lasts.
+    setTimeout(() => { if (marquee === name) stopMarquee(); }, seconds * 1000 + 500);
+  });
+  root.addEventListener("mouseout", (event) => {
+    if (marquee && !marquee.contains(event.relatedTarget)) stopMarquee();
+  });
+
   subscribe((snap, connected) => {
     lastSnap = snap;
     lastConnected = connected;
-    if (editingShort !== null || held !== null) return;
+    if (editingShort !== null || held !== null || marquee) return;
     render(snap, connected);
   });
 

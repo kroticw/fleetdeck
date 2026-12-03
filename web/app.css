@@ -1079,6 +1079,19 @@ body {
   color: var(--text-muted);
 }
 
+/* A name that does not fit its line, under the pointer: it scrolls to its end,
+   rests, and comes back (sessions.js sets the distance and the time). */
+.marquee {
+  text-overflow: clip !important;
+  animation: fd-marquee var(--marquee-time, 4s) ease-in-out 1;
+}
+
+@keyframes fd-marquee {
+  0%, 12% { text-indent: 0; }
+  45%, 62% { text-indent: var(--marquee-shift, 0); }
+  95%, 100% { text-indent: 0; }
+}
+
 .fleet-group-head {
   padding: var(--gap) var(--gap) var(--gap-sm);
   font-size: var(--fs-xs);
@@ -3360,6 +3373,15 @@ button.review-line-add:hover {
     animation: none;
     border-right-color: currentColor;
     opacity: 0.6;
+  }
+
+  /* A long name stays clipped, and a resume in flight stops pulsing. */
+  .marquee {
+    animation: none;
+  }
+
+  .sresume-btn:disabled svg {
+    animation: none;
   }
 }
 
@@ -5981,12 +6003,6 @@ body.is-resizing {
 @keyframes fd-resume-pulse {
   from { opacity: 1; }
   to { opacity: 0.3; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .sresume-btn:disabled svg {
-    animation: none;
-  }
 }
 
 /* Pressed and working. The resume does not answer until the session is up or
