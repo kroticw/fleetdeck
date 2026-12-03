@@ -39,7 +39,7 @@ No cgo, so it is tested on every CI leg. See [window-and-panel.md](window-and-pa
 ## The binaries
 
 - **`cmd/fleetdeck`** — the panel: it assembles every package above into one program, polls the daemon, watches the board, fires the banners the settings leave switched on, and serves the whole view on `127.0.0.1`.
-- **`cmd/fleetdeck-window`** — the native window around the panel, and the app bundle's executable. See [window-and-panel.md](window-and-panel.md).
+- **`cmd/fleetdeck-window`** — the native window around the panel, and the app bundle's executable: its logic is Go, its AppKit layer Swift (`macos/Sources/FleetdeckWindowKit`, linked through cgo behind the `*_darwin.h` headers). See [window-and-panel.md](window-and-panel.md).
 - **`cmd/fleetdeck-status`** — the statusline reporter. Claude Code runs it for every session: it prints the status line and, best effort, forwards the same data to the local panel over HTTP, which has no other way to get it.
 
 ## Dependencies

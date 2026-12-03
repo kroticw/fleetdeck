@@ -4,6 +4,10 @@ This page is for whoever works next on the fleetdeck app, the panel it starts, o
 
 For the live terminal, the window's web view, and the terminal bridge, see [live-terminal.md](live-terminal.md).
 
+## The AppKit layer is Swift
+
+Since 2026-12-03 everything the window draws or asks of AppKit and WebKit is Swift, in `macos/Sources/FleetdeckWindowKit`, linked into `fleetdeck-window` as a static library through cgo (`swift_darwin.go`, built by `make swift-layer`). The C files over the Objective-C runtime and webview_go are gone. The window's logic stays Go: each Swift file implements the C interface of the `*_darwin.h` header the C file used to, under the same function names (`@_cdecl`), so the Go code and its tests did not change. Swift calls back into Go through the `//export` functions declared in `macos/Sources/FleetdeckGoExports`. The rules this page records still hold; where a note below names a C file, the Swift file of the same part now holds that code. The checklist the move was verified against is [native-shell-parity.md](native-shell-parity.md).
+
 ## Who owns the panel
 
 The panel lives exactly as long as the app. That rule was set by the operator on 2026-09-11. Before it, the panel outlived the window by design, and a panel left behind by an earlier window is how a new window came to show an old build.

@@ -4,6 +4,8 @@ What fleetdeck does not do, and what it touches on the machine it runs on.
 
 ## macOS only
 
+The app needs macOS 26 or later: its window is drawn with the system's own glass, which older systems do not have. The panel and the statusline reporter run on older systems on their own.
+
 Two things shell out to macOS tools with no fallback: reading the Anthropic OAuth token from the Keychain, through the `security` command, and showing notification banners, through `osascript`. Neither has a cross-platform equivalent in this codebase.
 
 ## The local daemon only

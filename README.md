@@ -14,7 +14,7 @@ fleetdeck watches the sessions and a markdown kanban board together, on one loca
 
 One panel serves several fleets, switched the way an IDE switches projects.
 
-macOS only, and it talks to the Claude Code daemon on your own machine — see [limitations](docs/en/limitations.md).
+macOS only (the app needs macOS 26 or later), and it talks to the Claude Code daemon on your own machine — see [limitations](docs/en/limitations.md).
 
 ## The app
 
@@ -55,6 +55,8 @@ make lint      # go vet, gofmt -l, golangci-lint run
 ```
 
 `make test` runs the Go tests and, through them, the board's Python tests, so it needs `python3` and fails in words when it is missing. It does not need node: a checkout without node still gets a complete check of everything else. CI runs both.
+
+On macOS the window's AppKit layer is Swift (`macos/`), so building or testing the window needs Xcode with its Swift toolchain; the Makefile builds that layer first. `make test-native` runs its Swift tests.
 
 ## Documentation
 
