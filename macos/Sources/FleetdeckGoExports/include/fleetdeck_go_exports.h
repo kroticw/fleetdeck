@@ -6,5 +6,6 @@
 
 void fleetdeckMenuReload(void);
 void fleetdeckMenuCheckForUpdates(void);
+void fleetdeckWindowChanged(char *kind);
 
 #endif
