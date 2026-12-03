@@ -527,6 +527,7 @@ const en = {
   // --- fleets (web/js/fleet.js, header.js's switcher, sessions.js's groups) ---
   fleet_switch: "fleets",
   fleet_none: "No fleet",
+  repo_none: "No repository",
   fleet_sessions: "sessions",
   fleet_waiting: "waiting",
   // The menu that replaced the row of fleet buttons. It is shown with one
@@ -1089,6 +1090,7 @@ const ru = {
   // --- fleets (web/js/fleet.js, header.js's switcher, sessions.js's groups) ---
   fleet_switch: "флоты",
   fleet_none: "Без флота",
+  repo_none: "Без репозитория",
   fleet_sessions: "сессий",
   fleet_waiting: "ждут ответа",
   fleet_menu: "флот",
