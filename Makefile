@@ -51,7 +51,7 @@ endif
 # is written: LSMinimumSystemVersion in cmd/fleetdeck-window/Info.plist, which is
 # what Finder reads too, so the promise and the build cannot drift apart by an edit.
 # Every binary the app carries is built for it (DARWIN_CGO_ENV below) and the release
-# gates demand it of every slice. Why it is 13.0 is in docs/engineering/release-app.md,
+# gates demand it of the window's slices. Why it is 26.0 is in docs/engineering/release-app.md,
 # "The oldest macOS". Read on darwin only: nothing else builds the app, and plutil is
 # a macOS tool.
 ifeq ($(HOST_GOOS),darwin)

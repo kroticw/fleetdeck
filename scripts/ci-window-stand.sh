@@ -3,7 +3,7 @@
 # ci-window-stand.sh starts the window of one app bundle on a stand and says how far
 # it got: whether the window was loaded and started, whether the panel it started
 # looked for no daemon, and whether the panel's page reported itself loaded. CI's
-# window-on-oldest-macos runs it on a runner and nowhere else: it opens a window, and
+# window-on-macos-26 runs it on a runner and nowhere else: it opens a window, and
 # on a person's machine a window needs a moment they agree to
 # (docs/engineering/window-and-panel.md, "Test stands on a machine with a live fleet").
 #
