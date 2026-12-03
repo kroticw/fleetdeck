@@ -1,7 +1,7 @@
 import AppKit
 
 // The folder chooser and Finder reveal, behind the C interface of
-// cmd/fleetdeck-window/choose_darwin.h. webview_go's UI delegate implements only
+// cmd/fleetdeck-window/choose_darwin.h. The board's UI delegate implements only
 // the file-open panel a page's <input type=file> asks for, and a page cannot ask
 // it for a folder whose path it gets to see.
 

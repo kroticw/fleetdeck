@@ -60,7 +60,7 @@ func fleetdeckMenuCheckForUpdates() {
 }
 
 // installMenu builds the app's menu bar. Call it any time after
-// webview.New() returns -- by then the app has already finished launching
+// newBoard() returns -- by then the app has already finished launching
 // (see main.go's package doc for why that is already true, not assumed).
 //
 // name is the app's name as its menu says it: the app menu, and its Quit

@@ -14,5 +14,7 @@ void fleetdeckSurfaceMessage(char *surface, char *message, char *origin, int mai
 int fleetdeckSurfaceNavigation(char *surface, char *target, int mainFrame);
 void fleetdeckResize(char *side, int phase, double x);
 void fleetdeckCapsulePressed(char *action);
+void fleetdeckBoardMessage(char *message);
+void fleetdeckBoardDispatch(uintptr_t id);
 
 #endif

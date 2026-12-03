@@ -24,7 +24,7 @@ var errBoardOnly = errors.New("binding is the board's only")
 type bridgeHandler func(surface string, args json.RawMessage) (any, error)
 
 // bridge is the one place a binding is defined. The board's web view reaches it
-// through webview_go's Bind, each surface's web view through its own message
+// through its Bind (board_darwin.go), each surface's web view through its own message
 // handler; both land here, so a binding is written once for all three.
 type bridge struct {
 	mu       sync.Mutex

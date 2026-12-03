@@ -77,7 +77,7 @@ private func webProcess(_ webView: WKWebView) -> Int32 {
 /// navigation delegate weakly.
 @MainActor private var boardReporter: NavigationReporter?
 
-/// Sets the reporting delegate on the board's web view, the one webview_go made.
+/// Sets the reporting delegate on the board's web view, the one Board.swift made.
 /// Returns 0, and sets nothing, for a view that is not a WKWebView.
 @_cdecl("fleetdeck_observe_navigation")
 public func observeNavigation(_ view: UnsafeMutableRawPointer?) -> Int32 {

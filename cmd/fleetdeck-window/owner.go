@@ -124,7 +124,7 @@ const startBindingName = "fleetdeckStartPanel"
 // a moment after that first answer, so the page was cut off while it loaded:
 // one window was left white -- the document had come, its styles and scripts
 // had not -- and the next stayed on its "Принимаю пульт" page, the navigation
-// refused before anything arrived. webview_go sets no navigation delegate, so
+// refused before anything arrived. The board had no navigation delegate, so
 // nothing said so. Now the page says it has loaded (pageLoadScript), and until
 // it has, the window asks for it again: when a panel answers again, when WebKit
 // says the navigation failed, and when its wait goes by (navscreen.go).

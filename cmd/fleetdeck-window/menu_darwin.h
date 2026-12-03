@@ -4,7 +4,7 @@
 // fleetdeck_install_menu builds the app's main menu bar -- an App menu with
 // Quit, and an Edit menu with the standard Undo/Redo/Cut/Copy/Paste/Select
 // All set -- and installs it on the already-running NSApplication. Safe to
-// call any time after webview.New() returns: by then the app has already
+// call any time after newBoard() returns: by then the app has already
 // finished launching (see main.go).
 void fleetdeck_install_menu(const char *appName);
 

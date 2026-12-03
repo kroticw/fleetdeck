@@ -10,7 +10,7 @@ import (
 
 // hostScript is the user script each web view gets before its page loads: the
 // host object web/js/host.js reads, and, for a surface, the bindings the board
-// gets from webview_go, carried over the surface's own message handler.
+// gets through its Bind, carried over the surface's own message handler.
 //
 // A binding call posts {id, name, args} to the handler named fleetdeck and
 // waits on a promise; the window answers through host._reply(id, ok, value).

@@ -99,7 +99,7 @@ private final class Surface {
         // own would have a localStorage of its own, and the theme would split.
         configuration.processPool = board.configuration.processPool
         configuration.websiteDataStore = board.configuration.websiteDataStore
-        // What webview_go turns on for the board: paste into a terminal needs them.
+        // What Board.swift turns on for the board: paste into a terminal needs them.
         for key in ["fullScreenEnabled", "javaScriptCanAccessClipboard", "DOMPasteAllowed"] {
             configuration.preferences.setValue(true, forKey: key)
         }

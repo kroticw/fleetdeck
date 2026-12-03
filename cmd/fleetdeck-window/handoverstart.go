@@ -18,7 +18,7 @@ import (
 // takeover used to begin only after the frame, the bindings and codesign.
 //
 // So the takeover runs in a goroutine of its own from main's first moments,
-// while webview.New and the rest of AppKit stay on the main thread, as AppKit
+// while newBoard and the rest of AppKit stay on the main thread, as AppKit
 // requires. Nothing of the takeover up to done waits for the window. What the
 // handover comes to for the window waits for it, in gate: the panel's page
 // asked for at done, and the window closed at a failure. A failure before the
@@ -26,13 +26,13 @@ import (
 // started this one says why, and starts its panel again.
 //
 // LaunchServices: this window starts by exec from the staged path, and its
-// check-in registers that path inside webview.New, before AppKit's
+// check-in registers that path inside newBoard, before AppKit's
 // will-finish-launching (measured, T-117: docs/engineering/window-and-panel.md,
 // on taking the panel over before the window is made). With the takeover ahead
 // of the window, the check-in may come after the takeover has had
 // LaunchServices forget that path, and put it back: on a cold first start
-// webview.New returned 1575 ms into the process. So once the window runs --
-// main opens the gate only after webview.New, so its check-in is behind it --
+// newBoard returned 1575 ms into the process. So once the window runs --
+// main opens the gate only after newBoard, so its check-in is behind it --
 // a takeover that has swapped the bundles has LaunchServices forget the staged
 // path and take the canonical one again. A swap made after that point is
 // followed by the takeover's own reregistering, which then comes after the

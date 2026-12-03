@@ -311,16 +311,16 @@ func TestMainTakesThePanelOverBeforeItMakesTheWindow(t *testing.T) {
 				if !inFuncLit(call.Pos()) {
 					t.Errorf("main calls %s on its own path, at %s", fun.Name, fset.Position(call.Pos()))
 				}
-			}
-		case *ast.SelectorExpr:
-			if x, ok := fun.X.(*ast.Ident); ok && x.Name == "webview" && fun.Sel.Name == "New" && window == token.NoPos {
-				window = call.Pos()
+			case "newBoard":
+				if window == token.NoPos {
+					window = call.Pos()
+				}
 			}
 		}
 		return true
 	})
 	if handover == token.NoPos || window == token.NoPos {
-		t.Fatalf("main.go: startHandover at %v, webview.New at %v; want both on main's own path", fset.Position(handover), fset.Position(window))
+		t.Fatalf("main.go: startHandover at %v, newBoard at %v; want both on main's own path", fset.Position(handover), fset.Position(window))
 	}
 	if handover > window {
 		t.Fatalf("main begins the takeover at %s, after it makes the web view at %s", fset.Position(handover), fset.Position(window))
@@ -328,14 +328,14 @@ func TestMainTakesThePanelOverBeforeItMakesTheWindow(t *testing.T) {
 }
 
 // LaunchServices is told again where the app is only once the window's own
-// check-in is behind it. The check-in is made inside webview.New: measured on
+// check-in is behind it. The check-in is made inside newBoard: measured on
 // a macos-26 runner (the lsprobe workflow of the branch
 // probe/launchservices-staged-registration, runs 37114670018, 37115024901
 // and 37116390160), a window started by exec had
 // its path registered at none of its starts at "started" and at all of them by
-// AppKit's will-finish-launching, which webview.New runs before it returns.
+// AppKit's will-finish-launching, which newBoard runs before it returns.
 // The takeover's reregistering waits for the window gate (startHandover), so
-// main opens the gate only after webview.New.
+// main opens the gate only after newBoard.
 func TestMainOpensTheWindowGateOnlyAfterTheWebViewIsMade(t *testing.T) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "main.go", nil, 0)
@@ -358,21 +358,21 @@ func TestMainOpensTheWindowGateOnlyAfterTheWebViewIsMade(t *testing.T) {
 		if !ok {
 			return true
 		}
+		if ident, ok := call.Fun.(*ast.Ident); ok && ident.Name == "newBoard" && window == token.NoPos {
+			window = call.Pos()
+			return true
+		}
 		fun, ok := call.Fun.(*ast.SelectorExpr)
 		if !ok {
 			return true
 		}
-		x, ok := fun.X.(*ast.Ident)
-		switch {
-		case ok && x.Name == "webview" && fun.Sel.Name == "New" && window == token.NoPos:
-			window = call.Pos()
-		case ok && x.Name == "gate" && fun.Sel.Name == "open":
+		if x, ok := fun.X.(*ast.Ident); ok && x.Name == "gate" && fun.Sel.Name == "open" {
 			opens = append(opens, call.Pos())
 		}
 		return true
 	})
 	if window == token.NoPos || len(opens) == 0 {
-		t.Fatalf("main.go: webview.New at %v, gate.open at %v; want both in main", fset.Position(window), opens)
+		t.Fatalf("main.go: newBoard at %v, gate.open at %v; want both in main", fset.Position(window), opens)
 	}
 	for _, open := range opens {
 		if open < window {

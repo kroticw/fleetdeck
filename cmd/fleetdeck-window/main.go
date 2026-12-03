@@ -32,32 +32,21 @@
 // is used as it is (see internal/supervisor's Keeper) -- and, when it is not
 // this window's build, named over its page (foreign.go).
 //
-// Why webview_go, and what the fallback is: this needed a native window
-// without a second build toolchain in a project that currently has only Go.
-// webview_go wraps WKWebView on macOS via cgo and nothing else — no bundled
-// browser runtime, no separate frontend dependency chain. A probe binary
-// built from this exact dependency comes to 2.9MB, linked only against
-// system frameworks (WebKit, CoreFoundation, libSystem, libresolv, libc++,
-// libobjc — see TestWindowBinaryLinksAgainstWebKit), against roughly 3-10MB
-// for the same window built with Tauri and ~89MB for Electron's minimal
-// macOS bundle. The one real cost: webview_go carries no tagged releases and
-// its last commit predates this file by more than a year, so the dependency
-// below is pinned to an exact commit, not a branch or a floating version.
-// If it stops working, the fallback is Tauri (the second-cheapest path, and
-// the one with an actively maintained toolchain) — and because this wrapper
-// is deliberately thin -- the panel's keeping lives in internal/supervisor,
-// with no cgo -- that rewrite touches this one command, never the panel.
+// The window is WKWebView in AppKit, both from the Swift layer under macos/
+// (Board.swift for the board, linked through cgo), and nothing else -- no
+// bundled browser runtime, no separate frontend dependency chain; it links
+// only against system frameworks (see TestWindowBinaryLinksAgainstWebKit).
+// The window started on github.com/webview/webview_go; Board.swift does what
+// its Cocoa engine did. The wrapper stays deliberately thin -- the panel's
+// keeping lives in internal/supervisor, with no cgo.
 //
 // The //go:build darwin above is load-bearing, not decoration: this project's
-// own CI runs a ubuntu-latest leg too, and webview_go's cgo directives ask
-// for gtk+-3.0 and webkit2gtk-4.0 via pkg-config on Linux -- packages that
-// CI runner does not have installed, and this project has no reason to
-// install, since the panel itself is darwin-only (spec section 1). Without
-// the tag, `go build ./...`/`govulncheck ./...` on that runner tried to
-// compile this package anyway and failed on the missing pkg-config entries;
-// with it, the package has no buildable files at all outside darwin, and the
-// standard toolchain already treats that as "nothing to build here", not an
-// error -- confirmed with GOOS=linux locally, not assumed.
+// own CI runs a ubuntu-latest leg too, and this package's cgo links AppKit,
+// WebKit and the Swift layer, none of which that runner has, nor has any
+// reason to, since the panel itself is darwin-only (spec section 1). With the
+// tag, the package has no buildable files at all outside darwin, and the
+// standard toolchain treats that as "nothing to build here", not an error, so
+// `go build ./...`/`govulncheck ./...` there pass over it.
 package main
 
 import (
@@ -70,8 +59,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	webview "github.com/webview/webview_go"
 
 	appconfig "github.com/kroticw/fleetdeck/internal/config"
 	"github.com/kroticw/fleetdeck/internal/supervisor"
@@ -254,14 +241,14 @@ func main() {
 		startHandover(keeperEvents, tk, gate, kept.stop, func() { os.Exit(1) })
 	}
 
-	w := webview.New(false)
+	w := newBoard()
 	startupStep("the web view is made")
 	defer w.Destroy()
 	// Deferred after Destroy, so it runs first: a panic on the main thread is
 	// kept and ends the process, rather than hanging in Destroy (panicexit.go).
 	defer panics.in("on the main thread").guard()
 	w.SetTitle(plan.title)
-	w.SetSize(width, height, webview.HintNone)
+	w.SetSize(width, height)
 	hostOnStand, hostStandOpen = standSocket != "", stand.open
 	standFullScreenOn = stand.fullScreen
 	standFold = stand.fold
@@ -281,7 +268,7 @@ func main() {
 
 	if where.action == runRefused {
 		log.Printf("fleetdeck-window: started from %s, in an update's staging directory, with no installed app to open at %s; starting no panel", where.staged, where.installed)
-		w.SetHtml(stagedPage(where))
+		w.SetHTML(stagedPage(where))
 		w.Run()
 		return
 	}
@@ -301,7 +288,7 @@ func main() {
 		// A side surface's page given up on: said in the board, as its own is.
 		scr.cover()
 		log.Printf("fleetdeck-window: put up the window's page %q for a side surface", pageHeading(page))
-		w.SetHtml(page)
+		w.SetHTML(page)
 	})
 	startupStep("the glass frame is made")
 	// show does what the screen says, on the UI thread.
@@ -316,7 +303,7 @@ func main() {
 			log.Printf("fleetdeck-window: put up the window's page %q", pageHeading(page))
 			// A page of the window's own is no panel page: the frame goes.
 			glass.boardShowsOwnPage()
-			w.SetHtml(page)
+			w.SetHTML(page)
 		}
 	}
 	// What WKWebView says of each navigation, in the log with the time since
@@ -569,7 +556,7 @@ func main() {
 
 	// The window's own ground until the keeper's first word, which comes within
 	// one look at the URL.
-	w.SetHtml(blankPage)
+	w.SetHTML(blankPage)
 	// A window started by an update began taking the panel over before any of
 	// this; any other starts its keeper now.
 	if *handover == "" {
@@ -647,14 +634,14 @@ func updateLockPath(canonical string) string {
 }
 
 // tell hands one report to the page, from whatever goroutine is holding it.
-func tell(w webview.WebView, r report) {
+func tell(w WebView, r report) {
 	w.Dispatch(func() { w.Eval(reportScript(r)) })
 }
 
 // runUpdate is one press of the update button: supervisor.Update over
 // whichever source this build has, with each step handed to the page, and the
 // window quitting once the new one has taken over.
-func runUpdate(w webview.WebView, url, canonical string, source supervisor.Source, kept *keeperRun) {
+func runUpdate(w WebView, url, canonical string, source supervisor.Source, kept *keeperRun) {
 	say := func(p supervisor.Progress) {
 		w.Dispatch(func() { w.Eval(progressScript(p, "")) })
 	}

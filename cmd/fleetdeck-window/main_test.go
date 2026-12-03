@@ -23,10 +23,9 @@ func TestDefaultURLMatchesTheStatusReporterConvention(t *testing.T) {
 
 // --- Mach-O verification: the real defect this task guards against -------
 //
-// webview_go has no non-cgo fallback at all (its only non-test source file
-// has an unconditional `import "C"`), so CGO_ENABLED=0 or an unconfigured
-// cross-GOARCH build already fails loudly at compile time -- verified by
-// hand while choosing this dependency, not assumed. The defect this guards
+// The window has no non-cgo fallback at all (its AppKit layer is Swift,
+// linked through an unconditional `import "C"`), so CGO_ENABLED=0 or an
+// unconfigured cross-GOARCH build already fails loudly at compile time. The defect this guards
 // against instead is the one that *would* compile and *would* produce a
 // binary: a future cross-compilation setup (an explicit CC, CGO_CFLAGS with
 // an -arch flag) that targets the wrong architecture or misses a framework.
