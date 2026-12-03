@@ -82,13 +82,13 @@ test("the sessions list has a thin scrollbar that WebKit draws as asked", () => 
 
 // A name was one line, and the edit button and the badge beside it never gave
 // way: "silent inside AskUserQuestion" left a long name its first two letters.
-test("a session's name takes two lines and its badge gives way to it", () => {
+test("a session's name takes one clipped line and its badge gives way to it", () => {
   assert.match(ruleBody(':root[data-surface="sessions"] .srow-head'), /flex-wrap:\s*wrap/);
   const name = ruleBody(':root[data-surface="sessions"] .sname');
-  assert.match(name, /white-space:\s*normal/);
-  assert.match(name, /-webkit-line-clamp:\s*2/);
-  assert.match(name, /min-width:\s*55%/);
-  // Grown from nothing, so the edit button keeps to the name's row.
+  assert.match(name, /white-space:\s*nowrap/);
+  assert.match(name, /text-overflow:\s*ellipsis/);
+  assert.match(name, /min-width:\s*40%/);
+  // Grown from nothing, so the card and the cost keep to the name's row.
   assert.match(name, /flex:\s*1 1 0;/);
   const badge = ruleBody(':root[data-surface="sessions"] .srow-head .sbadge');
   assert.match(badge, /flex:\s*0 1 auto/);

@@ -324,7 +324,7 @@ func (c *controller) open(kind, path, short string) []effect {
 		return nil
 	}
 	switch kind {
-	case "card", "doc":
+	case "card", "doc", "domain":
 		return append(c.to("board", map[string]any{"type": "open", "kind": kind, "path": path}), focusSurface{Surface: "board"})
 	case "session":
 		return append(c.to("board", map[string]any{"type": "open", "kind": kind, "short": short}), focusSurface{Surface: "board"})

@@ -35,6 +35,7 @@ import (
 	"github.com/kroticw/fleetdeck/internal/buildinfo"
 	"github.com/kroticw/fleetdeck/internal/config"
 	"github.com/kroticw/fleetdeck/internal/daemon"
+	"github.com/kroticw/fleetdeck/internal/domains"
 	"github.com/kroticw/fleetdeck/internal/fleet"
 	"github.com/kroticw/fleetdeck/internal/jobs"
 	"github.com/kroticw/fleetdeck/internal/notify"
@@ -640,6 +641,10 @@ func serve(parent context.Context, o runOpts) error {
 	uf := usage.NewFetcher(usage.KeychainToken, usage.Endpoint, usageTTL)
 	collector := NewCollector(cfg, dc, uf, projectsDir(claudeDir))
 	collector.codexState = codexStateDir(o.configPath)
+	// Domains live beside the configuration file, in a file the panel owns.
+	if collector.domains, err = domains.Open(domainsPath(o.configPath), homeDir); err != nil {
+		return err
+	}
 	o.live = collector.Config
 
 	p := newPanel(
@@ -674,6 +679,7 @@ func serve(parent context.Context, o runOpts) error {
 	d.QueuedCommits, d.CommitState, d.RetryCommits = true, boardQueues.state, boardQueues.retry
 	d.Updates, d.Changed = updates, soon(ctx, p.refresh)
 	d.CreateFleet = fleetMaker(o.configPath, live.add)
+	d.Domains = collector.domains
 	// Stopped with the claude sessions are started with; nil on a stand given
 	// none, and then a fleet with running sessions is not deleted.
 	home, _ := os.UserHomeDir()

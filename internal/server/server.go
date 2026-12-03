@@ -26,6 +26,7 @@ import (
 
 	"github.com/kroticw/fleetdeck/internal/board"
 	"github.com/kroticw/fleetdeck/internal/buildinfo"
+	"github.com/kroticw/fleetdeck/internal/domains"
 	"github.com/kroticw/fleetdeck/internal/orchestrator"
 	"github.com/kroticw/fleetdeck/internal/state"
 )
@@ -138,6 +139,10 @@ type Deps struct {
 	// the chosen folder as a card's repo, "" when the dialog was cancelled.
 	// ChooseFolder on macOS; nil elsewhere, where the route answers 503.
 	PickDirectory func(ctx context.Context, prompt string) (string, error)
+
+	// Domains is the operator's domains, which the /api/domains routes change
+	// and /api/repos offers repositories for. Nil answers those routes 503.
+	Domains *domains.Store
 
 	// CreateFleet makes a fleet from the start page: the folder with its board
 	// and documentation, and the line in the configuration naming them. It
@@ -366,6 +371,12 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("POST /api/review/send", d.handleReviewSend)
 	mux.HandleFunc("POST /api/review/notify", d.handleReviewNotify)
 	mux.HandleFunc("POST /api/pick-directory", d.handlePickDirectory)
+	mux.HandleFunc("GET /api/repos", d.handleRepos)
+	mux.HandleFunc("POST /api/domains", d.handleCreateDomain)
+	mux.HandleFunc("PATCH /api/domains/{name}", d.handleRenameDomain)
+	mux.HandleFunc("DELETE /api/domains/{name}", d.handleDeleteDomain)
+	mux.HandleFunc("POST /api/domains/{name}/repos", d.handleAddDomainRepo)
+	mux.HandleFunc("DELETE /api/domains/{name}/repos", d.handleRemoveDomainRepo)
 	mux.HandleFunc("GET /api/attachments", d.handleAttachment)
 	mux.HandleFunc("POST /api/fleets", d.handleCreateFleet)
 	mux.HandleFunc("DELETE /api/fleets/{name}", d.handleDeleteFleet)

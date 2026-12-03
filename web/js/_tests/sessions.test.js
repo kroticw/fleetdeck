@@ -98,14 +98,24 @@ test("a hostile label reaches the row only as escaped text, never as markup", ()
   assert.ok(html.includes("&lt;img"), "the tag itself is escaped, not stripped or interpreted");
 });
 
-test("the edit button carries the session's transcript UUID, not its short id", () => {
+test("the name is what renames, carrying the session's transcript UUID, not its short id", () => {
   const html = rowHtml({ short: "gg77", name: "n", sessionId: "11111111-1111-1111-1111-111111111111" });
-  assert.match(html, /class="btn btn-icon btn-sm label-edit-btn" data-session-id="11111111-1111-1111-1111-111111111111"/);
+  assert.match(html, /<span class="sname" data-session-id="11111111-1111-1111-1111-111111111111" tabindex="0" title="n — [^"]+">n<\/span>/,
+    "renamed from the keyboard too, so it takes the focus");
+  assert.equal(html.includes("label-edit-btn"), false, "no pencil button any more");
 });
 
-test("a session with no transcript UUID gets no edit button — there is nothing to write a label against", () => {
+test("a session with no transcript UUID is not renamable — there is nothing to write a label against", () => {
   const html = rowHtml({ short: "hh88", name: "n" });
-  assert.equal(html.includes("label-edit-btn"), false);
+  assert.match(html, /<span class="sname">n<\/span>/);
+});
+
+test("a row is two lines: the name with its card and cost, then the state with the context", () => {
+  const html = rowHtml({ short: "ii99", name: "n", needs: "", state: "working", cardPath: "/b/c.md", cardId: "T-7", costUSD: 1, context: { tokens: 50, window: 100 } });
+  const head = html.slice(html.indexOf('class="srow-head"'), html.indexOf('class="smeta"'));
+  const meta = html.slice(html.indexOf('class="smeta"'));
+  assert.ok(head.includes('class="scard"') && head.includes('class="scost"'), "the card and the cost sit on the name's line");
+  assert.ok(meta.includes('class="ctx '), "the context bar sits on the state's line");
 });
 
 // --- the orchestrator belongs to the other column ---
@@ -295,7 +305,9 @@ test("a session with a card offers a control that says what it opens", () => {
   const html = rowHtml({ short: "aa11", name: "n", cardPath: "/board/cards/2026-09-10-thing.md" });
   assert.ok(/<button[^>]*class="[^"]*scard/.test(html), "a control a keyboard can reach");
   assert.ok(/type="button"/.test(html), "and that does not submit anything");
-  assert.ok(/карточка|card/i.test(html.replace(/<[^>]*>/g, " ")), "labelled, not a bare arrow");
+  // The row shows the number and an arrow; what the control does is its
+  // accessible name and its title, so it is still labelled, not a bare arrow.
+  assert.match(html, /class="scard"[^>]*aria-label="(карточка|card)/i, "labelled, not a bare arrow");
 });
 
 test("the control carries the card it opens, not just a tooltip", () => {
@@ -364,7 +376,7 @@ test("a card path cannot break out of the attribute it lands in", () => {
 // is NOT covered here on purpose. This column rebuilds with a single
 // root.innerHTML = ... write (see renderSessions), and fake-dom.js's own
 // header says why that is invisible to it: "innerHTML is stored and never
-// parsed" — so none of .srow, .sname or .label-edit-btn ever become real,
+// parsed" — so none of .srow or .sname ever become real,
 // queryable nodes in this harness, the same reason renderSessions' own
 // pre-existing click-to-select was never exercised here either. rowHtml's
 // output — the label priority, the escaping, the edit button's presence and
