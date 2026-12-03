@@ -183,6 +183,42 @@ export async function pickDirectory(prompt) {
   return String(body?.repo ?? "");
 }
 
+// The operator's domains (internal/domains). Each write resolves once the
+// panel has kept it and throws with the panel's own words otherwise; the
+// domains come back in the next snapshot.
+async function domainCall(path, method, body) {
+  const response = await fetch(path, {
+    method,
+    headers: JSON_HEADERS,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (response.status !== 204) throw await refusal(response);
+}
+
+export function createDomain({ name, dir = "", repos = [] }) {
+  return domainCall("/api/domains", "POST", { name: String(name), dir: String(dir), repos: repos.map(String) });
+}
+
+export function deleteDomain(name) {
+  return domainCall(`/api/domains/${encodeURIComponent(name)}`, "DELETE");
+}
+
+export function addDomainRepo(name, repo) {
+  return domainCall(`/api/domains/${encodeURIComponent(name)}/repos`, "POST", { repo: String(repo) });
+}
+
+export function removeDomainRepo(name, repo) {
+  return domainCall(`/api/domains/${encodeURIComponent(name)}/repos?repo=${encodeURIComponent(repo)}`, "DELETE");
+}
+
+// reposIn answers the repositories a folder (a path from home) offers.
+export async function reposIn(dir) {
+  const response = await fetch(`/api/repos?dir=${encodeURIComponent(dir)}`);
+  if (response.status !== 200) throw await refusal(response);
+  const body = await readJSON(response);
+  return Array.isArray(body?.repos) ? body.repos.map(String) : [];
+}
+
 // startWork starts a session for one card and hands the card to it: the
 // session comes up with no prompt, its short id is written into the card, and
 // the task is sent after that. The order is the server's to keep (see

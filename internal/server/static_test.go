@@ -148,6 +148,7 @@ func TestEmbeddedFSContainsExpectedFiles(t *testing.T) {
 		"js/api.js":            true,
 		"js/i18n.js":           true,
 		"js/sessions.js":       true,
+		"js/domains.js":        true,
 		"js/fleet.js":          true,
 		"js/header.js":         true,
 		"js/limitsmenu.js":     true,

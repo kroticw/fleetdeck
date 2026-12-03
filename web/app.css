@@ -840,6 +840,169 @@ body {
   color: var(--text-faint);
 }
 
+/* The column head's "+ Domain", pushed to its end. */
+.slist-head .domain-new {
+  float: right;
+  margin-top: -2px;
+}
+
+/* A domain: its head and +, then its own sessions and a quiet head per
+   repository of it, on a faint ground of the accent so it reads as one box. */
+.domain-group {
+  margin: var(--gap-sm) var(--gap-sm) 0;
+  padding-bottom: var(--gap-sm);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+}
+
+.domain-group-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  padding-right: var(--gap-sm);
+}
+
+.domain-group-head {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: var(--gap);
+  min-height: 32px;
+  padding: var(--gap-sm) var(--gap);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.domain-group-head[aria-expanded="true"] .repo-group-chev::before {
+  transform: rotate(90deg);
+}
+
+.domain-group-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.domain-repo-head {
+  padding: var(--gap-sm) var(--gap) 0 calc(var(--gap) * 2 + 10px);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  color: var(--text-muted);
+}
+
+/* The domain windows' contents. */
+.domain-dialog .dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+.domain-explain {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.domain-label {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.domain-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap);
+}
+
+.domain-name,
+.domain-search {
+  height: 32px;
+  padding: 0 var(--gap);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--field);
+  color: var(--text);
+  font: inherit;
+}
+
+.domain-repos,
+.domain-offered {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+.domain-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.domain-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+  min-height: 36px;
+  padding: 0 var(--gap);
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+
+.domain-offer {
+  cursor: pointer;
+}
+
+.domain-offer:hover {
+  background: var(--surface-hover);
+}
+
+.domain-choice-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-xs);
+}
+
+.domain-choice-note {
+  font-size: var(--fs-2xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.domain-empty {
+  margin: 0;
+  padding: var(--gap);
+  color: var(--text-muted);
+}
+
+.domain-pick {
+  align-self: flex-start;
+}
+
+.domain-delete {
+  margin-right: auto;
+  color: var(--danger);
+}
+
 /* A stopped session's repository, on its meta line. */
 .srepo {
   font-family: var(--font-mono);

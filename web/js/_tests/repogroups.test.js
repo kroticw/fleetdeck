@@ -5,7 +5,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groupByRepo, goneRowHtml, foldedStripHtml, renderSessions, toggleRepoFold } from "../sessions.js";
+import { groupByRepo, sessionGroups, goneRowHtml, foldedStripHtml, renderSessions, toggleRepoFold } from "../sessions.js";
 import { installDOM, settle } from "../../tests/fake-dom.js";
 
 globalThis.navigator ??= { language: "en" };
@@ -101,6 +101,47 @@ test("a folded group hides its rows and still says who is waiting", async () => 
   const head = html.slice(html.indexOf('data-repo="vpn/ksh-client"'), html.indexOf('data-repo=""'));
   assert.match(head, /sbadge-waiting[^>]*>[^<]*1</, "a folded group never hides a question");
   assert.ok(html.includes('data-short="aa11"'), "the other groups stay open");
+  dom.restore();
+});
+
+// --- domains ---
+
+const DOMAINS = [
+  { name: "Homelab", dir: "homelab", repos: ["homelab/infra"] },
+  { name: "VPN", dir: "vpn", repos: ["vpn/docs", "vpn/ksh-client"] },
+];
+
+test("domains come first, by name, holding their repositories; the rest stand alone", () => {
+  const groups = sessionGroups([
+    { short: "a", repo: "vpn/ksh-client" },
+    { short: "b", repo: "opensource/fleetdeck" },
+    { short: "c", repo: "vpn" },
+    { short: "d" },
+  ], DOMAINS);
+  assert.deepEqual(groups.map((g) => g.key), ["domain:Homelab", "domain:VPN", "opensource/fleetdeck", ""]);
+  const vpn = groups[1];
+  assert.deepEqual(vpn.own.map((s) => s.short), ["c"], "a session in the domain's own folder belongs to the domain itself");
+  assert.deepEqual(vpn.subs.map((g) => g.repo), ["vpn/ksh-client"], "only repositories with sessions get a subgroup");
+  assert.deepEqual(vpn.sessions.map((s) => s.short), ["c", "a"]);
+  assert.equal(groups[0].sessions.length, 0, "a domain with nothing running is still listed, to reach its +");
+});
+
+test("a domain's head carries its count, its waiting and its + button", async () => {
+  const { root, dom } = await list({
+    domains: DOMAINS,
+    sessions: [
+      { short: "dd44", name: "client question", lifecycle: "live", state: "blocked", needs: "which branch?", repo: "vpn/ksh-client" },
+      { short: "ee55", name: "router", lifecycle: "live", state: "working", needs: "", repo: "vpn" },
+    ],
+  });
+  const html = root.innerHTML;
+  assert.match(html, /class="domain-group-head" data-fold="domain:VPN" aria-expanded="true"/);
+  assert.match(html, /class="btn btn-icon btn-sm domain-add" data-domain="VPN"/);
+  const at = (s) => html.indexOf(s);
+  assert.ok(at('data-fold="domain:VPN"') < at('data-short="ee55"'), "the domain's own sessions come first");
+  assert.ok(at('data-short="ee55"') < at('class="domain-repo-head"'));
+  assert.ok(at('class="domain-repo-head"') < at('data-short="dd44"'));
+  assert.match(html, /class="btn btn-sm domain-new"/, "a domain is made from the column's head");
   dom.restore();
 });
 
