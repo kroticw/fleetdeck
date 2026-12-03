@@ -9,7 +9,7 @@ import FleetdeckGoExports
 /// A C string handed to Go, which copies it at once (C.GoString). Valid until
 /// the next call that returns through the same holder, as the C version's
 /// static buffers were.
-private final class ReturnedString: @unchecked Sendable {
+final class ReturnedString: @unchecked Sendable {
     private var pointer: UnsafeMutablePointer<CChar>?
 
     func hand(_ value: String) -> UnsafePointer<CChar> {
