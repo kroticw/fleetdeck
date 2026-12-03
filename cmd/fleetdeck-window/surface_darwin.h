@@ -27,7 +27,6 @@ void *fd_test_board_window(double width, double height);
 void *fd_test_surface_webview(void *surface);
 int fd_test_reports_navigation(void *surface);
 int fd_test_draws_background(void *webview);
-int fd_test_shares_pool(void *surface, void *board);
 int fd_test_shares_store(void *surface, void *board);
 int fd_test_user_scripts(void *surface);
 int fd_test_subview_count(void *view);

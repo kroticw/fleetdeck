@@ -9,9 +9,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { widthPercentFrom, mountColumnGrip } from "../js/columnresize.js";
+import { widthPercentFrom, mountColumnGrip, mountColumnResize, WINDOW_FOLD_EVENT } from "../js/columnresize.js";
 import { MIN_PIXELS, createColumnWidth, SESSIONS_KEYS } from "../js/columnwidth.js";
-import { installDOM } from "./fake-dom.js";
+import { installDOM, fireEvent } from "./fake-dom.js";
 
 // widthPercentFrom is deliberately tested with plain numbers, not a real
 // drag: this project's test harness has no layout engine, so
@@ -104,5 +104,24 @@ test("side defaults to left, so every call site written before this parameter ex
   const grip = mountColumnGrip(root, width);
 
   assert.equal(main.children.indexOf(grip), main.children.indexOf(root) + 1);
+  dom.restore();
+});
+
+// The window tells a side surface its panel is folded (main.js's setFolded)
+// with an event on the column; the column takes it as its own state, so its
+// unfold button works afterwards.
+test("a fold the window sends folds the column, and its unfold button opens it again", () => {
+  const dom = installDOM();
+  const main = dom.element("main");
+  const root = dom.element("aside");
+  main.append(root);
+
+  const resize = mountColumnResize(root, undefined, { side: "left" });
+  resize.paint();
+  fireEvent(root, WINDOW_FOLD_EVENT, { detail: true });
+  assert.equal(root.dataset.folded, "1", "the window's fold did not fold the column");
+
+  resize.width.unfold();
+  assert.equal(root.dataset.folded, undefined, "the unfold button did nothing after the window folded the column");
   dom.restore();
 });

@@ -51,7 +51,7 @@ endif
 # is written: LSMinimumSystemVersion in cmd/fleetdeck-window/Info.plist, which is
 # what Finder reads too, so the promise and the build cannot drift apart by an edit.
 # Every binary the app carries is built for it (DARWIN_CGO_ENV below) and the release
-# gates demand it of every slice. Why it is 13.0 is in docs/engineering/release-app.md,
+# gates demand it of the window's slices. Why it is 26.0 is in docs/engineering/release-app.md,
 # "The oldest macOS". Read on darwin only: nothing else builds the app, and plutil is
 # a macOS tool.
 ifeq ($(HOST_GOOS),darwin)
@@ -76,8 +76,8 @@ DARWIN_SDK_ENV = $(if $(DARWIN_SDKROOT),SDKROOT="$(DARWIN_SDKROOT)")
 # runs on: v0.9.1, built on a macOS 26 runner, carried a window built for macOS 26
 # under a plist promising 11.0. Flags rather than MACOSX_DEPLOYMENT_TARGET, because go build keys its
 # cache on the cgo flags and not on that variable, so an object cached by a build
-# without it would be linked in as it was. CXXFLAGS as well: webview_go's engine is
-# C++, and without them ld links it in built for the host's macOS. "-O2 -g" is go's
+# without it would be linked in as it was. CXXFLAGS as well, for any C++ a
+# build links in, which ld would otherwise link built for the host's macOS. "-O2 -g" is go's
 # own default for each variable, which setting it replaces. The Go linker writes
 # 13.0 into the binaries it links on its own and takes no flag for it, which is
 # where the panel's minimum comes from.
@@ -116,21 +116,48 @@ else
 EXPECT_SEAL := developer-id
 endif
 
-.PHONY: build test test-web lint run verify-ldflags dist verify-dist dist-app verify-dist-app notarize-app dist-dmg verify-dist-dmg notarize-dmg publish-release dmg-background dmg-layout fleetdeck window-app dev-app install icon
+.PHONY: build test test-web lint run verify-ldflags dist verify-dist dist-app verify-dist-app notarize-app dist-dmg verify-dist-dmg notarize-dmg publish-release dmg-background dmg-layout fleetdeck window-app dev-app install icon native-spike test-native swift-layer
 
 # Build every command under ./cmd into $(BINDIR) -- fleetdeck-window only on darwin,
 # see BUILD_BIN_NAMES above.
-build:
+build: swift-layer
 	@for b in $(BUILD_BIN_NAMES); do \
 		go build -ldflags "$(LDFLAGS)" -o $(BINDIR)/$$b ./cmd/$$b || exit 1; \
 	done
+
+# swift-layer builds the window's AppKit layer (macos/, product FleetdeckWindowKit)
+# as one universal static library and puts it where cmd/fleetdeck-window's cgo
+# looks for it (swift_darwin.go). Universal, because dist cross-builds each
+# architecture and the linker takes the matching slice. Every build of the window,
+# its tests included, needs it first.
+# How, and why one architecture at a time with the objects merged: the script.
+# Nothing but the library may sit in SWIFT_LAYER_DIR: go checks every library
+# under a -L directory before it links.
+SWIFT_LAYER_DIR := macos/.build/layer
+swift-layer:
+ifeq ($(shell uname -s),Darwin)
+	scripts/build-swift-layer.sh $(SWIFT_LAYER_DIR)/libFleetdeckWindowKit.a "arm64 x86_64"
+endif
+
+# native-spike builds phase 0 of the native client (macos/): a SwiftUI app with a
+# SwiftTerm terminal over a panel that is already running (7777 by default). It
+# starts no panel of its own, and is not opened here: it attaches to real
+# sessions, so the operator runs it.
+SPIKE_PANEL_PORT ?= 7777
+native-spike:
+	swift build --package-path macos -c release
+	@echo "run: FLEETDECK_PANEL_PORT=$(SPIKE_PANEL_PORT) $$(swift build --package-path macos -c release --show-bin-path)/fleetdeck-spike"
+
+# test-native runs the native client's Swift tests.
+test-native:
+	swift test --package-path macos
 
 # test runs every Go test and, through go test, the board's Python tests as well
 # (plugin/templates/board_scripts_test.go), so it needs python3 and fails in words
 # without it: a skipped Python run would read exactly like a passing one.
 #
 # On darwin the window's tests build it with cgo, against DARWIN_SDKROOT.
-test:
+test: swift-layer
 	$(DARWIN_SDK_ENV) go test ./... -race -count=1
 
 # The frontend's own tests. Kept out of `make test` deliberately: node is not a
@@ -206,7 +233,7 @@ verify-ldflags:
 # The recipe empties DISTDIR wholesale, so it refuses to run against a directory that
 # is plainly not its own: DISTDIR is overridable, and `make dist DISTDIR=.` must not be
 # a way to delete a working tree.
-dist:
+dist: swift-layer
 	@case "$(DISTDIR)" in \
 		""|.|./|..|../|/|/*/..*) \
 			echo "dist: refusing to empty '$(DISTDIR)': DISTDIR must be a directory this target owns" >&2; \
@@ -258,7 +285,7 @@ verify-dist:
 # (docs/engineering/window-and-panel.md, "Test stands"). The gates refuse a signed app
 # under any identifier but the app's own, so a stand's cannot be published.
 BUNDLE_ID ?= dev.fleetdeck.window
-dist-app:
+dist-app: swift-layer
 	@echo "dist-app: SDK $(DARWIN_SDKROOT)"
 	@$(DARWIN_CGO_ENV) scripts/build-dist-app.sh "$(DISTDIR)" "$(VERSION)" "$(DIST_ARCHES)" "$(BIN_NAMES)" "$(LDFLAGS)" "$(SIGN_IDENTITY)" "$(BUNDLE_ID)"
 	@$(MAKE) --no-print-directory verify-dist-app
@@ -369,7 +396,7 @@ WINDOW_LDFLAGS = $(LDFLAGS) \
 	-X 'main.gitPath=$(shell command -v git)' \
 	-X 'main.goPath=$(shell go env GOROOT)/bin/go' \
 	-X 'main.makePath=$(shell command -v make)'
-window-app:
+window-app: swift-layer
 	@echo "window-app: SDK $(DARWIN_SDKROOT)"
 	$(call app-bundle,$(BINDIR)/fleetdeck.app,$(BUNDLE_ID),fleetdeck,$(WINDOW_LDFLAGS))
 	@echo "window-app: $(BINDIR)/fleetdeck.app (open it, or: open $(BINDIR)/fleetdeck.app)"
@@ -406,7 +433,7 @@ DEV_OPEN ?= 1
 DEV_APP = $(abspath $(BINDIR))/fleetdeck-dev.app
 DEV_URL = http://127.0.0.1:$(DEV_PORT)/
 DEV_LDFLAGS = $(LDFLAGS) -X 'main.devBuild=true' -X 'main.devURL=$(DEV_URL)'
-dev-app:
+dev-app: swift-layer
 	@echo "dev-app: SDK $(DARWIN_SDKROOT)"
 	$(call app-bundle,$(DEV_APP),dev.fleetdeck.dev,fleetdeck dev,$(DEV_LDFLAGS))
 	@if [ "$(DEV_OPEN)" = 0 ]; then \

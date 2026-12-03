@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -190,8 +191,13 @@ func TestDistAppBuildsAnAppAPersonCanInstall(t *testing.T) {
 				// macOS unless told otherwise: the slice then links what only
 				// that macOS may have and compiles out the checks for it,
 				// while the plist, which Finder reads, promises the minimum.
-				if s.minos != wantMinimumMacOS {
+				// The window is built for the minimum exactly; the binaries the
+				// Go linker links on its own may name an older macOS, never a newer.
+				if bin == window && s.minos != wantMinimumMacOS {
 					t.Errorf("%s (%s) is built for macOS %s, want %s: it assumes a macOS the plist does not ask for", filepath.Base(bin), cpu, s.minos, wantMinimumMacOS)
+				}
+				if bin != window && !macOSAtMost(s.minos, wantMinimumMacOS) {
+					t.Errorf("%s (%s) is built for macOS %s, newer than %s: it assumes a macOS the plist does not ask for", filepath.Base(bin), cpu, s.minos, wantMinimumMacOS)
 				}
 				// The window is WebKit or it is nothing; the panel must not be a
 				// second copy of it. Checked per slice: a cross-built slice is
@@ -422,11 +428,30 @@ func plistKeys(t *testing.T, path string) map[string]any {
 // wantMinimumMacOS is the oldest macOS the app runs on. The build takes it from
 // one place, LSMinimumSystemVersion in cmd/fleetdeck-window/Info.plist, and
 // hands it to clang for every binary; this pins the number itself, so moving it
-// is a decision someone makes on purpose. 13.0 because the Go 1.27 linker
-// writes 13.0 into every binary it links on its own -- the panel and the status
-// reporter -- and nothing the window calls needs a newer macOS without asking
-// first. See docs/engineering/release-app.md, "The oldest macOS".
-const wantMinimumMacOS = "13.0"
+// is a decision someone makes on purpose. 26.0 because the window's AppKit
+// layer is Swift built for it (macos/Package.swift), decided on 2026-12-03. The
+// Go linker writes 13.0 into the binaries it links on its own -- the panel and
+// the status reporter -- and takes no flag for it: those may name an older
+// macOS, never a newer one. See docs/engineering/release-app.md, "The oldest macOS".
+const wantMinimumMacOS = "26.0"
+
+// macOSAtMost reports whether version a, "major.minor[.patch]", is no newer than b.
+func macOSAtMost(a, b string) bool {
+	parse := func(v string) [3]int {
+		var out [3]int
+		for i, part := range strings.SplitN(v, ".", 3) {
+			out[i], _ = strconv.Atoi(part)
+		}
+		return out
+	}
+	x, y := parse(a), parse(b)
+	for i := range x {
+		if x[i] != y[i] {
+			return x[i] < y[i]
+		}
+	}
+	return true
+}
 
 // loadCmdBuildVersion is LC_BUILD_VERSION, the load command that records the
 // macOS a binary was built for. debug/macho has no type for it and hands it

@@ -46,6 +46,19 @@ lipo_arch() {
 	esac
 }
 
+# macos_at_most succeeds when macOS version $1, major.minor[.patch], is no newer
+# than $2.
+macos_at_most() {
+	awk -v a="$1" -v b="$2" 'BEGIN {
+		split(a, x, "."); split(b, y, ".")
+		for (i = 1; i <= 3; i++) {
+			if (x[i] + 0 < y[i] + 0) exit 0
+			if (x[i] + 0 > y[i] + 0) exit 1
+		}
+		exit 0
+	}'
+}
+
 # seal_of prints everything codesign knows about one piece of signed code.
 # codesign --display writes to standard error, so every reader folds it in.
 seal_of() { codesign --display --verbose=4 "$1" 2>&1; }
@@ -233,8 +246,18 @@ app_runs_on_its_minimum_macos() {
 		for _arch in $_arches; do
 			_minos=$(xcrun vtool -arch "$(lipo_arch "$_arch")" -show-build "$_app/Contents/MacOS/$_b" 2>/dev/null |
 				awk '$1 == "minos" { print $2 }')
-			[ "$_minos" = "$_min" ] ||
-				fail "$_b ($(lipo_arch "$_arch")) is built for macOS ${_minos:-(no LC_BUILD_VERSION)}, not $_min: what it links and which availability checks it keeps assume that macOS, and Info.plist promises $_min"
+			[ -n "$_minos" ] ||
+				fail "$_b ($(lipo_arch "$_arch")) names no macOS it was built for (no LC_BUILD_VERSION)"
+			# The window, with its Swift layer, is built for the minimum exactly. The
+			# Go linker writes 13.0 into the binaries it links on its own and takes no
+			# flag for it: those may name an older macOS, never a newer one.
+			if [ "$_b" = fleetdeck-window ]; then
+				[ "$_minos" = "$_min" ] ||
+					fail "$_b ($(lipo_arch "$_arch")) is built for macOS $_minos, not $_min: what it links and which availability checks it keeps assume that macOS, and Info.plist promises $_min"
+			else
+				macos_at_most "$_minos" "$_min" ||
+					fail "$_b ($(lipo_arch "$_arch")) is built for macOS $_minos, newer than $_min: it assumes a macOS Info.plist does not ask for"
+			fi
 		done
 	done
 }

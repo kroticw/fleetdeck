@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"log"
 	"time"
-
-	webview "github.com/webview/webview_go"
 )
 
 // glassWindow is the glass frame at work in the running window: the controller
@@ -16,7 +14,7 @@ import (
 // out (natives). Its state is the main thread's; reports from anywhere else
 // reach it through the web view's Dispatch.
 type glassWindow struct {
-	w        webview.WebView
+	w        WebView
 	panelURL string
 	frame    *frame
 	bridge   *bridge
@@ -45,7 +43,7 @@ type glassWindow struct {
 	frameSaid string
 }
 
-func newGlassWindow(w webview.WebView, panelURL string, askBoard func(), putUp func(page string)) *glassWindow {
+func newGlassWindow(w WebView, panelURL string, askBoard func(), putUp func(page string)) *glassWindow {
 	mode := currentGlassMode()
 	g := &glassWindow{
 		w:        w,
@@ -152,7 +150,7 @@ func newGlassWindow(w webview.WebView, panelURL string, askBoard func(), putUp f
 	return g
 }
 
-// bind makes a binding the board reaches through webview_go and the surfaces
+// bind makes a binding the board reaches through its Bind and the surfaces
 // through the registry.
 func (g *glassWindow) bind(name string, h bridgeHandler) {
 	g.bridge.handle(name, h)
@@ -494,7 +492,7 @@ func drawCapsuleRow(f *frame, model json.RawMessage, mode glassMode, ctl *contro
 // update's reports go to every page, since the update button lives in the
 // orchestrator's surface.
 type broadcast struct {
-	webview.WebView
+	WebView
 	g *glassWindow
 }
 
@@ -505,4 +503,4 @@ func (b broadcast) Eval(js string) {
 	}
 }
 
-func (g *glassWindow) view() webview.WebView { return broadcast{WebView: g.w, g: g} }
+func (g *glassWindow) view() WebView { return broadcast{WebView: g.w, g: g} }

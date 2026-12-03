@@ -198,5 +198,14 @@ export function createColumnWidth(onChange = () => {}, keys = ORCHESTRATOR_KEYS)
       write(keys.folded, null);
       announce();
     },
+
+    // adopt takes a fold made outside the column — the window's, from state the
+    // page's own storage on another port may not share — as the column's own,
+    // without announcing it back. Without it a column the window folded still
+    // believed itself open, and its unfold button did nothing.
+    adopt(next) {
+      folded = next === true;
+      write(keys.folded, folded ? "1" : null);
+    },
   };
 }

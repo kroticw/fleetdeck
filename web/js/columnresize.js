@@ -173,6 +173,10 @@ export function mountColumnGrip(root, width, { side = "left" } = {}) {
   return grip;
 }
 
+// The event main.js sends a side surface's column when the window folds or
+// unfolds its panel; `detail` is whether it is folded.
+export const WINDOW_FOLD_EVENT = "fleetdeck-window-fold";
+
 /**
  * mountColumnResize is the whole device for one column: columnwidth.js's
  * state, the grip that drags it, and applying both to `root`. `keys` picks
@@ -196,5 +200,12 @@ export function mountColumnResize(root, keys, { side = "left", onChange = () => 
   let grip = null;
   const width = createColumnWidth((state) => applyColumnState(root, grip, state, onChange), keys);
   grip = mountColumnGrip(root, width, { side });
-  return { width, paint: () => applyColumnState(root, grip, width.state(), onChange) };
+  const paint = () => applyColumnState(root, grip, width.state(), onChange);
+  // The window folds the panel this column fills (main.js's setFolded): the
+  // column takes the fold as its own, so its own buttons go on working.
+  root.addEventListener(WINDOW_FOLD_EVENT, (event) => {
+    width.adopt(event.detail === true);
+    paint();
+  });
+  return { width, paint };
 }

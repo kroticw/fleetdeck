@@ -136,7 +136,6 @@ type surfaceProbe struct {
 	clickInPanelReachesSurface bool
 	clickOnEdgeReachesStrip    bool
 	drawsBackground            bool
-	sharesPool                 bool
 	sharesStore                bool
 	userScripts                int
 	liveAfterCreate            int
@@ -170,7 +169,6 @@ func probeSurfacesForTest() surfaceProbe {
 	webview := C.fd_test_surface_webview(s.p)
 	out.drawsBackground = C.fd_test_draws_background(webview) != 0
 	out.reportsNavigation = C.fd_test_reports_navigation(s.p) != 0
-	out.sharesPool = C.fd_test_shares_pool(s.p, f.board()) != 0
 	out.sharesStore = C.fd_test_shares_store(s.p, f.board()) != 0
 	out.userScripts = int(C.fd_test_user_scripts(s.p))
 	out.liveAfterCreate = int(C.fd_surface_live_handlers())
