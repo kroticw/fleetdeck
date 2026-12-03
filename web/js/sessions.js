@@ -207,6 +207,15 @@ const STATE_WORDS = {
   working: "dock_state_working",
 };
 
+// The control that opens a session's card, in its row's head: the number and
+// an arrow. The word "card" is its accessible name and its title rather than
+// on screen, which keeps a row short; the full path stays in the title.
+function cardButtonHtml(s) {
+  return s.cardPath
+    ? `<button type="button" class="scard" data-card="${escapeHtml(s.cardPath)}" aria-label="${escapeHtml(t("open_card"))} ${escapeHtml(s.cardId ?? "")}" title="${escapeHtml(t("open_card_hint"))}: ${escapeHtml(s.cardPath)}">${cardNumberHTML(s.cardId)} &#8599;</button>`
+    : "";
+}
+
 export function rowHtml(s, stalledNow, starting) {
   const waiting = isWaiting(s);
   const stalled = Boolean(stalledNow);
@@ -286,12 +295,7 @@ export function rowHtml(s, stalledNow, starting) {
   // masked by the parent's behaviour. Nothing in the file said so; only
   // pressing it did.
   //
-  // The card's number and an arrow, in the row's head: the word "card" is in
-  // its accessible name and its title rather than on screen, which keeps the
-  // row to two lines. The full path stays in the title for whoever needs it.
-  const cardHtml = s.cardPath
-    ? `<button type="button" class="scard" data-card="${escapeHtml(s.cardPath)}" aria-label="${escapeHtml(t("open_card"))} ${escapeHtml(s.cardId ?? "")}" title="${escapeHtml(t("open_card_hint"))}: ${escapeHtml(s.cardPath)}">${cardNumberHTML(s.cardId)} &#8599;</button>`
-    : "";
+  const cardHtml = cardButtonHtml(s);
 
   const costHtml =
     s.costUSD !== undefined && s.costUSD !== null
@@ -410,15 +414,12 @@ export function goneRowHtml(s, state = {}) {
     ? `<div class="sresume-error" title="${escapeHtml(state.error)}">${escapeHtml(t("resume_failed"))}: ${escapeHtml(state.error)}</div>`
     : "";
 
-  const cardHtml = s.cardPath
-    ? `<button type="button" class="scard" data-card="${escapeHtml(s.cardPath)}" title="${escapeHtml(t("open_card_hint"))}: ${escapeHtml(s.cardPath)}">${escapeHtml(t("open_card"))} ${cardNumberHTML(s.cardId)} &#8599;</button>`
-    : "";
-
   return `
     <article class="${classes.join(" ")}" data-short="${escapeHtml(s.short)}">
       <div class="srow-head">
-        <span class="sname">${escapeHtml(name)}</span>
+        <span class="sname" title="${escapeHtml(name)}">${escapeHtml(name)}</span>
         ${badge}
+        ${cardButtonHtml(s)}
       </div>
       <div class="smeta">
         ${last}
@@ -426,7 +427,6 @@ export function goneRowHtml(s, state = {}) {
       ${why}
       ${how}
       ${failure}
-      ${cardHtml}
     </article>`;
 }
 
@@ -521,9 +521,14 @@ function countsHtml(list) {
   const live = list.filter(isLive);
   const waiting = live.filter(isWaiting).length;
   const stopped = list.length - live.length;
-  return `<span class="kcount">${live.length}</span>`
-    + (waiting ? `<span class="sbadge sbadge-waiting">${escapeHtml(t("waiting"))} ${waiting}</span>` : "")
-    + (stopped ? `<span class="repo-group-stopped">${stopped} ${escapeHtml(t("repo_stopped"))}</span>` : "");
+  // Separate spans, each said only when it is not nothing: a "0" beside
+  // "7 stopped" read as "07 stopped". Not .sbadge-waiting, which the row's own
+  // tint makes redundant and the stylesheet hides — a head has no tint.
+  return `<span class="group-counts">`
+    + (live.length ? `<span class="kcount">${live.length}</span>` : "")
+    + (waiting ? `<span class="repo-group-waiting">${escapeHtml(t("waiting"))} ${waiting}</span>` : "")
+    + (stopped ? `<span class="repo-group-stopped">${stopped} ${escapeHtml(t("repo_stopped"))}</span>` : "")
+    + `</span>`;
 }
 
 // groupsHtml draws sessions under their groups' heads: in each, the running
@@ -542,9 +547,13 @@ function groupsHtml(sessions, domains, folded, draw) {
         + (open ? draw(g.sessions, g.key) : "");
     }
     const name = g.domain.name;
+    // Every session in a domain sits under a head: its repository's, or, for
+    // those in the domain's own folder, the folder's.
+    const subHead = (repo, list) => `<div class="domain-repo-head" title="~/${escapeHtml(repo)}">`
+      + `<span class="repo-group-name">${repoNameHtml(repo)}</span>${countsHtml(list)}</div>`;
     const body = open
-      ? draw(g.own, g.key) + g.subs.map((sub) => `<div class="domain-repo-head" title="~/${escapeHtml(sub.repo)}">`
-        + `${repoNameHtml(sub.repo)} ${countsHtml(sub.sessions)}</div>${draw(sub.sessions, `${g.key}/${sub.repo}`)}`).join("")
+      ? (g.own.length ? subHead(g.domain.dir, g.own) + draw(g.own, g.key) : "")
+        + g.subs.map((sub) => subHead(sub.repo, sub.sessions) + draw(sub.sessions, `${g.key}/${sub.repo}`)).join("")
       : "";
     return `<section class="domain-group"><div class="domain-group-bar">`
       + `<button type="button" class="domain-group-head" data-fold="${escapeHtml(g.key)}" aria-expanded="${open}">`

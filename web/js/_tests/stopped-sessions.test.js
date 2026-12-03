@@ -44,7 +44,7 @@ test("only a stopped session is resumable — a live one has nothing to resume, 
 test("a stopped row says it is stopped and carries the button that brings it back", () => {
   const html = goneRowHtml({ short: "aa11", name: "a paused task", lifecycle: "stopped" });
   assert.match(html, /sbadge-stopped/, "it carries the stopped badge");
-  assert.match(html, /class="sname">a paused task</);
+  assert.match(html, /class="sname" title="a paused task">a paused task</, "the whole name is in its title, the row clips it to one line");
   assert.match(html, /class="btn btn-sm sresume-btn" data-short="aa11"/, "the row carries the button that resumes it");
   assert.ok(!html.includes("claude resume aa11"),
     "the command to type in a terminal is gone: the button does it here");
