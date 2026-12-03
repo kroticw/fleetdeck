@@ -1,0 +1,166 @@
+# Native shell: parity checklist for the window
+
+This page lists what `cmd/fleetdeck-window` guarantees today, so that moving its AppKit layer to Swift loses nothing silently. It was collected on 2026-12-03 from [window-and-panel.md](window-and-panel.md), [live-terminal.md](live-terminal.md) §7, [dev-app.md](dev-app.md), [release-app.md](release-app.md), the window's test names and its bridge code. It was not verified by running anything: each line is a claim to check, not a measurement.
+
+Tags: **[Go]** — the logic is pure Go without cgo and can stay where it is; **[platform]** — AppKit or WebKit behaviour the Swift layer has to reproduce. Sources are doc sections or test names.
+
+## 1. Panel ownership and lifecycle
+
+- Start the panel as the window's own direct child, never through a shell: `--owner-pid <window pid>`, `--port <port of the URL>`, `--stand-socket <p>` on a stand, `--config <copy>` for a dev app (`panelArgs` in owner.go; `TestAStartedPanelIsTheStartersOwnChild`). [Go]
+- The panel binary is `Contents/MacOS/fleetdeck`, beside the window binary (`TestThePanelIsLookedForBesideTheWindow`).
+- The default URL is `http://127.0.0.1:7777/`; a URL with no port is refused (`TestAURLWithNoPortIsRefused`, `TestThePortOfTheWindowsURLReachesItsPanel`).
+- The panel lives exactly as long as the window process: it watches the owner PID and exits within 5 s; quit, SIGTERM and SIGKILL all take it down. It refuses to start unless `getppid()` is `--owner-pid`.
+- Keeper (`internal/supervisor`): poll every 2 s; a started panel has 3 s to answer; a panel dying within 10 s of its start is not restarted and the failure page with the log tail and a start-again button (`fleetdeckStartPanel`) is shown; a wait over 2 s shows the starting page with the elapsed time. [Go]
+- A panel already answering at the URL: owner window gone — stop it and start our own; another window still open, started from a terminal, or not a fleetdeck panel — use it as is and never stop it.
+- Never find a process to stop by name: ask `lsof -nP -t -iTCP:<port> -sTCP:LISTEN` at that moment.
+- A panel of another build is used as is and named by a notice (§10). The commit decides (`vcs.revision`, `vcs.modified`); with no commit, release versions (`TestWhichBuildsAreTheSame`).
+- The old launch agent `~/Library/LaunchAgents/dev.fleetdeck.panel.plist` is never removed by the window; it is read with `/usr/bin/plutil` and the removal commands are shown.
+- Window logs carry microseconds; start steps are timed from the process start (`TestAStartStepIsSaidWithTheTimeSinceTheProcessStarted`).
+
+## 2. Update, handover, staging
+
+- A tree build updates from its checkout; a release build from the releases page, only when Developer-ID signed by the same team and notarized (`updateWay` in way.go). Otherwise the Update button never appears and the refusal goes to the page. [Go]
+- Update sequence (`internal/supervisor/update.go`): take the flock; ask the source; stage into `.fleetdeck-update/`; pause the old keeper; start the new window with `--handover <file> --canonical <bundle> --handover-timeout <deadline>`; the new window reports `alive`, stops the old panel, starts its own from the staged bundle, verifies its build, reports `panel`; swap bundles with `renamex_np(RENAME_SWAP)`; LaunchServices forgets the staged path and registers the canonical one, `swapped`; restart the panel from the canonical path, `done`; the old window quits; the new one opens the panel's page only now and retires the swapped-out bundle once the lock is free. [Go]
+- The handover file is one line per step; a line without a trailing newline is not read.
+- Both panel starts of an update are load-bearing and each logs its `from <binary path>` line; never merge them.
+- The old window's deadline is 2436 ms (3 × 812 ms measured), counted from the new process's kernel start time (`TestTheHandoverDeadlineCountsFromThisProcesssStart`). [Go]
+- The takeover starts in the first moments of `main`, before any UI; what it means for the window waits behind a gate that opens only once the web view exists (`TestMainOpensTheWindowGateOnlyAfterTheWebViewIsMade`). Failure before the window exists exits with 1 and shows no window; after, it closes the window.
+- The new window does not request the panel's page until `done`; a reload during a handover asks for nothing.
+- Re-register the installed bundle with LaunchServices after the takeover: creating the web view recreates its registration.
+- A window started from inside `.fleetdeck-update/` without `--handover` has LaunchServices forget its bundle, opens the installed app by path and quits before making a window or a panel; with no installed app beside it, it shows both paths and starts no panel (staged.go). [Go]
+- Leftover bundle: only the installed app's start removes it (`supervisor.RetireLeftover`), unless an update holds the lock or a process still runs from it; a dev app never does.
+- Update watcher (watch.go): look every 10 min, not when the mark is fresh; back off from a refusing page; "Check for Updates…" asks now, at most once a minute; the mark file is `~/.config/fleetdeck/last-update-check` (never written by a dev app); progress goes to the page as `window.fleetdeckUpdateProgress(<json>)`. [Go]
+- The Update binding is guarded by a compare-and-swap behind the page's own guard and the flock. On `done` the window terminates.
+
+## 3. Window, close, quit
+
+- Title `fleetdeck`, or `fleetdeck dev` for a dev app (also the app menu and Quit item). Default size 1440×900.
+- The red button only hides the window (`windowShouldClose:` returns NO, `orderOut:`); process, panel and web views keep running (`TestInstallCloseToHideRefusesTheCloseAndHidesTheWindow`). [platform]
+- A Dock click or reopen with no visible window brings back the same window (`TestInstallCloseToHideAppDelegateBringsTheWindowBack`). [platform]
+- Quit or SIGTERM ends the process after the keeper stops; nothing may be dispatched onto a destroyed window.
+- Info.plist: `CFBundleIdentifier` `dev.fleetdeck.window`, `NSHighResolutionCapable`, no `LSUIElement`; empty entitlements. `BUNDLE_ID` gives `dev.fleetdeck.stand` and `dev.fleetdeck.dev`; the release gate refuses other ids for a signed app. `LSMinimumSystemVersion` moves to 26.0 by the operator's decision of 2026-12-03.
+- Every goroutine starts with a panic guard; a panic is logged to `~/Library/Logs/fleetdeck-window-panic.log` (dev: `fleetdeck-dev-window-panic.log`), capped at 1 MiB, and ends the process (`TestEveryWindowGoroutineStartsWithAPanicGuard`).
+
+## 4. Glass frame and geometry
+
+Geometry is pure Go (geometry.go, controller.go) [Go]. Points, origin top-left:
+
+| Name | Value |
+| --- | --- |
+| `panelMargin` | 10 |
+| `capsuleTop` | 10 |
+| `capsuleHeight` | 32 |
+| `topBarHeight` | 52 |
+| `capsuleGapLeft` | 10 |
+| `capsuleGapRight` | 12 |
+| `boardInsetTop` | 52 |
+| `boardGapLeft` | 18 |
+| `foldedWidth` | 48 |
+| `minPanelWidth` | 220 |
+| `maxPanelShare` | 0.6 |
+| `minCenterWidth` | 360 |
+
+- Default widths: orchestrator 368, sessions 348. Panels sit under the bar with height `max(0, h − 62)`; orchestrator at X 10, sessions at `width − 10 − sw`.
+- Too narrow a window narrows the panels on screen only, in proportion to their width above 220; saved widths and folded panels are untouched (`TestPanelsNarrowToGiveTheBoardItsMinimum`).
+- Minimum frame width is `max(840, capsule row minimum + margins)` (about 908 with Russian labels), no wider than the screen's visible frame.
+- Board insets (top 52, left = orchestrator's right edge + 18, right 0, contentRight = `width − sessions.X`) are computed when carried out, never when decided (`TestTheBoardsInsetsAreThoseOfTheFrameAsItIsNow`); a stale layout is laid out again.
+- An 8 pt resize strip over each unfolded panel's inner edge; widths from 220 to 60 % of the window and no more than the room beside the other panel; the frame follows the pointer, the board hears its insets and widths are saved on release; a press on an inactive window drags at once.
+- Persistence in NSUserDefaults: `glassOrchestratorWidth`, `glassSessionsWidth`, `glassOrchestratorFolded`, `glassSessionsFolded`; ≤ 0 or missing means the default; suites `dev.fleetdeck.stand.widths` and `dev.fleetdeck.dev.widths`; a stand with `FLEETDECK_STAND_FOLD` neither reads nor stores.
+- Material [platform]: `NSGlassEffectView`, style Regular, corner radius 18, never Clear. Reduce Transparency or Increase Contrast, or the page's `opaque` setting, gives an opaque 18 pt view and follows the accessibility notification live (`TestThePagesOpaqueSettingRebuildsTheFrameAsReducedTransparencyDoes`). With macOS 26 as the minimum the vibrancy fallback goes away.
+- View order, bottom to top: board web view, drag band, two panel materials, two content views (own frame, 18 pt rounded, not the glass's `contentView`, which swallows clicks), capsule row, two resize strips. Only the capsule row is a glass container. Frame views pass clicks through where no subview is hit (`TestAClickBetweenTheCapsulesReachesTheBoard`). [platform]
+- Window: full-size content view, transparent hidden title bar, an empty unified `NSToolbar` that centres the traffic lights on the bar's line (`TestTheWindowsButtonsSitOnTheBarsLine`); restore the frame after the style change; toolbar hidden in full screen. [platform]
+- Full screen adds auto-hiding menu bar and toolbar; the capsule row starts at the margin, there is no drag band, and the orchestrator surface gets `{type:"fullscreen",on}`.
+- The page's theme (`light`, `dark`, `""` for system) sets `NSApp.appearance`; capsules redraw in it; the system appearance is logged only while the app has none of its own.
+
+## 5. Top band and capsules
+
+- The drag band is as tall as the page reports through `fleetdeckTopBand`, clamped to 0…52; a press drags the window; a double click follows `AppleActionOnDoubleClick`, then `AppleMiniaturizeOnDoubleClick`, then zoom; none in full screen. It must never take a click meant for the page (`TestTheBandIsOnlyAsTallAsThePageSays`). [platform]
+- `js/topband.js` from the embedded web assets is injected into every page the board shows, with `export ` stripped.
+- Capsule row [platform], model from capsulemodel.go [Go]: height 32, radius 16, centred on the buttons' line; model `version` must be 1; tabs and fleets menu (up to 32 fleets, then "all" and "add"), new-card button, theme (three segments), limits (up to 8, 4 counters), update capsule only when there is one.
+- The limits menu opens under its capsule, left edges aligned (`limits:<x>,<y>` becomes `{type:"limits",left,top}`).
+- The widest form that fits wins: full limits, then one limits capsule coloured as the worst (hot, warm, cool, stale, off), then theme as an icon; counters hide first, tabs and new-card stay whole, limits never hide.
+- The row is re-placed on every width change, including resizes with no redraw, and a redraw replaces capsules rather than adding them.
+
+## 6. Side surfaces
+
+- The frame exists only while the board reports `fleetdeckLayout({version:1, mode:"panel", fleet})`; any other report, a page of the window's own or a failed load takes it down (controller.go). [Go]
+- Two surfaces, `orchestrator` and `sessions`, on `<panelBase>?fleet=<fleet>`; transparent `WKWebView`s sharing the board's process pool and data store, with `fullScreenEnabled`, `javaScriptCanAccessClipboard` and `DOMPasteAllowed` on (paste into the terminal fails without them); user scripts at document start, main frame only; a message handler named `fleetdeck`. [platform]
+- Surfaces are named `<kind>@<generation>`; a word from another generation is ignored; calls are accepted only from the main frame of the panel's own origin.
+- Nothing is sent to a surface before its page says `panel`; then theme, glass, folded and, for the orchestrator, fullscreen, in that order.
+- Teardown: stop loading, clear delegates, remove the handler and user scripts, remove the view; never inside the surface's own delegate callback (`TestSurfacesCreatedAndDestroyedManyTimesLeaveNothingBehind`).
+- Navigation from a surface: same page — allow; same origin, other page — open in the board; http(s) elsewhere — system browser; other schemes — nowhere (navigation.go). [Go]
+- `fleetdeckOpen` of a card, doc, domain or session opens it in the board and focuses the board; `orchestrator` focuses the orchestrator surface and sends `focusTerminal`.
+- Fleet switch (`fleetdeckSwitchFleet`, capsule `fleet:<name>`, `fleets`, `newFleet`) drops the frame and navigates the board.
+- `fleetdeckPanel({side,folded})` saves widths, relays geometry and insets and tells that surface `folded`.
+- Reload (⌘R, `fleetdeckReload`) reloads the board at the page's last reported href and re-asks all surfaces with tries reset.
+- Only the board checks the build and shows the notice; the orchestrator surface gets the `панель` mark; the sessions surface gets nothing.
+- Page-load supervision, for the board and each surface (navscreen.go) [Go]: states `loading`, `panel`, `broken`, `leaving`; 3 tries; `navSilentWait` about 5.08 s, `pageLoadingWait` 2.856 s, retry pause 250 ms, process-loss reset 30 s; cancelled navigations are not failures; a word counts only after a commit since the last ask; after 3 tries the "did not load" page; a lost web content process reloads once, a second loss within 30 s shows the "keeps going down" page; every page the panel serves sets the marker (`TestEveryPageThePanelServesSetsTheMarker…`).
+
+## 7. Bridge (`window.fleetdeckHost`)
+
+- The board's bindings are synchronous calls on the main thread with JSON arguments. Surfaces post `{id,name,args}` to the `fleetdeck` handler and are answered with `window.fleetdeckHost._reply(id,ok,value)`, one call at a time in order, only to the surface that called (`TestASurfacesCallsAreAnsweredOneAtATimeInTheOrderMade`).
+- An unknown binding answers `unknown binding: <name>`; a board-only binding is not even defined for a surface (`TestABoardOnlyBindingRefusesASideSurface…`); names are sorted so the script is stable.
+- The host script is injected at document start into all three views and defines `{version:1, surface, glass, receive, _reply}`; `stand` and `standOpen` only on a stand. Board scripts, in order: host, topband, notice, page load — all before the first navigation.
+
+| Binding | Surfaces | Meaning |
+| --- | --- | --- |
+| `fleetdeckLayout` | board | frame up or down |
+| `fleetdeckCapsules` | board | draw the capsule row |
+| `fleetdeckTheme` | board | app appearance |
+| `fleetdeckTopBand` | board | drag band height |
+| `fleetdeckOpen` | all | open in the board or focus the orchestrator |
+| `fleetdeckSwitchFleet` | all | navigate the board to a fleet |
+| `fleetdeckPanel` | all | fold or unfold a panel |
+| `fleetdeckPageLoaded` | all | load state |
+| `fleetdeckReload` | all | reload all views |
+| `fleetdeckUpdate` | all | run the update |
+| `fleetdeckUpdateKnown` | all | last update report |
+| `fleetdeckPanelNotice` | all | notice markup or "" |
+| `fleetdeckPanelNoticeShown` | board | log what was painted |
+| `fleetdeckReplacePanel` | board | the notice's replace button |
+| `fleetdeckStartPanel` | board | keeper retry |
+| `fleetdeckChooseFolder` | board | `NSOpenPanel` for a folder |
+| `fleetdeckReveal` | board | reveal in Finder |
+| `fleetdeckStandReport` | stand | logged verbatim |
+
+- Window to page, through `receive`, only while the frame is up and the surface has said `panel`: `insets`, `glass`, `theme`, `folded`, `fullscreen`, `open`, `focusTerminal`, `update`, `limits`, `limitSources`, `setTheme`. Evaluated by name: `window.fleetdeckUpdateProgress(...)`, `window.fleetdeckRepaintPanelNotice()`.
+- The notice's buttons are wired with `addEventListener`, never inline `onclick`: the panel's CSP is `script-src 'self'`.
+
+## 8. Menu and keys [platform]
+
+- App menu: "Check for Updates…", "Quit <title>" (⌘Q). Edit: Undo, Redo (⇧⌘Z), Cut, Copy, Paste, Select All. View: Reload (⌘R) targeting the window and reloading all three views, not the responder chain's `reload:`.
+- The menu is the only route for ⌘X/C/V/A/Z/Q/R into the web views.
+- No zoom items: ⌘=, ⌘⇧=, ⌘-, ⌘0 must reach the page as keydown with `metaKey`, and its `preventDefault` must hold.
+
+## 9. Folder chooser and Finder
+
+- `NSOpenPanel`: directories only, may create, single selection, message and prompt from the page, run modally inside the binding; returns the path or "" on cancel.
+- `fleetdeckReveal` uses `activateFileViewerSelectingURLs`. `<input type=file>` uses the web view's own open panel.
+
+## 10. Panel of another build (foreign.go) [Go]
+
+- Offer "Replace with the app's panel" only for a panel the window did not start, not kept by an agent, with no or a dead owner, whose PID `lsof` found. The press carries the PID shown; the keeper re-reads build and PID and signals only while `lsof` still names it.
+- The build is read at every look; a change is reported after two looks in a row; the notice goes after two missed looks.
+
+## 11. Dev app and stands
+
+- Dev app: `bin/fleetdeck-dev.app`, `dev.fleetdeck.dev`, default port 7778; refuses 7777, the operator's `server.port`, no operator config, `--handover`, `--canonical`; writes its config copy to `~/.config/fleetdeck/dev/<port>/config.yaml` at each start (notifications off, own port, dev-made fleets carried); logs `fleetdeck-dev.log` and `fleetdeck-dev-window.log`; stops only its own bundle's panel; never updates, registers or forgets installed bundles, or takes the update lock.
+- Stands, read only when `FLEETDECK_STAND_SOCKET` is set (set but empty refuses to start): `FLEETDECK_STAND_PANEL_START_TIMEOUT`, `FLEETDECK_STAND_WINDOW_SIZE` (at least 800×500), `FLEETDECK_STAND_APPEARANCE`, `FLEETDECK_STAND_OPEN`, `FLEETDECK_STAND_FULLSCREEN=on` (in and out twice), `FLEETDECK_STAND_FOLD`; a bad value refuses start naming the variable. Stands use port 7790 and their own HOME.
+- Log lines the stand checkers parse must keep their format: the board's report JSON, `surfacePageSays`, frame mode and capsule material, frame geometry, capsules, update controls, column scroll, card sheet, top band (`TestAFrameReportLineIsWhatTheStandsCheckerReads`).
+
+## 12. Logging
+
+- The window opens `~/Library/Logs/fleetdeck.log` and hands the descriptor to the panel, which only appends; the failure page shows its tail. The window's own log is stderr, a file only for a dev app.
+- Lines that must survive: `navigation <event>, <t> after the page was asked for`; `the panel's page says "<state>" at <href>`; `asked for the panel's page at <url> (try N)`; `put up the window's page "<heading>"`; `update <step> <detail>`; keeper `panel <state…>`; surfaces logged by kind.
+
+## Known inconsistencies in the sources
+
+- window-and-panel.md gives `panelStartTimeout` as 330 ms in one place; owner.go and the later text say 3 s.
+- A frame_darwin.c comment derives the traffic lights' 26 pt from an 8 pt margin; the margin is 10.
+- Comments in menu_darwin.c and main.go still say the panel outlives the window; it does not.
+- window-and-panel.md says nothing of the frame was on a screen yet; later sections record measurements on macOS 26.
+- `FLEETDECK_STAND_SYSTEM` is documented for stands but read only by CI scripts.
+
+## Coverage gaps
+
+Not read when this list was made: the bodies of capsules_darwin.c, surface_darwin.go, nav_darwin.*, handoverstart.go, leftoverstart.go, staged.go, way.go, watch.go, update.go, startupsteps.go, windowgate.go and the stand-only files; `internal/supervisor`; `web/js/host.js`, `hostactions.js`, `surfaces.js`, `capsules.js`; the stand scripts; live-terminal.md §1–5 and §9–11; `docs/superpowers/specs/2026-09-14-liquid-glass-window-design.md`. Read them before closing the matching section.
