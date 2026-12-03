@@ -125,3 +125,23 @@ test("a fold the window sends folds the column, and its unfold button opens it a
   assert.equal(root.dataset.folded, undefined, "the unfold button did nothing after the window folded the column");
   dom.restore();
 });
+
+// The window's fold is the window's: it changes how the column is drawn and
+// nothing the column does on a fold of its own. The orchestrator lets its
+// terminal go on its own fold (onChange); a panel the window folded kept its
+// terminal, and the stands that fold a panel hold it to that.
+test("a fold the window sends does not run the column's own change", () => {
+  const dom = installDOM();
+  const main = dom.element("main");
+  const root = dom.element("aside");
+  main.append(root);
+
+  let changes = 0;
+  const resize = mountColumnResize(root, undefined, { side: "left", onChange: () => changes++ });
+  resize.paint();
+  const painted = changes;
+  fireEvent(root, WINDOW_FOLD_EVENT, { detail: true });
+  fireEvent(root, WINDOW_FOLD_EVENT, { detail: false });
+  assert.equal(changes, painted, "the window's fold ran the column's own change");
+  dom.restore();
+});

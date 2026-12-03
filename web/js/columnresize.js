@@ -202,10 +202,13 @@ export function mountColumnResize(root, keys, { side = "left", onChange = () => 
   grip = mountColumnGrip(root, width, { side });
   const paint = () => applyColumnState(root, grip, width.state(), onChange);
   // The window folds the panel this column fills (main.js's setFolded): the
-  // column takes the fold as its own, so its own buttons go on working.
+  // column takes the fold as its own, so its own buttons go on working. It is
+  // drawn folded and nothing else: onChange is what the column does on a fold
+  // of its own (the orchestrator lets its terminal go), and a panel the window
+  // folded keeps its terminal, as it always has.
   root.addEventListener(WINDOW_FOLD_EVENT, (event) => {
     width.adopt(event.detail === true);
-    paint();
+    applyColumnState(root, grip, width.state(), () => {});
   });
   return { width, paint };
 }
