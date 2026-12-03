@@ -34,6 +34,7 @@ import { setConfiguredFontSize, setFontSizeWriter } from "./terminalfont.js";
 import { saveSettings } from "./api.js";
 import { capsuleModel } from "./capsules.js";
 import { createLimitsPopover } from "./limitsmenu.js";
+import { WINDOW_FOLD_EVENT } from "./columnresize.js";
 
 // In the fleetdeck window this page is one of three web views, and mounts only
 // its own part of the panel (surfaces.js). The side surfaces keep the centre
@@ -565,8 +566,10 @@ if (host) {
     },
     setFolded: (folded) => {
       panelFolded = folded;
-      if (folded) column.dataset.folded = "1";
-      else delete column.dataset.folded;
+      // The column takes the window's fold as its own (columnresize.js), so its
+      // unfold button works even when the page's storage on this port never
+      // heard of the fold.
+      column.dispatchEvent(new CustomEvent(WINDOW_FOLD_EVENT, { detail: folded }));
     },
     focusTerminal: () => document.querySelector("#orchestrator .xterm-helper-textarea")?.focus(),
     setFullscreen: (on) => {
