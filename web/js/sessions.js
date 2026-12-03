@@ -713,6 +713,7 @@ export function renderSessions(
     now = Date.now,
     switchFleet: goFleet = (name) => switchFleet(name, { storage: pageStorage() }),
     storage = localStore(),
+    openDomain,
   } = {},
 ) {
   // Another fleet's line switches to it. Delegated and attached once, like the
@@ -788,10 +789,15 @@ export function renderSessions(
   const resuming = new Set();
   const resumeErrors = new Map();
 
-  // The windows that make and change domains, built on the first press: they
-  // live in the page's body, outside this column's rewritten markup.
+  // The windows that make and change domains. main.js hands them to the page
+  // holding the board, so they are drawn over the whole window; alone, this
+  // column builds its own on the first press, in this page's body.
   let dialogs = null;
-  const domainDialogs = () => (dialogs ??= mountDomainDialogs(() => lastSnap));
+  const openDomainWindow = openDomain ?? ((name) => {
+    dialogs ??= mountDomainDialogs(() => lastSnap);
+    if (name) dialogs.openRepos(name);
+    else dialogs.openNew();
+  });
 
   // setBody is the one place root.innerHTML is written. The fold/unfold
   // strip goes first in every state (matching the orchestrator's own: it is
@@ -996,9 +1002,9 @@ export function renderSessions(
         render(lastSnap, lastConnected);
       });
     }
-    root.querySelector(".domain-new")?.addEventListener("click", () => domainDialogs().openNew());
+    root.querySelector(".domain-new")?.addEventListener("click", () => openDomainWindow(""));
     for (const el of root.querySelectorAll(".domain-add")) {
-      el.addEventListener("click", () => domainDialogs().openRepos(el.dataset.domain));
+      el.addEventListener("click", () => openDomainWindow(el.dataset.domain));
     }
     for (const el of root.querySelectorAll(".srow")) {
       // A start's own row has no session behind it yet, and opens nothing.

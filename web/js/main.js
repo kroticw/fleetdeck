@@ -26,6 +26,7 @@ import { readHost, callHost } from "./host.js";
 import { regionsFor, layoutReport } from "./surfaces.js";
 import { wireHostActions } from "./hostactions.js";
 import { routesFor } from "./hostroutes.js";
+import { mountDomainDialogs } from "./domains.js";
 import { applyTheme, currentTheme, initTheme, setConfiguredLook, setConfiguredTheme } from "./theme.js";
 import { refreshTerminalThemes } from "./liveterminal.js";
 import { renderSettings } from "./settings.js";
@@ -218,8 +219,18 @@ function openSession(short) {
 // Where an action goes (web/js/hostroutes.js): in a browser tab, here; in the
 // fleetdeck window a side surface hands opening to the board through the window,
 // and every surface switches fleet and folds its panel through it.
+// The domain windows (web/js/domains.js) are drawn by the page that holds the
+// board, over the whole window, whichever column asked for them.
+let domainDialogs = null;
+const openDomain = (name) => {
+  domainDialogs ??= mountDomainDialogs(get);
+  if (name) domainDialogs.openRepos(name);
+  else domainDialogs.openNew();
+};
+
 const routes = routesFor(window, host, {
   openCard: terminalLinks.open,
+  openDomain,
   openDoc: (path) => {
     closeSession();
     cardPanel.close();
@@ -244,7 +255,7 @@ function showSession(short) {
 // panel the board opens. Before this it opened the session instead, because it
 // had no handler of its own and the click reached the row.
 if (regions.has("sessions")) {
-  renderSessions(document.getElementById("sessions"), showSession, routes.openCard, { switchFleet: routes.switchFleet });
+  renderSessions(document.getElementById("sessions"), showSession, routes.openCard, { switchFleet: routes.switchFleet, openDomain: routes.openDomain });
 }
 // In the window the brand, the fleet and the counters are its bar (T-226): the
 // orchestrator surface draws only the update's panel, the others none of it.
@@ -524,6 +535,7 @@ if (host) {
       reader.open(path);
     },
     openSession: showSession,
+    openDomain,
     toggleLimits: (at) => limitsPopover?.toggle(at),
     // "Sources…" in the bar's limits menu: the settings the limits come from.
     openLimitSources,

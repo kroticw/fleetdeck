@@ -25,6 +25,7 @@ export function wireHostActions(win, host, targets) {
         if (message.kind === "card") targets.openCard(message.path);
         else if (message.kind === "doc") targets.openDoc(message.path);
         else if (message.kind === "session") targets.openSession(message.short);
+        else if (message.kind === "domain") targets.openDomain(message.path ?? "");
         return;
       case "limits":
         targets.toggleLimits?.(Number.isFinite(message.left) ? { left: message.left, top: message.top } : undefined);

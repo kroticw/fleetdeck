@@ -374,6 +374,19 @@ func TestOpeningASessionFromASideSurfaceGoesToTheBoardAndFocusesIt(t *testing.T)
 	}
 }
 
+// A domain's window is drawn by the board over the whole window, whichever
+// panel asked for it; its name rides in path.
+func TestOpeningADomainFromASideSurfaceGoesToTheBoardAndFocusesIt(t *testing.T) {
+	got := loadedFrame().open("domain", "VPN", "")
+	want := []effect{
+		sendTo{Surface: "board", Message: map[string]any{"type": "open", "kind": "domain", "path": "VPN"}},
+		focusSurface{Surface: "board"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("effects = %#v", got)
+	}
+}
+
 func TestThePinnedOrchestratorIsFocusedNotOpenedTwice(t *testing.T) {
 	got := loadedFrame().open("orchestrator", "", "")
 	want := []effect{
