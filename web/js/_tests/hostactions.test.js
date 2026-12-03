@@ -10,6 +10,7 @@ const TARGETS = [
   "openCard",
   "openDoc",
   "openSession",
+  "openDomain",
   "showSection",
   "toggleNewCard",
   "toggleLimits",
@@ -56,7 +57,8 @@ test("the board opens what the window asks it to open", () => {
   send({ type: "open", kind: "card", path: "cards/T-1.md" });
   send({ type: "open", kind: "doc", path: "/docs/r.md" });
   send({ type: "open", kind: "session", short: "abc12345" });
-  assert.deepEqual(calls, [["openCard", "cards/T-1.md"], ["openDoc", "/docs/r.md"], ["openSession", "abc12345"]]);
+  send({ type: "open", kind: "domain", path: "VPN" });
+  assert.deepEqual(calls, [["openCard", "cards/T-1.md"], ["openDoc", "/docs/r.md"], ["openSession", "abc12345"], ["openDomain", "VPN"]]);
 });
 
 // The theme is a setting (web/js/settings.js): the window has no capsule to

@@ -17,6 +17,7 @@ import (
 	"github.com/kroticw/fleetdeck/internal/board"
 	"github.com/kroticw/fleetdeck/internal/config"
 	"github.com/kroticw/fleetdeck/internal/daemon"
+	"github.com/kroticw/fleetdeck/internal/domains"
 	"github.com/kroticw/fleetdeck/internal/fleet"
 	"github.com/kroticw/fleetdeck/internal/jobs"
 	"github.com/kroticw/fleetdeck/internal/orchestrator"
@@ -144,6 +145,10 @@ type Collector struct {
 
 	// codexState is the Codex runtimes' state directory; empty lists none.
 	codexState string
+
+	// domains is the operator's domains, carried in every snapshot; nil
+	// carries none.
+	domains *domains.Store
 
 	// repoMu guards repoCache, repoFor's answers keyed by directory.
 	repoMu    sync.Mutex
@@ -636,6 +641,9 @@ func (c *Collector) Collect(ctx context.Context) state.Snapshot {
 	snap.Theme, snap.TerminalFontSize = cfg.UI.Theme, cfg.UI.TerminalFontSize
 	snap.Accent, snap.Glass, snap.TerminalBackground = cfg.UI.Accent, cfg.UI.Glass, cfg.UI.TerminalBackground
 	snap.LimitsLabels = cfg.UsageLabels
+	if c.domains != nil {
+		snap.Domains = c.domains.List()
+	}
 	if cfg.Codex.Enabled && c.codexState != "" {
 		home, _ := codexHome(cfg.Codex, userenv.Environ())
 		entries = append(entries, codexSessionRows(ctx, c.codexState, home, c.now())...)

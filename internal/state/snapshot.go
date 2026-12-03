@@ -17,6 +17,7 @@ import (
 	"github.com/kroticw/fleetdeck/internal/board"
 	"github.com/kroticw/fleetdeck/internal/buildinfo"
 	"github.com/kroticw/fleetdeck/internal/daemon"
+	"github.com/kroticw/fleetdeck/internal/domains"
 	"github.com/kroticw/fleetdeck/internal/fleet"
 	"github.com/kroticw/fleetdeck/internal/transcript"
 	"github.com/kroticw/fleetdeck/internal/usage"
@@ -322,6 +323,9 @@ type Snapshot struct {
 	// LimitsLabels is the operator's word for each model's subscription
 	// (usage.labels), by the model's name in lower case.
 	LimitsLabels map[string]string `json:"limitsLabels,omitempty"`
+	// Domains are the operator's named sets of repositories, which the
+	// session list draws its repository groups under (internal/domains).
+	Domains []domains.Domain `json:"domains,omitempty"`
 }
 
 // Start is one session being started for a card: the card it is for and when

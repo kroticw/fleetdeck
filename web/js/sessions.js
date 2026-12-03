@@ -33,6 +33,7 @@ import { sessionMarks } from "./initials.js";
 import { isWaiting, isWaitingUnknown, isLeftUnanswered } from "./needs.js";
 import { cardNumberHTML } from "./cardnumber.js";
 import { capture, play, reducedMotion, viewportOf } from "./flip.js";
+import { mountDomainDialogs } from "./domains.js";
 
 // The text explaining *why* a session isn't moving. Where needs has words, they
 // are the words that matter. Where it has none -- a flags-only Stalled session,
@@ -417,7 +418,6 @@ export function goneRowHtml(s, state = {}) {
       </div>
       <div class="smeta">
         ${last}
-        ${s.repo ? `<span class="srepo" title="~/${escapeHtml(s.repo)}">${escapeHtml(s.repo)}</span>` : ""}
       </div>
       ${why}
       ${how}
@@ -485,21 +485,70 @@ function repoNameHtml(repo) {
   return `<span class="repo-group-dir">${escapeHtml(repo.slice(0, cut))}</span>${escapeHtml(repo.slice(cut))}`;
 }
 
-// repoGroupsHtml draws running sessions under their repositories' heads. The
-// head is a button that folds its group; a folded group still counts the
-// sessions in it that wait for an answer, so folding never hides a question.
-function repoGroupsHtml(sessions, folded, rows) {
-  return groupByRepo(sessions).map(({ repo, sessions: list }) => {
-    const open = !folded.has(repo);
-    const waiting = list.filter(isWaiting).length;
-    const waitingHtml = waiting
-      ? `<span class="sbadge sbadge-waiting">${escapeHtml(t("waiting"))} ${waiting}</span>`
+// sessionGroups is the column's top-level groups. The operator's domains come
+// first, in their own order (by name), each listed even with nothing running
+// so its + stays in reach; a domain holds the sessions in its own folder and
+// a subgroup per repository of it that has sessions. Every other session
+// stands under its repository (groupByRepo). key is what a group folds by.
+export function sessionGroups(sessions, domains = []) {
+  const owner = new Map();
+  for (const d of domains) {
+    for (const repo of d.repos ?? []) owner.set(repo, d);
+    if (d.dir) owner.set(d.dir, d);
+  }
+  const taken = new Map(domains.map((d) => [d, []]));
+  const loose = [];
+  for (const s of sessions) {
+    const d = owner.get(s.repo ?? "");
+    (d ? taken.get(d) : loose).push(s);
+  }
+  const groups = domains.map((d) => {
+    const list = taken.get(d);
+    const own = list.filter((s) => d.dir && s.repo === d.dir);
+    const subs = groupByRepo(list.filter((s) => !own.includes(s)));
+    return { kind: "domain", key: `domain:${d.name}`, domain: d, own, subs, sessions: [...own, ...subs.flatMap((g) => g.sessions)] };
+  });
+  return groups.concat(groupByRepo(loose).map((g) => ({ kind: "repo", key: g.repo, ...g })));
+}
+
+// countsHtml is what a head says about its sessions: how many are running,
+// how many of those wait for an answer, and how many have stopped.
+function countsHtml(list) {
+  const live = list.filter(isLive);
+  const waiting = live.filter(isWaiting).length;
+  const stopped = list.length - live.length;
+  return `<span class="kcount">${live.length}</span>`
+    + (waiting ? `<span class="sbadge sbadge-waiting">${escapeHtml(t("waiting"))} ${waiting}</span>` : "")
+    + (stopped ? `<span class="repo-group-stopped">${stopped} ${escapeHtml(t("repo_stopped"))}</span>` : "");
+}
+
+// groupsHtml draws sessions under their groups' heads: in each, the running
+// ones and then the stopped ones (draw), so folding a repository puts its
+// stopped sessions away with it. A head is a button that folds its group; a
+// folded group still counts the sessions in it that wait for an answer, so
+// folding never hides a question.
+function groupsHtml(sessions, domains, folded, draw) {
+  return sessionGroups(sessions, domains).map((g) => {
+    const open = !folded.has(g.key);
+    if (g.kind === "repo") {
+      return `<button type="button" class="repo-group-head" data-repo="${escapeHtml(g.repo)}" aria-expanded="${open}">`
+        + `<span class="repo-group-chev" aria-hidden="true"></span>`
+        + `<span class="repo-group-name" title="${escapeHtml(g.repo ? `~/${g.repo}` : t("repo_none"))}">${repoNameHtml(g.repo)}</span>`
+        + `${countsHtml(g.sessions)}</button>`
+        + (open ? draw(g.sessions, g.key) : "");
+    }
+    const name = g.domain.name;
+    const body = open
+      ? draw(g.own, g.key) + g.subs.map((sub) => `<div class="domain-repo-head" title="~/${escapeHtml(sub.repo)}">`
+        + `${repoNameHtml(sub.repo)} ${countsHtml(sub.sessions)}</div>${draw(sub.sessions, `${g.key}/${sub.repo}`)}`).join("")
       : "";
-    return `<button type="button" class="repo-group-head" data-repo="${escapeHtml(repo)}" aria-expanded="${open}">`
+    return `<section class="domain-group"><div class="domain-group-bar">`
+      + `<button type="button" class="domain-group-head" data-fold="${escapeHtml(g.key)}" aria-expanded="${open}">`
       + `<span class="repo-group-chev" aria-hidden="true"></span>`
-      + `<span class="repo-group-name" title="${escapeHtml(repo ? `~/${repo}` : t("repo_none"))}">${repoNameHtml(repo)}</span>`
-      + `<span class="kcount">${list.length}</span>${waitingHtml}</button>`
-      + (open ? rows(waitingFirst(list)) : "");
+      + `<span class="domain-group-name">${escapeHtml(name)}</span>`
+      + `${countsHtml(g.sessions)}</button>`
+      + `<button type="button" class="btn btn-icon btn-sm domain-add" data-domain="${escapeHtml(name)}" aria-label="${escapeHtml(t("domain_add"))}" title="${escapeHtml(t("domain_add"))}">+</button>`
+      + `</div>${body}</section>`;
   }).join("");
 }
 
@@ -544,7 +593,8 @@ const HEAD = `<div class="slist-head">${escapeHtml(t("sessions_title"))}</div>`;
 // The head with how many of the column's sessions are live, as the design's
 // "Sessions · 4 live" (T-226): the counters are the window's bar now.
 function headHtml(live) {
-  return `<div class="slist-head">${escapeHtml(t("sessions_title"))} <span class="slist-live">${live} ${escapeHtml(t("sessions_live"))}</span></div>`;
+  return `<div class="slist-head">${escapeHtml(t("sessions_title"))} <span class="slist-live">${live} ${escapeHtml(t("sessions_live"))}</span>`
+    + `<button type="button" class="btn btn-sm domain-new" title="${escapeHtml(t("domain_new_hint"))}">+ ${escapeHtml(t("domain_new"))}</button></div>`;
 }
 
 // The same fold/unfold strip as the orchestrator column's own — same
@@ -604,16 +654,23 @@ function sizeControlsHtml() {
 // is not answering. That is not the same fact as an empty fleet, and a strip
 // that showed "0" in that state would be reporting a quiet fleet when what is
 // actually happening is that nobody has been asked.
-export function foldedStripHtml(sessions, stalledNow) {
+export function foldedStripHtml(sessions, stalledNow, domains = []) {
   if (sessions == null) {
     return `<div class="sfold"><div class="sfold-count sfold-unknown" title="${escapeHtml(t("folded_unknown"))}">—</div></div>`;
   }
 
-  // In the open column's order: by repository, waiting first inside each, with
-  // a divider where one repository's marks end and the next one's begin.
-  const groups = groupByRepo(sessions.filter(isLive));
-  const running = groups.flatMap((g) => waitingFirst(g.sessions));
-  const firstOf = new Map(groups.slice(1).map((g) => [waitingFirst(g.sessions)[0].short, g.repo]));
+  // In the open column's order: by domain and repository, waiting first inside
+  // each, with a divider where one group's marks end and the next one's begin.
+  const groups = sessionGroups(sessions.filter(isLive), domains)
+    .map((g) => ({
+      title: g.kind === "domain" ? g.domain.name : g.repo || t("repo_none"),
+      list: g.kind === "domain"
+        ? [...waitingFirst(g.own), ...g.subs.flatMap((sub) => waitingFirst(sub.sessions))]
+        : waitingFirst(g.sessions),
+    }))
+    .filter((g) => g.list.length > 0);
+  const running = groups.flatMap((g) => g.list);
+  const firstOf = new Map(groups.slice(1).map((g) => [g.list[0].short, g.title]));
   const marks = sessionMarks(running);
 
   const countLabel = escapeHtml(t("folded_running"));
@@ -621,7 +678,7 @@ export function foldedStripHtml(sessions, stalledNow) {
 
   const items = running.map((s) => {
     const sep = firstOf.has(s.short)
-      ? `<span class="sfold-sep" title="${escapeHtml(firstOf.get(s.short) || t("repo_none"))}"></span>`
+      ? `<span class="sfold-sep" title="${escapeHtml(firstOf.get(s.short))}"></span>`
       : "";
     const waiting = isWaiting(s);
     const stalled = !waiting && stalledNow?.has?.(s.short);
@@ -663,6 +720,7 @@ export function renderSessions(
     now = Date.now,
     switchFleet: goFleet = (name) => switchFleet(name, { storage: pageStorage() }),
     storage = localStore(),
+    openDomain,
   } = {},
 ) {
   // Another fleet's line switches to it. Delegated and attached once, like the
@@ -737,6 +795,16 @@ export function renderSessions(
   // two seconds and anything held in it would not.
   const resuming = new Set();
   const resumeErrors = new Map();
+
+  // The windows that make and change domains. main.js hands them to the page
+  // holding the board, so they are drawn over the whole window; alone, this
+  // column builds its own on the first press, in this page's body.
+  let dialogs = null;
+  const openDomainWindow = openDomain ?? ((name) => {
+    dialogs ??= mountDomainDialogs(() => lastSnap);
+    if (name) dialogs.openRepos(name);
+    else dialogs.openNew();
+  });
 
   // setBody is the one place root.innerHTML is written. The fold/unfold
   // strip goes first in every state (matching the orchestrator's own: it is
@@ -828,18 +896,8 @@ export function renderSessions(
     const unclaimed = multi ? groups.unclaimed : [];
     const others = multi ? groups.others : [];
 
-    // The sessions that are no longer running are drawn apart, below
-    // everything that is, in their own two groups. They are kept out of the
-    // running list rather than mixed into it because every ordering and
-    // every badge above is about a session that is working: a stopped one
-    // sorted among them by how long it has been "silent" would sit at the
-    // top of the column claiming the attention of a person it no longer
-    // needs.
-    //
-    // This fleet's stopped sessions and the unclaimed ones share the two
-    // groups. Whose fleet a session belongs to is a question about work in
-    // progress, and there is none here; splitting these four ways would cost
-    // a person three extra headings to read past to reach the running fleet.
+    // The sessions that are no longer running sit in their repository's
+    // group, below its running ones (see draw below), so they fold away with it.
     const running = sessions.filter(isLive);
     const gone = [...sessions, ...unclaimed].filter((s) => !isLive(s));
 
@@ -893,8 +951,29 @@ export function renderSessions(
     // stalledNow. The arrow below is required, not stylistic.
     const rows = (list) => list.map((s) => rowHtml(s, stalledNow.has(s.short), s.cardPath ? startOf.get(s.cardPath) : undefined)).join("");
     const folded = foldedRepos(storage);
-    const unclaimedHtml = orderedUnclaimed.length
-      ? `<div class="fleet-group-head">${escapeHtml(t("fleet_none"))}</div>${repoGroupsHtml(orderedUnclaimed, folded, rows)}`
+    // Domains group this fleet's own sessions; the unclaimed ones, a list of
+    // their own, stand by repository.
+    const domains = snap.domains ?? [];
+    // A group's rows: the running ones, waiting first, then the stopped ones,
+    // newest first as the collector lists them. Every ordering and badge of a
+    // running row is about work in progress, so a stopped session never sits
+    // among them; it sits below them in its own repository, which is what
+    // lets folding the repository put it away.
+    // The stopped ones have a head of their own, which folds them alone and
+    // leaves the running ones in view; key names the group they are in.
+    const draw = (list, key) => {
+      const stopped = list.filter((s) => !isLive(s));
+      const fold = `stopped:${key}`;
+      const open = !folded.has(fold);
+      const stoppedHtml = stopped.length
+        ? `<button type="button" class="stopped-head" data-fold="${escapeHtml(fold)}" aria-expanded="${open}">`
+          + `<span class="repo-group-chev" aria-hidden="true"></span>${stopped.length} ${escapeHtml(t("repo_stopped"))}</button>`
+          + (open ? stopped.map((s) => goneRowHtml(s, { busy: resuming.has(s.short), error: resumeErrors.get(s.short) })).join("") : "")
+        : "";
+      return rows(waitingFirst(list.filter(isLive))) + stoppedHtml;
+    };
+    const unclaimedHtml = unclaimed.length
+      ? `<div class="fleet-group-head">${escapeHtml(t("fleet_none"))}</div>${groupsHtml(unclaimed, [], folded, draw)}`
       : "";
 
     // A job store that could not be read is said out loud rather than shown
@@ -911,13 +990,6 @@ export function renderSessions(
       if (!gone.some((s) => s.short === short)) resumeErrors.delete(short);
     }
 
-    const goneGroup = (list, label) => (list.length
-      ? `<div class="fleet-group-head">${escapeHtml(label)} <span class="kcount">${list.length}</span></div>`
-        + list.map((s) => goneRowHtml(s, { busy: resuming.has(s.short), error: resumeErrors.get(s.short) })).join("")
-      : "");
-    const goneHtml = jobsErrorHtml
-      + goneGroup(gone.filter(isResumable), t("stopped_group"))
-      + goneGroup(gone.filter((s) => !isResumable(s)), t("gone_group"));
 
     // The strip stands for the same sessions the column's own rows do: this
     // fleet's, and the ones no fleet claims, which the open column lists
@@ -926,17 +998,21 @@ export function renderSessions(
     // summary lines either, which are not sessions at all.
     // Unchanged, the nodes on screen are the ones already wired below.
     const wrote = setBody(
-      headHtml(running.length + orderedUnclaimed.length) + errorHtml + emptyHtml + startsHtml + repoGroupsHtml(ordered, folded, rows) + unclaimedHtml + goneHtml + others.map(fleetOtherHtml).join(""),
-      foldedStripHtml([...sessions, ...unclaimed], stalledNow),
+      headHtml(running.length + orderedUnclaimed.length) + errorHtml + emptyHtml + startsHtml + groupsHtml(sessions, domains, folded, draw) + unclaimedHtml + jobsErrorHtml + others.map(fleetOtherHtml).join(""),
+      foldedStripHtml([...sessions, ...unclaimed], stalledNow, domains),
     );
     if (!wrote) return;
     applyContextWidths(root);
 
-    for (const el of root.querySelectorAll(".repo-group-head")) {
+    for (const el of root.querySelectorAll(".repo-group-head, .domain-group-head, .stopped-head")) {
       el.addEventListener("click", () => {
-        toggleRepoFold(el.dataset.repo, storage);
+        toggleRepoFold(el.dataset.fold ?? el.dataset.repo, storage);
         render(lastSnap, lastConnected);
       });
+    }
+    root.querySelector(".domain-new")?.addEventListener("click", () => openDomainWindow(""));
+    for (const el of root.querySelectorAll(".domain-add")) {
+      el.addEventListener("click", () => openDomainWindow(el.dataset.domain));
     }
     for (const el of root.querySelectorAll(".srow")) {
       // A start's own row has no session behind it yet, and opens nothing.

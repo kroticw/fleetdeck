@@ -1,9 +1,13 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/kroticw/fleetdeck/internal/config"
+	"github.com/kroticw/fleetdeck/internal/domains"
 )
 
 // mkdirs makes each directory under root and returns root.
@@ -61,6 +65,27 @@ func TestRepoOf(t *testing.T) {
 	}
 	if got := repoOf(home, ""); got != "" {
 		t.Errorf("no directory is no repository: got %q", got)
+	}
+}
+
+// The snapshot carries the operator's domains, which the session list groups
+// repositories under.
+func TestCollectCarriesTheDomains(t *testing.T) {
+	store, err := domains.Open(filepath.Join(t.TempDir(), "domains.json"), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(domains.Domain{Name: "VPN", Repos: []string{"vpn/a"}}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.BoardPath = t.TempDir()
+	cfg.UsageEnabled = false
+	c := NewCollector(cfg, deadDaemon(t), nil, t.TempDir())
+	c.domains = store
+	snap := c.Collect(context.Background())
+	if len(snap.Domains) != 1 || snap.Domains[0].Name != "VPN" {
+		t.Fatalf("domains = %+v", snap.Domains)
 	}
 }
 

@@ -13,6 +13,14 @@ var homeDir = func() string {
 	return home
 }()
 
+// domainsPath is the domains file (internal/domains) beside configPath.
+func domainsPath(configPath string) string {
+	if abs, err := filepath.Abs(configPath); err == nil {
+		configPath = abs
+	}
+	return filepath.Join(filepath.Dir(configPath), "domains.json")
+}
+
 // repoOf names the repository dir belongs to as a path from home: the
 // nearest directory up from dir that holds a .git, or, when that .git is a
 // linked worktree's file, the repository the worktree was made from — so a

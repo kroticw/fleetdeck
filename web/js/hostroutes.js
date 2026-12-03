@@ -16,6 +16,9 @@ export function routesFor(win, host, local) {
     openCard: (path) => open({ kind: "card", path }, () => local.openCard(path)),
     openDoc: (path) => open({ kind: "doc", path }, () => local.openDoc(path)),
     openSession: (short) => open({ kind: "session", short }, () => local.openSession(short)),
+    // A domain's window ("" a new domain), drawn over the whole window by the
+    // board. The name rides in path, which the window passes on as it is.
+    openDomain: (name) => open({ kind: "domain", path: name }, () => local.openDomain(name)),
     switchFleet: (name) => callHost(win, "fleetdeckSwitchFleet", name),
     fold: (side, folded) => callHost(win, "fleetdeckPanel", { side, folded }),
     openOrchestrator: () => callHost(win, "fleetdeckOpen", { kind: "orchestrator" }),

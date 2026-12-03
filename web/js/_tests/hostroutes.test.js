@@ -32,6 +32,8 @@ test("a side surface sends opening, fleet switching and folding to the window", 
   routes.openSession("abc12345");
   routes.openCard("cards/T-1.md");
   routes.openDoc("/docs/r.md");
+  routes.openDomain("VPN");
+  routes.openDomain("");
   routes.switchFleet("home");
   routes.fold("sessions", true);
   assert.deepEqual(calls, []);
@@ -39,6 +41,8 @@ test("a side surface sends opening, fleet switching and folding to the window", 
     ["open", { kind: "session", short: "abc12345" }],
     ["open", { kind: "card", path: "cards/T-1.md" }],
     ["open", { kind: "doc", path: "/docs/r.md" }],
+    ["open", { kind: "domain", path: "VPN" }],
+    ["open", { kind: "domain", path: "" }],
     ["fleet", "home"],
     ["panel", { side: "sessions", folded: true }],
   ]);
