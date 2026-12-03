@@ -51,5 +51,15 @@ test("a domain's window lists its repositories, offers the rest and adds one on 
   const add = calls.find((c) => c.method === "POST");
   assert.equal(add.url, "/api/domains/VPN/repos");
   assert.deepEqual(JSON.parse(add.body), { repo: "vpn/b" });
+
+  const name = dom.document.body.querySelector(".domain-name");
+  assert.equal(name.value, "VPN", "the name field starts on the domain's name");
+  name.value = "Network";
+  fireEvent(dom.document.body.querySelector(".domain-rename"), "click");
+  await settle();
+  const rename = calls.find((c) => c.method === "PATCH");
+  assert.equal(rename.url, "/api/domains/VPN");
+  assert.deepEqual(JSON.parse(rename.body), { name: "Network" });
+  assert.ok(dom.document.body.textContent.includes("Repositories of Network"), "the title follows the new name");
   dom.restore();
 });

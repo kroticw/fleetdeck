@@ -70,6 +70,19 @@ func (s *Store) Create(d Domain) error {
 	})
 }
 
+// Rename gives the domain named name the name to; its folder and
+// repositories stay.
+func (s *Store) Rename(name, to string) error {
+	return s.change(func(list []Domain) ([]Domain, error) {
+		i, err := find(list, name)
+		if err != nil {
+			return nil, err
+		}
+		list[i].Name = to
+		return list, nil
+	})
+}
+
 // Delete removes the domain named name. Its repositories go back to standing
 // on their own.
 func (s *Store) Delete(name string) error {
@@ -196,7 +209,7 @@ func normalize(list []Domain) ([]Domain, error) {
 			return nil, fmt.Errorf("domain %q: dir %q must be inside the home directory", d.Name, d.Dir)
 		}
 		d.Dir = dir
-		repos := []string{}
+		var repos []string
 		for _, r := range d.Repos {
 			repo, err := board.NormalizeRepo(r)
 			if err != nil || repo == "" {

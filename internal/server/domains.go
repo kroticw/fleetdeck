@@ -40,6 +40,20 @@ func (d Deps) handleCreateDomain(w http.ResponseWriter, r *http.Request) {
 	d.domainWrite(w, store.Create(body))
 }
 
+func (d Deps) handleRenameDomain(w http.ResponseWriter, r *http.Request) {
+	store := d.domainStore(w)
+	if store == nil {
+		return
+	}
+	var body struct {
+		Name string `json:"name"`
+	}
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	d.domainWrite(w, store.Rename(r.PathValue("name"), body.Name))
+}
+
 func (d Deps) handleDeleteDomain(w http.ResponseWriter, r *http.Request) {
 	if store := d.domainStore(w); store != nil {
 		d.domainWrite(w, store.Delete(r.PathValue("name")))

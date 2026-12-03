@@ -109,6 +109,25 @@ func TestRemoveRepoAndDelete(t *testing.T) {
 	}
 }
 
+func TestRenameKeepsTheDomainsRepositories(t *testing.T) {
+	s, _ := newStore(t)
+	_ = s.Create(Domain{Name: "VPN", Dir: "vpn", Repos: []string{"vpn/a"}})
+	_ = s.Create(Domain{Name: "Home"})
+	if err := s.Rename("VPN", " Сеть "); err != nil {
+		t.Fatal(err)
+	}
+	want := []Domain{{Name: "Home"}, {Name: "Сеть", Dir: "vpn", Repos: []string{"vpn/a"}}}
+	if got := s.List(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v", got)
+	}
+	if err := s.Rename("Сеть", "home"); err == nil {
+		t.Fatal("a name another domain has is refused")
+	}
+	if err := s.Rename("Nope", "x"); err == nil {
+		t.Fatal("no domain by that name: refused")
+	}
+}
+
 func TestListIsACopy(t *testing.T) {
 	s, _ := newStore(t)
 	_ = s.Create(Domain{Name: "VPN", Repos: []string{"vpn/a"}})

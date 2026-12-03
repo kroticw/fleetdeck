@@ -32,6 +32,8 @@ func TestDomainRoutesMakeAndChangeADomain(t *testing.T) {
 		{http.MethodPost, "/api/domains", `{"name":"VPN","dir":"vpn","repos":["vpn/a"]}`},
 		{http.MethodPost, "/api/domains/VPN/repos", `{"repo":"vpn/b"}`},
 		{http.MethodDelete, "/api/domains/VPN/repos?repo=vpn%2Fa", ``},
+		{http.MethodPatch, "/api/domains/VPN", `{"name":"Network"}`},
+		{http.MethodPatch, "/api/domains/Network", `{"name":"VPN"}`},
 	}
 	for _, s := range steps {
 		if rec := do(d, s.method, s.path, s.body); rec.Code != http.StatusNoContent {

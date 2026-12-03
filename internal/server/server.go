@@ -373,6 +373,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("POST /api/pick-directory", d.handlePickDirectory)
 	mux.HandleFunc("GET /api/repos", d.handleRepos)
 	mux.HandleFunc("POST /api/domains", d.handleCreateDomain)
+	mux.HandleFunc("PATCH /api/domains/{name}", d.handleRenameDomain)
 	mux.HandleFunc("DELETE /api/domains/{name}", d.handleDeleteDomain)
 	mux.HandleFunc("POST /api/domains/{name}/repos", d.handleAddDomainRepo)
 	mux.HandleFunc("DELETE /api/domains/{name}/repos", d.handleRemoveDomainRepo)

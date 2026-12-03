@@ -559,6 +559,8 @@ const en = {
   domain_delete: "Delete domain",
   domain_delete_confirm: "Press again to delete",
   domain_done: "Done",
+  domain_rename: "Rename",
+  domain_current: "In the domain",
   fleet_sessions: "sessions",
   fleet_waiting: "waiting",
   // The menu that replaced the row of fleet buttons. It is shown with one
@@ -1153,6 +1155,8 @@ const ru = {
   domain_delete: "Удалить домен",
   domain_delete_confirm: "Нажмите ещё раз, чтобы удалить",
   domain_done: "Готово",
+  domain_rename: "Переименовать",
+  domain_current: "В домене",
   fleet_sessions: "сессий",
   fleet_waiting: "ждут ответа",
   fleet_menu: "флот",

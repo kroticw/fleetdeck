@@ -5,7 +5,7 @@
 
 import { createDialog } from "./dialog.js";
 import { t } from "./i18n.js";
-import { addDomainRepo, createDomain, deleteDomain, pickDirectory, removeDomainRepo, reposIn } from "./api.js";
+import { addDomainRepo, createDomain, deleteDomain, pickDirectory, removeDomainRepo, renameDomain, reposIn } from "./api.js";
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -192,6 +192,14 @@ function mountNewDialog(getSnap, doc, thenAddRepos) {
 function mountReposDialog(getSnap, doc) {
   const dialog = createDialog({ title: t("domain_repos_title"), size: "wide" });
   dialog.element.className += " domain-dialog";
+  const nameLabel = el("label", "domain-label", t("domain_name"));
+  const name = el("input", "domain-name");
+  name.id = "domain-rename";
+  nameLabel.setAttribute("for", "domain-rename");
+  const rename = button("btn btn-sm domain-rename", t("domain_rename"));
+  const nameRow = el("div", "domain-row");
+  nameRow.append(name, rename);
+  const currentLabel = el("div", "domain-label", t("domain_current"));
   const current = el("div", "domain-list domain-current");
   const search = el("input", "domain-search");
   search.setAttribute("type", "search");
@@ -200,7 +208,7 @@ function mountReposDialog(getSnap, doc) {
   const offered = el("div", "domain-offered");
   const pick = button("btn btn-sm domain-pick", t("domain_pick_repo"));
   const error = el("div", "setup-error domain-error");
-  dialog.body.append(current, search, offered, pick, error);
+  dialog.body.append(nameLabel, nameRow, currentLabel, current, search, offered, pick, error);
   const remove = button("btn domain-delete", t("domain_delete"));
   const done = button("btn btn-primary", t("domain_done"));
   dialog.foot.append(remove, done);
@@ -269,6 +277,17 @@ function mountReposDialog(getSnap, doc) {
     remove.textContent = confirming ? t("domain_delete_confirm") : t("domain_delete");
   };
 
+  const retitle = () => {
+    dialog.window.querySelector(".dialog-title").textContent = `${t("domain_repos_title")} ${domain.name}`;
+  };
+  rename.addEventListener("click", () => run(async () => {
+    const to = name.value.trim();
+    if (to === "" || to === domain.name) return;
+    await renameDomain(domain.name, to);
+    domain.name = to;
+    retitle();
+  }));
+
   search.addEventListener("input", draw);
   pick.addEventListener("click", () => run(async () => {
     const repo = await pickDirectory(t("domain_pick_repo_prompt"));
@@ -293,14 +312,16 @@ function mountReposDialog(getSnap, doc) {
   done.addEventListener("click", () => dialog.close());
 
   return {
-    async open(name, known) {
-      const found = (getSnap()?.domains ?? []).find((d) => d.name === name) ?? known;
+    async open(domainName, known) {
+      const found = (getSnap()?.domains ?? []).find((d) => d.name === domainName) ?? known;
       if (!found) return;
       domain = { name: found.name, dir: found.dir ?? "", repos: [...(found.repos ?? [])] };
       confirming = false;
       search.value = "";
       inDir = [];
-      dialog.window.querySelector(".dialog-title").textContent = `${t("domain_repos_title")} ${domain.name}`;
+      name.value = domain.name;
+      error.textContent = "";
+      retitle();
       draw();
       dialog.open();
       if (domain.dir) {

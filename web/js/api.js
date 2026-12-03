@@ -199,6 +199,10 @@ export function createDomain({ name, dir = "", repos = [] }) {
   return domainCall("/api/domains", "POST", { name: String(name), dir: String(dir), repos: repos.map(String) });
 }
 
+export function renameDomain(name, to) {
+  return domainCall(`/api/domains/${encodeURIComponent(name)}`, "PATCH", { name: String(to) });
+}
+
 export function deleteDomain(name) {
   return domainCall(`/api/domains/${encodeURIComponent(name)}`, "DELETE");
 }
