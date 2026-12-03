@@ -53,6 +53,27 @@ test("a stopped session sits in its repository, below the running ones, and fold
   dom.restore();
 });
 
+test("a group's stopped sessions fold on their own, leaving its running ones open", async () => {
+  const snap = {
+    sessions: [
+      { short: "aa11", name: "running", lifecycle: "live", state: "working", needs: "", repo: "vpn/ksh-client" },
+      { short: "bb22", name: "stopped", lifecycle: "stopped", repo: "vpn/ksh-client" },
+    ],
+  };
+  let { root, dom } = await list(snap);
+  assert.match(root.innerHTML, /<button type="button" class="stopped-head" data-fold="stopped:vpn\/ksh-client" aria-expanded="true">/);
+  dom.restore();
+
+  const storage = new MemoryStorage();
+  toggleRepoFold("stopped:vpn/ksh-client", storage);
+  ({ root, dom } = await list(snap, storage));
+  const html = root.innerHTML;
+  assert.ok(html.includes('data-short="aa11"'), "the running session stays");
+  assert.ok(!html.includes('data-short="bb22"'), "the stopped one is folded away");
+  assert.match(html, /data-fold="stopped:vpn\/ksh-client" aria-expanded="false">[\s\S]*?1 stopped/, "and still counted");
+  dom.restore();
+});
+
 test("the folded strip keeps the groups' order and divides them", () => {
   const html = foldedStripHtml([
     { short: "aa11", name: "one", repo: "vpn/ksh-client", needs: "" },

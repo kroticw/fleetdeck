@@ -535,12 +535,12 @@ function groupsHtml(sessions, domains, folded, draw) {
         + `<span class="repo-group-chev" aria-hidden="true"></span>`
         + `<span class="repo-group-name" title="${escapeHtml(g.repo ? `~/${g.repo}` : t("repo_none"))}">${repoNameHtml(g.repo)}</span>`
         + `${countsHtml(g.sessions)}</button>`
-        + (open ? draw(g.sessions) : "");
+        + (open ? draw(g.sessions, g.key) : "");
     }
     const name = g.domain.name;
     const body = open
-      ? draw(g.own) + g.subs.map((sub) => `<div class="domain-repo-head" title="~/${escapeHtml(sub.repo)}">`
-        + `${repoNameHtml(sub.repo)} ${countsHtml(sub.sessions)}</div>${draw(sub.sessions)}`).join("")
+      ? draw(g.own, g.key) + g.subs.map((sub) => `<div class="domain-repo-head" title="~/${escapeHtml(sub.repo)}">`
+        + `${repoNameHtml(sub.repo)} ${countsHtml(sub.sessions)}</div>${draw(sub.sessions, `${g.key}/${sub.repo}`)}`).join("")
       : "";
     return `<section class="domain-group"><div class="domain-group-bar">`
       + `<button type="button" class="domain-group-head" data-fold="${escapeHtml(g.key)}" aria-expanded="${open}">`
@@ -959,8 +959,19 @@ export function renderSessions(
     // running row is about work in progress, so a stopped session never sits
     // among them; it sits below them in its own repository, which is what
     // lets folding the repository put it away.
-    const draw = (list) => rows(waitingFirst(list.filter(isLive)))
-      + list.filter((s) => !isLive(s)).map((s) => goneRowHtml(s, { busy: resuming.has(s.short), error: resumeErrors.get(s.short) })).join("");
+    // The stopped ones have a head of their own, which folds them alone and
+    // leaves the running ones in view; key names the group they are in.
+    const draw = (list, key) => {
+      const stopped = list.filter((s) => !isLive(s));
+      const fold = `stopped:${key}`;
+      const open = !folded.has(fold);
+      const stoppedHtml = stopped.length
+        ? `<button type="button" class="stopped-head" data-fold="${escapeHtml(fold)}" aria-expanded="${open}">`
+          + `<span class="repo-group-chev" aria-hidden="true"></span>${stopped.length} ${escapeHtml(t("repo_stopped"))}</button>`
+          + (open ? stopped.map((s) => goneRowHtml(s, { busy: resuming.has(s.short), error: resumeErrors.get(s.short) })).join("") : "")
+        : "";
+      return rows(waitingFirst(list.filter(isLive))) + stoppedHtml;
+    };
     const unclaimedHtml = unclaimed.length
       ? `<div class="fleet-group-head">${escapeHtml(t("fleet_none"))}</div>${groupsHtml(unclaimed, [], folded, draw)}`
       : "";
@@ -993,7 +1004,7 @@ export function renderSessions(
     if (!wrote) return;
     applyContextWidths(root);
 
-    for (const el of root.querySelectorAll(".repo-group-head, .domain-group-head")) {
+    for (const el of root.querySelectorAll(".repo-group-head, .domain-group-head, .stopped-head")) {
       el.addEventListener("click", () => {
         toggleRepoFold(el.dataset.fold ?? el.dataset.repo, storage);
         render(lastSnap, lastConnected);

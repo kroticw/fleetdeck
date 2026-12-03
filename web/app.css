@@ -823,8 +823,31 @@ body {
   transition: transform 120ms;
 }
 
-.repo-group-head[aria-expanded="true"] .repo-group-chev::before {
+.repo-group-head[aria-expanded="true"] .repo-group-chev::before,
+.stopped-head[aria-expanded="true"] .repo-group-chev::before {
   transform: rotate(90deg);
+}
+
+/* The head over a group's stopped sessions: quieter than the group's own,
+   and indented under it, so it reads as part of the group. */
+.stopped-head {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  min-height: 28px;
+  margin-left: var(--gap);
+  padding: 0 var(--gap);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--fs-2xs);
+  cursor: pointer;
+}
+
+.stopped-head:hover {
+  background: var(--neutral-soft);
 }
 
 .repo-group-name {
