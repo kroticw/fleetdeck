@@ -116,7 +116,7 @@ else
 EXPECT_SEAL := developer-id
 endif
 
-.PHONY: build test test-web lint run verify-ldflags dist verify-dist dist-app verify-dist-app notarize-app dist-dmg verify-dist-dmg notarize-dmg publish-release dmg-background dmg-layout fleetdeck window-app dev-app install icon
+.PHONY: build test test-web lint run verify-ldflags dist verify-dist dist-app verify-dist-app notarize-app dist-dmg verify-dist-dmg notarize-dmg publish-release dmg-background dmg-layout fleetdeck window-app dev-app install icon native-spike test-native
 
 # Build every command under ./cmd into $(BINDIR) -- fleetdeck-window only on darwin,
 # see BUILD_BIN_NAMES above.
@@ -124,6 +124,19 @@ build:
 	@for b in $(BUILD_BIN_NAMES); do \
 		go build -ldflags "$(LDFLAGS)" -o $(BINDIR)/$$b ./cmd/$$b || exit 1; \
 	done
+
+# native-spike builds phase 0 of the native client (macos/): the panel binary it
+# starts as its own child, and the SwiftUI app with the SwiftTerm terminal. It is
+# not opened here: it attaches to real sessions, so the operator runs it.
+SPIKE_PORT ?= 7779
+native-spike:
+	go build -ldflags "$(LDFLAGS)" -o $(BINDIR)/fleetdeck ./cmd/fleetdeck
+	swift build --package-path macos -c release
+	@echo "run: FLEETDECK_PANEL_BIN=$(abspath $(BINDIR))/fleetdeck FLEETDECK_SPIKE_PORT=$(SPIKE_PORT) $$(swift build --package-path macos -c release --show-bin-path)/fleetdeck-spike"
+
+# test-native runs the native client's Swift tests.
+test-native:
+	swift test --package-path macos
 
 # test runs every Go test and, through go test, the board's Python tests as well
 # (plugin/templates/board_scripts_test.go), so it needs python3 and fails in words
