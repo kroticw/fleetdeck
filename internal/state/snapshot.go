@@ -311,6 +311,9 @@ type Snapshot struct {
 	Accent             string `json:"accent,omitempty"`
 	Glass              string `json:"glass,omitempty"`
 	TerminalBackground string `json:"terminalBackground,omitempty"`
+	// Language is the interface's language (ui.language), empty to follow
+	// the system; a page whose words are in another reloads into it.
+	Language string `json:"language,omitempty"`
 	// LimitsLabels is the operator's word for each model's subscription
 	// (usage.labels), by the model's name in lower case.
 	LimitsLabels map[string]string `json:"limitsLabels,omitempty"`

@@ -43,6 +43,7 @@ fleetdeck настраивается одним YAML-файлом. Эта стр
 | `ui.accent` | строка | не задано (индиго) | `indigo`, `blue`, `teal`, `violet`, `rose` или `graphite`: `ui.accent "%s" is not one of indigo, blue, teal, violet, rose, graphite` |
 | `ui.glass` | строка | не задано (стекло окна) | `reduced` или `opaque`: `ui.glass "%s" is not one of reduced, opaque (or empty, to show the window's glass)` |
 | `ui.terminal_background` | строка | не задано (как у темы) | `dark`: `ui.terminal_background "%s" is not one of dark (or empty, to follow the theme)` |
+| `ui.language` | строка | не задано (как в системе) | `en` или `ru`: `ui.language "%s" is not one of en, ru (or empty, to follow the system)` |
 | `name` | строка | папка над `board.path`, `main`, если она ничего не говорит | пустое имя, пробелы вокруг или управляющий символ: `the top-level fleet: name ...`; имя другого флота: см. [Несколько флотов](#несколько-флотов) |
 | `fleets` | список флотов | не задан (пусто) | см. [Несколько флотов](#несколько-флотов) |
 | `fleets[].name` | строка | нет: обязателен | пусто, пробелы по краям или управляющий символ: `fleets[N]: name ...`; имя другого флота: `fleets[1]: name "clining" is already the name of fleets[0]` |

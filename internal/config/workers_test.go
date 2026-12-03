@@ -125,6 +125,20 @@ func TestTheAccentGlassAndTerminalGroundAreReadAndChecked(t *testing.T) {
 	}
 }
 
+// The interface language is the look too: empty follows the system.
+func TestTheLanguageIsReadAndChecked(t *testing.T) {
+	c, err := loadText(t, "board:\n    path: /b\nui:\n    language: ru\n")
+	if err != nil || c.UI.Language != "ru" {
+		t.Fatalf("UI = %+v, err %v", c.UI, err)
+	}
+	if back, _ := saveAndReload(t, c); back.UI.Language != "ru" {
+		t.Fatalf("round trip gave %+v", back.UI)
+	}
+	if _, err := loadText(t, "board:\n    path: /b\nui:\n    language: de\n"); err == nil {
+		t.Fatal("a language the page has no words for was accepted")
+	}
+}
+
 // Each model's subscription is the operator's word for it, shown in the limits
 // menu: the panel cannot learn that an account is "Max" or "ChatGPT Pro".
 func TestTheLimitsLabelsAreReadAndKeptByModel(t *testing.T) {

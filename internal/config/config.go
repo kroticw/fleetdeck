@@ -336,7 +336,13 @@ type UI struct {
 	Accent             string `yaml:"accent,omitempty"`
 	Glass              string `yaml:"glass,omitempty"`
 	TerminalBackground string `yaml:"terminal_background,omitempty"`
+	// Language is the interface's language; empty follows the system.
+	Language string `yaml:"language,omitempty"`
 }
+
+// Languages are ui.language's values besides empty, which follows the
+// system: the languages the page has words for.
+var Languages = []string{"en", "ru"}
 
 // Themes are ui.theme's values besides empty, which follows the system.
 var Themes = []string{"light", "dark"}
@@ -646,6 +652,9 @@ func validate(c Config) error {
 	}
 	if a := c.UI.Accent; a != "" && !slices.Contains(Accents, a) {
 		return fmt.Errorf("ui.accent %q is not one of %s", a, strings.Join(Accents, ", "))
+	}
+	if l := c.UI.Language; l != "" && !slices.Contains(Languages, l) {
+		return fmt.Errorf("ui.language %q is not one of %s (or empty, to follow the system)", l, strings.Join(Languages, ", "))
 	}
 	if g := c.UI.Glass; g != "" && !slices.Contains(GlassLevels, g) {
 		return fmt.Errorf("ui.glass %q is not one of %s (or empty, to show the window's glass)", g, strings.Join(GlassLevels, ", "))

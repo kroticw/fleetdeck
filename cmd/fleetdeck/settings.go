@@ -72,6 +72,7 @@ var settings = map[string]setting{
 	"ui.accent":                       {kindString, false},
 	"ui.glass":                        {kindString, false},
 	"ui.terminal_background":          {kindString, false},
+	"ui.language":                     {kindString, false},
 }
 
 // settingValues is c as the settings page reads it, one value per key.
@@ -108,6 +109,7 @@ func settingValues(c config.Config) map[string]any {
 		"ui.accent":                       c.UI.Accent,
 		"ui.glass":                        c.UI.Glass,
 		"ui.terminal_background":          c.UI.TerminalBackground,
+		"ui.language":                     c.UI.Language,
 	}
 }
 
