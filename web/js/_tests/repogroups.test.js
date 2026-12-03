@@ -41,7 +41,8 @@ test("a stopped session sits in its repository, below the running ones, and fold
   assert.ok(at('data-repo="vpn/ksh-client"') < at('data-short="aa11"'));
   assert.ok(at('data-short="aa11"') < at('class="sgone sgone-stopped" data-short="bb22"'), "stopped below running, in the same group");
   assert.ok(at('data-repo="homelab/infra"') < at('data-short="cc33"'), "a repository with only stopped sessions has its group");
-  assert.match(html, /data-repo="homelab\/infra"[^>]*>[\s\S]*?<span class="kcount">0<\/span><span class="repo-group-stopped">1 stopped<\/span>/);
+  assert.match(html, /data-repo="homelab\/infra"[^>]*>[\s\S]*?<span class="repo-group-stopped">1 stopped<\/span>/);
+  assert.ok(!/data-repo="homelab\/infra"[^>]*>[^]*?<span class="kcount">0</.test(html.slice(0, html.indexOf("cc33"))), "no running count of nothing");
   assert.ok(!html.includes(">Stopped <"), "no separate stopped section");
   dom.restore();
 
@@ -139,7 +140,7 @@ test("a folded group hides its rows and still says who is waiting", async () => 
   assert.match(html, /data-repo="vpn\/ksh-client" aria-expanded="false"/);
   assert.ok(!/<article[^>]*data-short="(dd44|bb22)"/.test(html), "the folded group's rows are not drawn");
   const head = html.slice(html.indexOf('data-repo="vpn/ksh-client"'), html.indexOf('data-repo=""'));
-  assert.match(head, /sbadge-waiting[^>]*>[^<]*1</, "a folded group never hides a question");
+  assert.match(head, /class="repo-group-waiting">[^<]*1</, "a folded group never hides a question");
   assert.ok(html.includes('data-short="aa11"'), "the other groups stay open");
   dom.restore();
 });
@@ -178,9 +179,12 @@ test("a domain's head carries its count, its waiting and its + button", async ()
   assert.match(html, /class="domain-group-head" data-fold="domain:VPN" aria-expanded="true"/);
   assert.match(html, /class="btn btn-icon btn-sm domain-add" data-domain="VPN"/);
   const at = (s) => html.indexOf(s);
-  assert.ok(at('data-fold="domain:VPN"') < at('data-short="ee55"'), "the domain's own sessions come first");
-  assert.ok(at('data-short="ee55"') < at('class="domain-repo-head"'));
-  assert.ok(at('class="domain-repo-head"') < at('data-short="dd44"'));
+  const own = html.indexOf('class="domain-repo-head" title="~/vpn"');
+  const client = html.indexOf('class="domain-repo-head" title="~/vpn/ksh-client"');
+  assert.ok(at('data-fold="domain:VPN"') < own, "the domain's own sessions come first");
+  assert.ok(own < at('data-short="ee55"'), "under a head naming the domain's folder, never above every head");
+  assert.ok(at('data-short="ee55"') < client);
+  assert.ok(client < at('data-short="dd44"'));
   assert.match(html, /class="btn btn-sm domain-new"/, "a domain is made from the column's head");
   dom.restore();
 });

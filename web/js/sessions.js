@@ -161,6 +161,10 @@ function unknownBadge(s) {
 // (T-159, measured over the board's own history).
 export const STARTING_SLOW_MS = 5000;
 
+// How long a click on a session's name waits for a second one before it
+// opens the session: macOS's default double-click interval is about this.
+const DOUBLE_CLICK_MS = 300;
+
 // startingBadge is the ring and the word a start is drawn with, on a row of
 // its own or on the session's once the daemon lists it.
 function startingBadge() {
@@ -202,6 +206,15 @@ const STATE_WORDS = {
   idle: "session_state_idle",
   working: "dock_state_working",
 };
+
+// The control that opens a session's card, in its row's head: the number and
+// an arrow. The word "card" is its accessible name and its title rather than
+// on screen, which keeps a row short; the full path stays in the title.
+function cardButtonHtml(s) {
+  return s.cardPath
+    ? `<button type="button" class="scard" data-card="${escapeHtml(s.cardPath)}" aria-label="${escapeHtml(t("open_card"))} ${escapeHtml(s.cardId ?? "")}" title="${escapeHtml(t("open_card_hint"))}: ${escapeHtml(s.cardPath)}">${cardNumberHTML(s.cardId)} &#8599;</button>`
+    : "";
+}
 
 export function rowHtml(s, stalledNow, starting) {
   const waiting = isWaiting(s);
@@ -282,25 +295,21 @@ export function rowHtml(s, stalledNow, starting) {
   // masked by the parent's behaviour. Nothing in the file said so; only
   // pressing it did.
   //
-  // Labelled rather than left as a bare arrow: an arrow says "elsewhere", not
-  // "to this session's card". The full path stays in the title for whoever
-  // needs it; the label is what the rest of us read.
-  const cardHtml = s.cardPath
-    ? `<button type="button" class="scard" data-card="${escapeHtml(s.cardPath)}" title="${escapeHtml(t("open_card_hint"))}: ${escapeHtml(s.cardPath)}">${escapeHtml(t("open_card"))} ${cardNumberHTML(s.cardId)} &#8599;</button>`
-    : "";
+  const cardHtml = cardButtonHtml(s);
 
   const costHtml =
     s.costUSD !== undefined && s.costUSD !== null
       ? `<span class="scost">$${s.costUSD.toFixed(2)}</span>`
       : "";
 
-  // The pencil is a real, always-visible button — not a hover-only
-  // affordance and not the name text itself, so clicking a session's name to
-  // edit it can never be confused with clicking the row to open it. It
+  // The name is renamed the way Finder renames a file: a double click on it,
+  // or Enter while it has the focus (renderSessions). A single click on it
+  // still opens the session, once it is clear no second click is coming. It
   // carries the session's own transcript UUID: the write route is keyed on
-  // that, never on the short id short is (see api.js's setSessionLabel).
-  const editBtn = s.sessionId
-    ? `<button type="button" class="btn btn-icon btn-sm label-edit-btn" data-session-id="${escapeHtml(s.sessionId)}" aria-label="${escapeHtml(t("edit_label"))}" title="${escapeHtml(t("edit_label"))}">✎</button>`
+  // that, never on the short id (see api.js's setSessionLabel). A session
+  // without one has nothing to write a label against and is not renamable.
+  const nameAttrs = s.sessionId
+    ? ` data-session-id="${escapeHtml(s.sessionId)}" tabindex="0" title="${escapeHtml(`${name} — ${t("rename_hint")}`)}"`
     : "";
 
   // The state as the dot's colour and as a word the operator reads: waiting
@@ -310,20 +319,19 @@ export function rowHtml(s, stalledNow, starting) {
   return `
     <article class="${classes.join(" ")}" data-short="${escapeHtml(s.short)}" data-state="${rowState}">
       <div class="srow-head">
-        <span class="sname">${escapeHtml(name)}</span>
-        ${editBtn}
+        <span class="sname"${nameAttrs}>${escapeHtml(name)}</span>
         ${badge}
+        ${cardHtml}
         ${costHtml}
       </div>
       <div class="smeta">
         <span class="sstate">${escapeHtml(t(STATE_WORDS[rowState]))}</span>
         <span class="ssilent">${escapeHtml(silentLabel(s.silentFor))}</span>
+        ${contextBarHtml(s.context)}
       </div>
       ${startingSlowHtml(starting)}
       ${reasonHtml}
       ${incomingHtml}
-      ${contextBarHtml(s.context)}
-      ${cardHtml}
     </article>`;
 }
 
@@ -406,15 +414,12 @@ export function goneRowHtml(s, state = {}) {
     ? `<div class="sresume-error" title="${escapeHtml(state.error)}">${escapeHtml(t("resume_failed"))}: ${escapeHtml(state.error)}</div>`
     : "";
 
-  const cardHtml = s.cardPath
-    ? `<button type="button" class="scard" data-card="${escapeHtml(s.cardPath)}" title="${escapeHtml(t("open_card_hint"))}: ${escapeHtml(s.cardPath)}">${escapeHtml(t("open_card"))} ${cardNumberHTML(s.cardId)} &#8599;</button>`
-    : "";
-
   return `
     <article class="${classes.join(" ")}" data-short="${escapeHtml(s.short)}">
       <div class="srow-head">
-        <span class="sname">${escapeHtml(name)}</span>
+        <span class="sname" title="${escapeHtml(name)}">${escapeHtml(name)}</span>
         ${badge}
+        ${cardButtonHtml(s)}
       </div>
       <div class="smeta">
         ${last}
@@ -422,7 +427,6 @@ export function goneRowHtml(s, state = {}) {
       ${why}
       ${how}
       ${failure}
-      ${cardHtml}
     </article>`;
 }
 
@@ -517,9 +521,14 @@ function countsHtml(list) {
   const live = list.filter(isLive);
   const waiting = live.filter(isWaiting).length;
   const stopped = list.length - live.length;
-  return `<span class="kcount">${live.length}</span>`
-    + (waiting ? `<span class="sbadge sbadge-waiting">${escapeHtml(t("waiting"))} ${waiting}</span>` : "")
-    + (stopped ? `<span class="repo-group-stopped">${stopped} ${escapeHtml(t("repo_stopped"))}</span>` : "");
+  // Separate spans, each said only when it is not nothing: a "0" beside
+  // "7 stopped" read as "07 stopped". Not .sbadge-waiting, which the row's own
+  // tint makes redundant and the stylesheet hides — a head has no tint.
+  return `<span class="group-counts">`
+    + (live.length ? `<span class="kcount">${live.length}</span>` : "")
+    + (waiting ? `<span class="repo-group-waiting">${escapeHtml(t("waiting"))} ${waiting}</span>` : "")
+    + (stopped ? `<span class="repo-group-stopped">${stopped} ${escapeHtml(t("repo_stopped"))}</span>` : "")
+    + `</span>`;
 }
 
 // groupsHtml draws sessions under their groups' heads: in each, the running
@@ -538,9 +547,13 @@ function groupsHtml(sessions, domains, folded, draw) {
         + (open ? draw(g.sessions, g.key) : "");
     }
     const name = g.domain.name;
+    // Every session in a domain sits under a head: its repository's, or, for
+    // those in the domain's own folder, the folder's.
+    const subHead = (repo, list) => `<div class="domain-repo-head" title="~/${escapeHtml(repo)}">`
+      + `<span class="repo-group-name">${repoNameHtml(repo)}</span>${countsHtml(list)}</div>`;
     const body = open
-      ? draw(g.own, g.key) + g.subs.map((sub) => `<div class="domain-repo-head" title="~/${escapeHtml(sub.repo)}">`
-        + `${repoNameHtml(sub.repo)} ${countsHtml(sub.sessions)}</div>${draw(sub.sessions, `${g.key}/${sub.repo}`)}`).join("")
+      ? (g.own.length ? subHead(g.domain.dir, g.own) + draw(g.own, g.key) : "")
+        + g.subs.map((sub) => subHead(sub.repo, sub.sessions) + draw(sub.sessions, `${g.key}/${sub.repo}`)).join("")
       : "";
     return `<section class="domain-group"><div class="domain-group-bar">`
       + `<button type="button" class="domain-group-head" data-fold="${escapeHtml(g.key)}" aria-expanded="${open}">`
@@ -858,7 +871,13 @@ export function renderSessions(
     clearTimeout(held);
     held = setTimeout(release, HOLD_MS);
   });
-  root.ownerDocument?.addEventListener?.("pointerup", release);
+  // Let go on a renamable name, the hold lasts a double click longer: a
+  // rewrite between its two clicks would replace the name, and the double
+  // click would never reach it.
+  root.ownerDocument?.addEventListener?.("pointerup", (event) => {
+    if (event.target?.closest?.(".sname[data-session-id]")) setTimeout(release, DOUBLE_CLICK_MS);
+    else release();
+  });
   root.ownerDocument?.addEventListener?.("pointercancel", release);
 
   const render = (snap, connected) => {
@@ -1017,7 +1036,26 @@ export function renderSessions(
     for (const el of root.querySelectorAll(".srow")) {
       // A start's own row has no session behind it yet, and opens nothing.
       if (!el.dataset.short) continue;
-      el.addEventListener("click", () => onSelect(el.dataset.short));
+      // A click on a renamable name may be the first of a double click, so it
+      // opens the session only once no second one has come; anywhere else on
+      // the row opens it at once.
+      let pending = null;
+      el.addEventListener("click", (event) => {
+        clearTimeout(pending);
+        if (event.target?.closest?.(".sname[data-session-id]")) pending = setTimeout(() => onSelect(el.dataset.short), DOUBLE_CLICK_MS);
+        else onSelect(el.dataset.short);
+      });
+      const nameEl = el.querySelector(".sname[data-session-id]");
+      const rename = (event) => {
+        event.stopPropagation();
+        clearTimeout(pending);
+        const session = [...ordered, ...orderedUnclaimed].find((s) => s.short === el.dataset.short);
+        if (session) startEditing(el, session);
+      };
+      nameEl?.addEventListener("dblclick", rename);
+      nameEl?.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") rename(event);
+      });
     }
     for (const el of root.querySelectorAll(".scard")) {
       el.addEventListener("click", (event) => {
@@ -1040,16 +1078,6 @@ export function renderSessions(
       });
     }
 
-    for (const btn of root.querySelectorAll(".label-edit-btn")) {
-      btn.addEventListener("click", (event) => {
-        // Editing a name must never also select the row it lives in — the
-        // two controls sit on top of each other and must not fire together.
-        event.stopPropagation();
-        const row = btn.closest(".srow");
-        const session = [...ordered, ...orderedUnclaimed].find((s) => s.short === row.dataset.short);
-        if (session) startEditing(row, session);
-      });
-    }
   };
 
   // startResume presses the button once and reports what came of it.

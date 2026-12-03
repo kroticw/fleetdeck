@@ -615,6 +615,7 @@ const en = {
   // and pinned title, web/js/sessions.js's row) — edited in place, not
   // through a dialog.
   edit_label: "edit the name",
+  rename_hint: "double-click or Enter to rename",
   label_save_failed: "the name was not saved",
 
   build_stale: "The panel has been updated; this page has not.",
@@ -1194,6 +1195,7 @@ const ru = {
   start_offline: "Панель не отвечает.",
 
   edit_label: "изменить имя",
+  rename_hint: "двойной клик или Enter — переименовать",
   label_save_failed: "имя не сохранено",
 
   build_stale: "Панель обновилась, а эта страница — нет.",

@@ -44,7 +44,7 @@ const MIGRATED = [
   "bmove-go", "bmove-cancel", "dialog-close", "kcol-add",
   "card-close", "reader-close", "review-close", "s-close",
   "review-send", "review-form-ok", "review-form-cancel", "review-comment-action", "review-round-notify",
-  "o-name-edit", "label-edit-btn",
+  "o-name-edit",
   "card-dock-place", "card-dock-font", "card-dock-open", "card-dock-resume", "card-dock-write", "card-dock-orchestrator",
   "s-key", "s-font-btn", "sresume-btn", "build-reload", "update-button", "fleet-menu-button",
   "newcard-create", "newcard-close", "newcard-pick", "newcard-attach",
