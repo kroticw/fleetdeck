@@ -144,6 +144,10 @@ type Collector struct {
 
 	// codexState is the Codex runtimes' state directory; empty lists none.
 	codexState string
+
+	// repoMu guards repoCache, repoFor's answers keyed by directory.
+	repoMu    sync.Mutex
+	repoCache map[string]string
 }
 
 // NewCollector builds a collector over the sources the panel was wired with. Any of
@@ -622,6 +626,12 @@ func (c *Collector) Collect(ctx context.Context) state.Snapshot {
 		}
 	}
 	entries := mergeStopped(sessions, records)
+	worktrees := map[string]string{}
+	for _, r := range records {
+		if r.WorktreePath != "" {
+			worktrees[r.Short] = r.WorktreePath
+		}
+	}
 	snap.CodexEnabled, snap.DefaultExecutor = cfg.Codex.Enabled, string(cfg.DefaultExecutor)
 	snap.Theme, snap.TerminalFontSize = cfg.UI.Theme, cfg.UI.TerminalFontSize
 	snap.Accent, snap.Glass, snap.TerminalBackground = cfg.UI.Accent, cfg.UI.Glass, cfg.UI.TerminalBackground
@@ -647,6 +657,16 @@ func (c *Collector) Collect(ctx context.Context) state.Snapshot {
 		}
 		if entries[i].silentFor > 0 {
 			snap.Sessions[i].SilentFor = entries[i].silentFor
+		}
+		// The card's repo, when Link found one, is the operator's word. Without
+		// it the session works in the worktree its record says it entered, which
+		// the daemon's cwd never follows, and failing that where it started.
+		if snap.Sessions[i].Repo == "" {
+			dir := worktrees[snap.Sessions[i].Short]
+			if dir == "" {
+				dir = snap.Sessions[i].CWD
+			}
+			snap.Sessions[i].Repo = c.repoFor(dir)
 		}
 	}
 	snap.CodexLimits = accountLimits(entries)
