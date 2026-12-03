@@ -13,5 +13,6 @@ void fleetdeckNavigationEvent(char *webView, int kind, uintptr_t id, char *href,
 void fleetdeckSurfaceMessage(char *surface, char *message, char *origin, int mainFrame);
 int fleetdeckSurfaceNavigation(char *surface, char *target, int mainFrame);
 void fleetdeckResize(char *side, int phase, double x);
+void fleetdeckCapsulePressed(char *action);
 
 #endif
