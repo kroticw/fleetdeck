@@ -790,6 +790,66 @@ body {
   justify-content: space-between;
 }
 
+/* A repository's head over its running sessions. The whole line is the button
+   that folds them, with the chevron the board's fold uses. */
+.repo-group-head {
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+  width: 100%;
+  min-height: 32px;
+  margin-top: var(--gap-sm);
+  padding: var(--gap-sm) var(--gap);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.repo-group-head:hover {
+  background: var(--neutral-soft);
+}
+
+.repo-group-chev::before {
+  content: "›";
+  display: inline-block;
+  width: 10px;
+  color: var(--text-faint);
+  transition: transform 120ms;
+}
+
+.repo-group-head[aria-expanded="true"] .repo-group-chev::before {
+  transform: rotate(90deg);
+}
+
+.repo-group-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
+
+.repo-group-dir {
+  font-weight: 400;
+  color: var(--text-faint);
+}
+
+/* A stopped session's repository, on its meta line. */
+.srepo {
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  color: var(--text-muted);
+  background: var(--neutral-soft);
+  border-radius: var(--radius-sm);
+  padding: 1px 6px;
+}
+
 .fleet-group-head {
   padding: var(--gap) var(--gap) var(--gap-sm);
   font-size: var(--fs-xs);
@@ -4943,6 +5003,15 @@ button.review-line-add:hover {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   cursor: pointer;
+}
+
+/* Where one repository's marks end and the next one's begin. */
+.sfold-sep {
+  flex: none;
+  width: 18px;
+  height: 1px;
+  margin: 2px 0;
+  background: var(--border-strong);
 }
 
 .sfold-mark:hover {

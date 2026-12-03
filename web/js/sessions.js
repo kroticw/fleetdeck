@@ -417,12 +417,90 @@ export function goneRowHtml(s, state = {}) {
       </div>
       <div class="smeta">
         ${last}
+        ${s.repo ? `<span class="srepo" title="~/${escapeHtml(s.repo)}">${escapeHtml(s.repo)}</span>` : ""}
       </div>
       ${why}
       ${how}
       ${failure}
       ${cardHtml}
     </article>`;
+}
+
+// groupByRepo splits sessions by the repository each works in (repo, a path
+// from home). The groups keep one order whatever the sessions are doing --
+// alphabetical, the sessions in no repository last -- so a group never moves
+// under a person's eyes; inside a group the given order holds.
+export function groupByRepo(sessions) {
+  const groups = new Map();
+  for (const s of sessions) {
+    const repo = s.repo ?? "";
+    if (!groups.has(repo)) groups.set(repo, []);
+    groups.get(repo).push(s);
+  }
+  return [...groups.keys()]
+    .sort((a, b) => (a === "") - (b === "") || a.localeCompare(b))
+    .map((repo) => ({ repo, sessions: groups.get(repo) }));
+}
+
+// The repositories a person folded, kept by the browser across reloads, the
+// way the board keeps its folded columns. A storage that throws folds nothing.
+const REPO_FOLD_KEY = "fleetdeck-session-repos-folded";
+
+export function foldedRepos(storage) {
+  try {
+    const kept = storage?.getItem(REPO_FOLD_KEY);
+    if (kept) return new Set(JSON.parse(kept));
+  } catch {
+    // Nothing folded.
+  }
+  return new Set();
+}
+
+export function toggleRepoFold(repo, storage) {
+  const folded = foldedRepos(storage);
+  if (folded.has(repo)) folded.delete(repo);
+  else folded.add(repo);
+  try {
+    storage?.setItem(REPO_FOLD_KEY, JSON.stringify([...folded]));
+  } catch {
+    // Folded for this render only.
+  }
+  return folded;
+}
+
+// The page's local storage, or undefined where reading it throws.
+function localStore() {
+  try {
+    return globalThis.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+// repoName is a repository as its group head says it: the folder in bold, the
+// path to it quiet in front.
+function repoNameHtml(repo) {
+  if (!repo) return escapeHtml(t("repo_none"));
+  const cut = repo.lastIndexOf("/") + 1;
+  return `<span class="repo-group-dir">${escapeHtml(repo.slice(0, cut))}</span>${escapeHtml(repo.slice(cut))}`;
+}
+
+// repoGroupsHtml draws running sessions under their repositories' heads. The
+// head is a button that folds its group; a folded group still counts the
+// sessions in it that wait for an answer, so folding never hides a question.
+function repoGroupsHtml(sessions, folded, rows) {
+  return groupByRepo(sessions).map(({ repo, sessions: list }) => {
+    const open = !folded.has(repo);
+    const waiting = list.filter(isWaiting).length;
+    const waitingHtml = waiting
+      ? `<span class="sbadge sbadge-waiting">${escapeHtml(t("waiting"))} ${waiting}</span>`
+      : "";
+    return `<button type="button" class="repo-group-head" data-repo="${escapeHtml(repo)}" aria-expanded="${open}">`
+      + `<span class="repo-group-chev" aria-hidden="true"></span>`
+      + `<span class="repo-group-name" title="${escapeHtml(repo ? `~/${repo}` : t("repo_none"))}">${repoNameHtml(repo)}</span>`
+      + `<span class="kcount">${list.length}</span>${waitingHtml}</button>`
+      + (open ? rows(waitingFirst(list)) : "");
+  }).join("");
 }
 
 // Waiting sessions float to the top; everything else (stalled and running)
@@ -531,13 +609,20 @@ export function foldedStripHtml(sessions, stalledNow) {
     return `<div class="sfold"><div class="sfold-count sfold-unknown" title="${escapeHtml(t("folded_unknown"))}">—</div></div>`;
   }
 
-  const running = waitingFirst(sessions.filter(isLive));
+  // In the open column's order: by repository, waiting first inside each, with
+  // a divider where one repository's marks end and the next one's begin.
+  const groups = groupByRepo(sessions.filter(isLive));
+  const running = groups.flatMap((g) => waitingFirst(g.sessions));
+  const firstOf = new Map(groups.slice(1).map((g) => [waitingFirst(g.sessions)[0].short, g.repo]));
   const marks = sessionMarks(running);
 
   const countLabel = escapeHtml(t("folded_running"));
   const head = `<div class="sfold-count" title="${countLabel}">${running.length}</div>`;
 
   const items = running.map((s) => {
+    const sep = firstOf.has(s.short)
+      ? `<span class="sfold-sep" title="${escapeHtml(firstOf.get(s.short) || t("repo_none"))}"></span>`
+      : "";
     const waiting = isWaiting(s);
     const stalled = !waiting && stalledNow?.has?.(s.short);
     const classes = ["sfold-mark"];
@@ -551,7 +636,7 @@ export function foldedStripHtml(sessions, stalledNow) {
     const name = s.label || s.name || s.short || "";
     const state = waiting ? ` — ${t("waiting")}` : stalled ? ` — ${t("stalled")}` : "";
 
-    return `<button type="button" class="${classes.join(" ")}" data-session="${escapeHtml(s.short)}" title="${escapeHtml(name + state)}">${escapeHtml(marks.get(s.short) ?? "")}</button>`;
+    return `${sep}<button type="button" class="${classes.join(" ")}" data-session="${escapeHtml(s.short)}" title="${escapeHtml(name + state)}">${escapeHtml(marks.get(s.short) ?? "")}</button>`;
   }).join("");
 
   return `<div class="sfold">${head}${items}</div>`;
@@ -574,7 +659,11 @@ export function renderSessions(
   root,
   onSelect,
   onOpenCard,
-  { now = Date.now, switchFleet: goFleet = (name) => switchFleet(name, { storage: pageStorage() }) } = {},
+  {
+    now = Date.now,
+    switchFleet: goFleet = (name) => switchFleet(name, { storage: pageStorage() }),
+    storage = localStore(),
+  } = {},
 ) {
   // Another fleet's line switches to it. Delegated and attached once, like the
   // header's menu, rather than on each line after every render: the column's
@@ -803,8 +892,9 @@ export function renderSessions(
     // but the first, badging almost the whole list as Stalled regardless of
     // stalledNow. The arrow below is required, not stylistic.
     const rows = (list) => list.map((s) => rowHtml(s, stalledNow.has(s.short), s.cardPath ? startOf.get(s.cardPath) : undefined)).join("");
+    const folded = foldedRepos(storage);
     const unclaimedHtml = orderedUnclaimed.length
-      ? `<div class="fleet-group-head">${escapeHtml(t("fleet_none"))}</div>${rows(orderedUnclaimed)}`
+      ? `<div class="fleet-group-head">${escapeHtml(t("fleet_none"))}</div>${repoGroupsHtml(orderedUnclaimed, folded, rows)}`
       : "";
 
     // A job store that could not be read is said out loud rather than shown
@@ -836,12 +926,18 @@ export function renderSessions(
     // summary lines either, which are not sessions at all.
     // Unchanged, the nodes on screen are the ones already wired below.
     const wrote = setBody(
-      headHtml(running.length + orderedUnclaimed.length) + errorHtml + emptyHtml + startsHtml + rows(ordered) + unclaimedHtml + goneHtml + others.map(fleetOtherHtml).join(""),
+      headHtml(running.length + orderedUnclaimed.length) + errorHtml + emptyHtml + startsHtml + repoGroupsHtml(ordered, folded, rows) + unclaimedHtml + goneHtml + others.map(fleetOtherHtml).join(""),
       foldedStripHtml([...sessions, ...unclaimed], stalledNow),
     );
     if (!wrote) return;
     applyContextWidths(root);
 
+    for (const el of root.querySelectorAll(".repo-group-head")) {
+      el.addEventListener("click", () => {
+        toggleRepoFold(el.dataset.repo, storage);
+        render(lastSnap, lastConnected);
+      });
+    }
     for (const el of root.querySelectorAll(".srow")) {
       // A start's own row has no session behind it yet, and opens nothing.
       if (!el.dataset.short) continue;

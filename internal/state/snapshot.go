@@ -141,6 +141,14 @@ type SessionView struct {
 	// configuration order. Empty means no fleet claims it. Filled by ForFleet;
 	// see internal/fleet for why this is derived and never stored.
 	Fleets []string `json:"fleets,omitempty"`
+
+	// Repo is the repository the session works in, as a path from the home
+	// directory ("vpn/ksh-client"); the session list groups by it. Link takes
+	// it from the session's card, whose repo field is the operator's word;
+	// the caller (cmd/fleetdeck's Collector) fills an empty one from the
+	// session's working tree, which takes I/O. Empty means no repository: a
+	// session working in the home directory itself, or outside it.
+	Repo string `json:"repo,omitempty"`
 }
 
 // Live reports whether the daemon is still running this session. An unset
@@ -356,7 +364,7 @@ type FleetBoard struct {
 // link on every tick, and a neighbour package changing its sort cannot silently
 // move a card from one session to another.
 //
-// Link fills Session, CardPath and CardID and nothing else. Context, SilentFor, Model and
+// Link fills Session, CardPath, CardID and the card's Repo and nothing else. Context, SilentFor, Model and
 // CostUSD are the caller's to fill: the first two require I/O (reading the session's
 // transcript from disk) and the last two arrive from the statusline reporter,
 // and this package does neither — Task 11's Collect does both and hands the
@@ -384,6 +392,8 @@ func Link(sessions []daemon.Session, cards []board.Card) []SessionView {
 		v := SessionView{Session: s}
 		if c, ok := cardByShort[s.Short]; ok && s.Short != "" {
 			v.CardPath, v.CardID = c.Path, c.ID
+			// A repo the board would refuse is no repository at all.
+			v.Repo, _ = board.NormalizeRepo(c.Repo)
 		}
 		views = append(views, v)
 	}
