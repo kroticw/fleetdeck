@@ -151,3 +151,14 @@ test("in a browser tab the columns keep their rows, rules, terminal and names", 
     }
   }
 });
+
+// A name too long for its line scrolls to its end and back while the pointer
+// is on it (sessions.js startMarquee), never for someone who asked the system
+// for less motion.
+test("a clipped name scrolls to its end and back, and stays still for reduced motion", () => {
+  const body = ruleBody(".marquee");
+  assert.match(body, /animation:\s*fd-marquee var\(--marquee-time/);
+  assert.match(body, /text-overflow:\s*clip/);
+  assert.match(stripped, /@keyframes fd-marquee\s*\{[^}]*text-indent:\s*0[\s\S]*?text-indent:\s*var\(--marquee-shift[,)]/);
+  assert.match(stripped, /@media \(prefers-reduced-motion: reduce\)\s*\{[^@]*\.marquee\s*\{\s*animation:\s*none/);
+});

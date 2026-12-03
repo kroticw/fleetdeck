@@ -5,7 +5,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groupByRepo, sessionGroups, foldedStripHtml, renderSessions, toggleRepoFold } from "../sessions.js";
+import { groupByRepo, sessionGroups, marqueeSeconds, byOrder, moveKey, foldedStripHtml, renderSessions, toggleRepoFold } from "../sessions.js";
 import { installDOM, settle } from "../../tests/fake-dom.js";
 
 globalThis.navigator ??= { language: "en" };
@@ -128,7 +128,7 @@ test("each running session sits under its repository's head, waiting first", asy
   assert.ok(at('data-short="dd44"') < at('data-short="bb22"'), "the waiting one leads its group");
   assert.ok(at('data-short="bb22"') < at('data-repo=""'), "no repository comes last");
   assert.ok(at('data-repo=""') < at('data-short="cc33"'));
-  assert.match(html, /<button type="button" class="repo-group-head" data-repo="vpn\/ksh-client" aria-expanded="true">/);
+  assert.match(html, /<button type="button" class="repo-group-head" data-repo="vpn\/ksh-client" aria-expanded="true"[ >]/);
   dom.restore();
 });
 
@@ -185,7 +185,7 @@ test("a domain's head carries its count, its waiting and its + button", async ()
   assert.ok(own < at('data-short="ee55"'), "under a head naming the domain's folder, never above every head");
   assert.ok(at('data-short="ee55"') < client);
   assert.ok(client < at('data-short="dd44"'));
-  assert.match(html, /class="btn btn-sm domain-new"/, "a domain is made from the column's head");
+  assert.match(html, /class="btn btn-icon btn-sm domain-new" aria-label="[^"]+"[^>]*><svg/, "a domain is made from the column's head, by a round icon named for a screen reader");
   dom.restore();
 });
 
@@ -193,4 +193,51 @@ test("folding again opens the group", () => {
   const storage = new MemoryStorage();
   assert.ok(toggleRepoFold("x/y", storage).has("x/y"));
   assert.ok(!toggleRepoFold("x/y", storage).has("x/y"));
+});
+
+test("a longer overflow scrolls for longer, at a reading pace", () => {
+  assert.equal(marqueeSeconds(0), 0, "a name that fits does not move");
+  assert.ok(marqueeSeconds(200) > marqueeSeconds(40));
+  assert.ok(marqueeSeconds(40) >= 2, "even a short scroll has time to be read at both ends");
+});
+
+// --- order by hand ---
+
+test("a saved order comes first, the rest keep the order they came in", () => {
+  const items = ["a", "b", "c", "d"].map((k) => ({ k }));
+  assert.deepEqual(byOrder(items, (i) => i.k, ["c", "gone", "a"]).map((i) => i.k), ["c", "a", "b", "d"]);
+  assert.deepEqual(byOrder(items, (i) => i.k, undefined).map((i) => i.k), ["a", "b", "c", "d"]);
+});
+
+test("a dropped key lands before or after the one it was dropped on", () => {
+  assert.deepEqual(moveKey(["a", "b", "c"], "c", "a", false), ["c", "a", "b"]);
+  assert.deepEqual(moveKey(["a", "b", "c"], "a", "c", true), ["b", "c", "a"]);
+  assert.deepEqual(moveKey(["a", "b", "c"], "b", "b", true), ["a", "b", "c"], "on itself it stays");
+});
+
+test("the list follows the order a person dragged: groups, repositories in a domain, sessions in a repository", async () => {
+  const storage = new MemoryStorage();
+  storage.setItem("fleetdeck-session-order", JSON.stringify({
+    top: ["opensource/fleetdeck", "domain:VPN"],
+    subs: { "domain:VPN": ["vpn/ksh-client", "vpn/docs"] },
+    sessions: { "domain:VPN/vpn/ksh-client": ["bb22", "aa11"] },
+  }));
+  const { root, dom } = await list({
+    domains: [{ name: "VPN", dir: "vpn", repos: ["vpn/docs", "vpn/ksh-client"] }],
+    sessions: [
+      { short: "aa11", name: "one", lifecycle: "live", state: "working", needs: "", repo: "vpn/ksh-client" },
+      { short: "bb22", name: "two", lifecycle: "live", state: "working", needs: "", repo: "vpn/ksh-client" },
+      { short: "cc33", name: "docs", lifecycle: "live", state: "working", needs: "", repo: "vpn/docs" },
+      { short: "dd44", name: "fleet", lifecycle: "live", state: "working", needs: "", repo: "opensource/fleetdeck" },
+    ],
+  }, storage);
+  const html = root.innerHTML;
+  const at = (s) => html.indexOf(s);
+  assert.ok(at('data-repo="opensource/fleetdeck"') < at('data-fold="domain:VPN"'), "a group dragged above a domain stays there");
+  assert.ok(at('title="~/vpn/ksh-client"') < at('title="~/vpn/docs"'), "repositories in a domain in the dragged order");
+  assert.ok(at('data-short="bb22"') < at('data-short="aa11"'), "sessions in a repository in the dragged order");
+  assert.match(html, /data-short="aa11" data-state="working" draggable="true" data-drag="session" data-drag-scope="domain:VPN\/vpn\/ksh-client" data-drag-key="aa11"/);
+  assert.match(html, /class="repo-group-head" data-repo="opensource\/fleetdeck" aria-expanded="true" draggable="true" data-drag="group" data-drag-scope="top" data-drag-key="opensource\/fleetdeck"/);
+  assert.match(html, /class="domain-repo-head" title="~\/vpn\/ksh-client" draggable="true" data-drag="sub" data-drag-scope="domain:VPN" data-drag-key="vpn\/ksh-client"/);
+  dom.restore();
 });

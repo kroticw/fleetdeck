@@ -161,6 +161,26 @@ function unknownBadge(s) {
 // (T-159, measured over the board's own history).
 export const STARTING_SLOW_MS = 5000;
 
+// The resume control's icon: a play triangle, in the text's colour. Its words
+// are the button's accessible name and title.
+const RESUME_ICON = `<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 2.2v7.6L9.8 6z" fill="currentColor"></path></svg>`;
+
+// The new-domain control's icon: a folder with a plus, so it does not read as
+// the + on a domain's head, which adds a repository.
+const DOMAIN_NEW_ICON = `<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.75 4.25h4.5l1.5 1.5h6.5v7.5H1.75z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"></path><path d="M8 7.5v4M6 9.5h4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"></path></svg>`;
+
+// marqueeSeconds is how long a name that overflows its line by shift pixels
+// takes to scroll to its end and back: 40 px a second each way, plus a pause
+// at both ends (fd-marquee's flat stretches) to read what is there.
+export function marqueeSeconds(shift) {
+  if (shift <= 1) return 0;
+  return Math.round(((shift / 40) * 2 + 1.6) * 10) / 10;
+}
+
+// The names that scroll on hover when they do not fit: a session's, a
+// repository's and a domain's.
+const MARQUEE_NAMES = ".sname, .repo-group-name, .domain-group-name";
+
 // How long a click on a session's name waits for a second one before it
 // opens the session: macOS's default double-click interval is about this.
 const DOUBLE_CLICK_MS = 300;
@@ -216,7 +236,7 @@ function cardButtonHtml(s) {
     : "";
 }
 
-export function rowHtml(s, stalledNow, starting) {
+export function rowHtml(s, stalledNow, starting, drag = "") {
   const waiting = isWaiting(s);
   const stalled = Boolean(stalledNow);
   // A source that never said whether anyone is waiting. This gets a marker of its
@@ -317,7 +337,7 @@ export function rowHtml(s, stalledNow, starting) {
   const rowState = waiting ? "waiting" : stalled ? "stalled" : starting ? "starting" : s.state === "idle" ? "idle" : "working";
 
   return `
-    <article class="${classes.join(" ")}" data-short="${escapeHtml(s.short)}" data-state="${rowState}">
+    <article class="${classes.join(" ")}" data-short="${escapeHtml(s.short)}" data-state="${rowState}"${drag}>
       <div class="srow-head">
         <span class="sname"${nameAttrs}>${escapeHtml(name)}</span>
         ${badge}
@@ -398,7 +418,7 @@ export function goneRowHtml(s, state = {}) {
   // one resume becomes two.
   const how = resumable
     ? `<div class="sresume">
-        <button type="button" class="btn btn-sm sresume-btn" data-short="${escapeHtml(s.short)}"${state.busy ? " disabled" : ""} title="${escapeHtml(t("resume_hint"))}">${escapeHtml(state.busy ? t("resume_working") : t("resume"))}</button>
+        <button type="button" class="btn btn-icon btn-sm sresume-btn" data-short="${escapeHtml(s.short)}"${state.busy ? " disabled" : ""} aria-label="${escapeHtml(state.busy ? t("resume_working") : t("resume"))}" title="${escapeHtml(state.busy ? t("resume_working") : t("resume_hint"))}">${RESUME_ICON}</button>
       </div>`
     : "";
 
@@ -472,6 +492,60 @@ export function toggleRepoFold(repo, storage) {
   return folded;
 }
 
+// The order a person dragged things into: the column's top-level groups
+// (top, by group key), the repositories inside each domain (subs, by domain
+// key) and the running sessions inside each group (sessions, by group key).
+// Kept by the browser like the folds; anything never dragged keeps the
+// column's own order, after what was.
+const ORDER_KEY = "fleetdeck-session-order";
+
+export function readOrder(storage) {
+  try {
+    const kept = JSON.parse(storage?.getItem(ORDER_KEY) ?? "{}");
+    return { top: kept.top ?? [], subs: kept.subs ?? {}, sessions: kept.sessions ?? {} };
+  } catch {
+    return { top: [], subs: {}, sessions: {} };
+  }
+}
+
+function saveOrder(storage, order) {
+  try {
+    storage?.setItem(ORDER_KEY, JSON.stringify(order));
+  } catch {
+    // Kept for this render only.
+  }
+}
+
+// byOrder puts the items saved names first, in that order, and the rest after
+// them in the order they came in. A saved key with no item is passed over.
+export function byOrder(items, keyOf, saved = []) {
+  const rank = new Map((saved ?? []).map((k, i) => [k, i]));
+  const placed = items.filter((it) => rank.has(keyOf(it))).sort((a, b) => rank.get(keyOf(a)) - rank.get(keyOf(b)));
+  return [...placed, ...items.filter((it) => !rank.has(keyOf(it)))];
+}
+
+// moveKey is keys with key taken out and put back before target, or after it.
+export function moveKey(keys, key, target, after) {
+  if (key === target) return keys;
+  const rest = keys.filter((k) => k !== key);
+  const at = rest.indexOf(target);
+  if (at < 0) return keys;
+  rest.splice(after ? at + 1 : at, 0, key);
+  return rest;
+}
+
+// sessionOrder is a group's running sessions as the column lists them: in
+// the order a person dragged them into, the rest after them waiting first.
+function sessionOrder(list, key, order) {
+  return byOrder(waitingFirst(list.filter(isLive)), (s) => s.short, order.sessions[key]);
+}
+
+// dragAttrs marks an element a person can drag within its scope: the list of
+// its siblings it can be reordered among.
+function dragAttrs(kind, scope, key) {
+  return ` draggable="true" data-drag="${kind}" data-drag-scope="${escapeHtml(scope)}" data-drag-key="${escapeHtml(key)}"`;
+}
+
 // The page's local storage, or undefined where reading it throws.
 function localStore() {
   try {
@@ -536,11 +610,18 @@ function countsHtml(list) {
 // stopped sessions away with it. A head is a button that folds its group; a
 // folded group still counts the sessions in it that wait for an answer, so
 // folding never hides a question.
-function groupsHtml(sessions, domains, folded, draw) {
-  return sessionGroups(sessions, domains).map((g) => {
+// orderedGroups is sessionGroups in the order a person dragged them into, the
+// repositories inside each domain too.
+function orderedGroups(sessions, domains, order) {
+  return byOrder(sessionGroups(sessions, domains), (g) => g.key, order.top)
+    .map((g) => (g.kind === "domain" ? { ...g, subs: byOrder(g.subs, (s) => s.repo, order.subs[g.key]) } : g));
+}
+
+function groupsHtml(sessions, domains, folded, draw, order) {
+  return orderedGroups(sessions, domains, order).map((g) => {
     const open = !folded.has(g.key);
     if (g.kind === "repo") {
-      return `<button type="button" class="repo-group-head" data-repo="${escapeHtml(g.repo)}" aria-expanded="${open}">`
+      return `<button type="button" class="repo-group-head" data-repo="${escapeHtml(g.repo)}" aria-expanded="${open}"${dragAttrs("group", "top", g.key)}>`
         + `<span class="repo-group-chev" aria-hidden="true"></span>`
         + `<span class="repo-group-name" title="${escapeHtml(g.repo ? `~/${g.repo}` : t("repo_none"))}">${repoNameHtml(g.repo)}</span>`
         + `${countsHtml(g.sessions)}</button>`
@@ -549,14 +630,15 @@ function groupsHtml(sessions, domains, folded, draw) {
     const name = g.domain.name;
     // Every session in a domain sits under a head: its repository's, or, for
     // those in the domain's own folder, the folder's.
-    const subHead = (repo, list) => `<div class="domain-repo-head" title="~/${escapeHtml(repo)}">`
+    // The folder's own head stays first and is not dragged; a repository's is.
+    const subHead = (repo, list, drag = "") => `<div class="domain-repo-head" title="~/${escapeHtml(repo)}"${drag}>`
       + `<span class="repo-group-name">${repoNameHtml(repo)}</span>${countsHtml(list)}</div>`;
     const body = open
       ? (g.own.length ? subHead(g.domain.dir, g.own) + draw(g.own, g.key) : "")
-        + g.subs.map((sub) => subHead(sub.repo, sub.sessions) + draw(sub.sessions, `${g.key}/${sub.repo}`)).join("")
+        + g.subs.map((sub) => subHead(sub.repo, sub.sessions, dragAttrs("sub", g.key, sub.repo)) + draw(sub.sessions, `${g.key}/${sub.repo}`)).join("")
       : "";
     return `<section class="domain-group"><div class="domain-group-bar">`
-      + `<button type="button" class="domain-group-head" data-fold="${escapeHtml(g.key)}" aria-expanded="${open}">`
+      + `<button type="button" class="domain-group-head" data-fold="${escapeHtml(g.key)}" aria-expanded="${open}"${dragAttrs("group", "top", g.key)}>`
       + `<span class="repo-group-chev" aria-hidden="true"></span>`
       + `<span class="domain-group-name">${escapeHtml(name)}</span>`
       + `${countsHtml(g.sessions)}</button>`
@@ -607,7 +689,7 @@ const HEAD = `<div class="slist-head">${escapeHtml(t("sessions_title"))}</div>`;
 // "Sessions · 4 live" (T-226): the counters are the window's bar now.
 function headHtml(live) {
   return `<div class="slist-head">${escapeHtml(t("sessions_title"))} <span class="slist-live">${live} ${escapeHtml(t("sessions_live"))}</span>`
-    + `<button type="button" class="btn btn-sm domain-new" title="${escapeHtml(t("domain_new_hint"))}">+ ${escapeHtml(t("domain_new"))}</button></div>`;
+    + `<button type="button" class="btn btn-icon btn-sm domain-new" aria-label="${escapeHtml(t("domain_new_title"))}" title="${escapeHtml(t("domain_new_hint"))}">${DOMAIN_NEW_ICON}</button></div>`;
 }
 
 // The same fold/unfold strip as the orchestrator column's own — same
@@ -667,19 +749,21 @@ function sizeControlsHtml() {
 // is not answering. That is not the same fact as an empty fleet, and a strip
 // that showed "0" in that state would be reporting a quiet fleet when what is
 // actually happening is that nobody has been asked.
-export function foldedStripHtml(sessions, stalledNow, domains = []) {
+export function foldedStripHtml(sessions, stalledNow, domains = [], order = readOrder(undefined)) {
   if (sessions == null) {
     return `<div class="sfold"><div class="sfold-count sfold-unknown" title="${escapeHtml(t("folded_unknown"))}">—</div></div>`;
   }
 
   // In the open column's order: by domain and repository, waiting first inside
-  // each, with a divider where one group's marks end and the next one's begin.
-  const groups = sessionGroups(sessions.filter(isLive), domains)
+  // each unless dragged otherwise, with a divider where one group's marks end
+  // and the next one's begin.
+  const live = (list, key) => sessionOrder(list, key, order);
+  const groups = orderedGroups(sessions.filter(isLive), domains, order)
     .map((g) => ({
       title: g.kind === "domain" ? g.domain.name : g.repo || t("repo_none"),
       list: g.kind === "domain"
-        ? [...waitingFirst(g.own), ...g.subs.flatMap((sub) => waitingFirst(sub.sessions))]
-        : waitingFirst(g.sessions),
+        ? [...live(g.own, g.key), ...g.subs.flatMap((sub) => live(sub.sessions, `${g.key}/${sub.repo}`))]
+        : live(g.sessions, g.key),
     }))
     .filter((g) => g.list.length > 0);
   const running = groups.flatMap((g) => g.list);
@@ -865,7 +949,8 @@ export function renderSessions(
     if (held === null) return;
     clearTimeout(held);
     held = null;
-    if (editingShort === null) render(lastSnap, lastConnected);
+    // A drag starts with a pointercancel, and the drag holds the column itself.
+    if (editingShort === null && !dragging) render(lastSnap, lastConnected);
   };
   root.addEventListener("pointerdown", () => {
     clearTimeout(held);
@@ -968,8 +1053,10 @@ export function renderSessions(
     // would then receive the row's numeric index -- truthy for every row
     // but the first, badging almost the whole list as Stalled regardless of
     // stalledNow. The arrow below is required, not stylistic.
-    const rows = (list) => list.map((s) => rowHtml(s, stalledNow.has(s.short), s.cardPath ? startOf.get(s.cardPath) : undefined)).join("");
+    // scope, when given, lets each row be dragged among the others of its group.
+    const rows = (list, scope) => list.map((s) => rowHtml(s, stalledNow.has(s.short), s.cardPath ? startOf.get(s.cardPath) : undefined, scope === undefined ? "" : dragAttrs("session", scope, s.short))).join("");
     const folded = foldedRepos(storage);
+    const order = readOrder(storage);
     // Domains group this fleet's own sessions; the unclaimed ones, a list of
     // their own, stand by repository.
     const domains = snap.domains ?? [];
@@ -989,10 +1076,10 @@ export function renderSessions(
           + `<span class="repo-group-chev" aria-hidden="true"></span>${stopped.length} ${escapeHtml(t("repo_stopped"))}</button>`
           + (open ? stopped.map((s) => goneRowHtml(s, { busy: resuming.has(s.short), error: resumeErrors.get(s.short) })).join("") : "")
         : "";
-      return rows(waitingFirst(list.filter(isLive))) + stoppedHtml;
+      return rows(sessionOrder(list, key, order), key) + stoppedHtml;
     };
     const unclaimedHtml = unclaimed.length
-      ? `<div class="fleet-group-head">${escapeHtml(t("fleet_none"))}</div>${groupsHtml(unclaimed, [], folded, draw)}`
+      ? `<div class="fleet-group-head">${escapeHtml(t("fleet_none"))}</div>${groupsHtml(unclaimed, [], folded, draw, order)}`
       : "";
 
     // A job store that could not be read is said out loud rather than shown
@@ -1017,8 +1104,8 @@ export function renderSessions(
     // summary lines either, which are not sessions at all.
     // Unchanged, the nodes on screen are the ones already wired below.
     const wrote = setBody(
-      headHtml(running.length + orderedUnclaimed.length) + errorHtml + emptyHtml + startsHtml + groupsHtml(sessions, domains, folded, draw) + unclaimedHtml + jobsErrorHtml + others.map(fleetOtherHtml).join(""),
-      foldedStripHtml([...sessions, ...unclaimed], stalledNow, domains),
+      headHtml(running.length + orderedUnclaimed.length) + errorHtml + emptyHtml + startsHtml + groupsHtml(sessions, domains, folded, draw, order) + unclaimedHtml + jobsErrorHtml + others.map(fleetOtherHtml).join(""),
+      foldedStripHtml([...sessions, ...unclaimed], stalledNow, domains, order),
     );
     if (!wrote) return;
     applyContextWidths(root);
@@ -1170,10 +1257,89 @@ export function renderSessions(
     input.addEventListener("blur", () => finish(true));
   };
 
+  // A name that does not fit scrolls to its end and back while the pointer is
+  // on it, once. The column is rewritten as snapshots arrive, which would
+  // replace the scrolling name mid-way, so snapshots wait until it is done.
+  let marquee = null;
+  const stopMarquee = () => {
+    if (!marquee) return;
+    marquee.classList.remove("marquee");
+    marquee = null;
+    if (editingShort === null && held === null) render(lastSnap, lastConnected);
+  };
+  root.addEventListener("mouseover", (event) => {
+    const name = event.target?.closest?.(MARQUEE_NAMES);
+    if (!name || name === marquee || reducedMotion()) return;
+    stopMarquee();
+    const seconds = marqueeSeconds(name.scrollWidth - name.clientWidth);
+    if (!seconds) return;
+    name.style.setProperty("--marquee-shift", `-${name.scrollWidth - name.clientWidth}px`);
+    name.style.setProperty("--marquee-time", `${seconds}s`);
+    name.classList.add("marquee");
+    marquee = name;
+    name.addEventListener("animationend", stopMarquee, { once: true });
+    // However the animation ends, or if it never does, the column is held no
+    // longer than it lasts.
+    setTimeout(() => { if (marquee === name) stopMarquee(); }, seconds * 1000 + 500);
+  });
+  root.addEventListener("mouseout", (event) => {
+    if (marquee && !marquee.contains(event.relatedTarget)) stopMarquee();
+  });
+
+  // Dragging a session, a repository or a domain reorders it among its own
+  // siblings — those with the same data-drag and data-drag-scope — and only
+  // there. Delegated, since the column's markup is rewritten; and snapshots
+  // wait while a drag is under way, or the rewrite would drop what is held.
+  let dragging = null;
+  let dropMark = null;
+  const draggable = (event) => event.target?.closest?.("[data-drag-key]");
+  const sameList = (el) => el && dragging && el.dataset.drag === dragging.kind && el.dataset.dragScope === dragging.scope;
+  const clearMark = () => {
+    dropMark?.classList.remove("drop-before", "drop-after");
+    dropMark = null;
+  };
+  root.addEventListener("dragstart", (event) => {
+    const el = draggable(event);
+    if (!el) return;
+    dragging = { kind: el.dataset.drag, scope: el.dataset.dragScope, key: el.dataset.dragKey };
+    event.dataTransfer?.setData?.("text/plain", dragging.key);
+    if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+    el.classList.add("dragging");
+  });
+  root.addEventListener("dragover", (event) => {
+    const el = draggable(event);
+    if (!sameList(el)) return;
+    event.preventDefault();
+    const box = el.getBoundingClientRect();
+    const after = event.clientY > box.top + box.height / 2;
+    if (dropMark !== el) clearMark();
+    dropMark = el;
+    el.classList.toggle("drop-after", after);
+    el.classList.toggle("drop-before", !after);
+  });
+  root.addEventListener("drop", (event) => {
+    const el = draggable(event);
+    if (!sameList(el)) return;
+    event.preventDefault();
+    const after = el.classList.contains("drop-after");
+    const keys = [...root.querySelectorAll("[data-drag-key]")].filter(sameList).map((n) => n.dataset.dragKey);
+    const next = moveKey(keys, dragging.key, el.dataset.dragKey, after);
+    const order = readOrder(storage);
+    if (dragging.kind === "group") order.top = next;
+    else if (dragging.kind === "sub") order.subs[dragging.scope] = next;
+    else order.sessions[dragging.scope] = next;
+    saveOrder(storage, order);
+  });
+  root.addEventListener("dragend", () => {
+    clearMark();
+    dragging = null;
+    render(lastSnap, lastConnected);
+  });
+
   subscribe((snap, connected) => {
     lastSnap = snap;
     lastConnected = connected;
-    if (editingShort !== null || held !== null) return;
+    if (editingShort !== null || held !== null || marquee || dragging) return;
     render(snap, connected);
   });
 
