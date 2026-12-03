@@ -3,3 +3,6 @@ bin/
 .DS_Store
 dist/
 .claude/settings.local.json
+
+# SwiftPM build output of the native client
+/macos/.build/
