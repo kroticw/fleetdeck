@@ -185,7 +185,7 @@ test("a domain's head carries its count, its waiting and its + button", async ()
   assert.ok(own < at('data-short="ee55"'), "under a head naming the domain's folder, never above every head");
   assert.ok(at('data-short="ee55"') < client);
   assert.ok(client < at('data-short="dd44"'));
-  assert.match(html, /class="btn btn-sm domain-new"/, "a domain is made from the column's head");
+  assert.match(html, /class="btn btn-icon btn-sm domain-new" aria-label="[^"]+"[^>]*><svg/, "a domain is made from the column's head, by a round icon named for a screen reader");
   dom.restore();
 });
 

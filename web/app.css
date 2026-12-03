@@ -889,9 +889,19 @@ body {
 }
 
 /* The column head's "+ Domain", pushed to its end. */
+/* The column head's new-domain button: a small round icon at the head's end,
+   clear of the live count. */
 .slist-head .domain-new {
-  float: right;
-  margin-top: -2px;
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+}
+
+.slist-head .domain-new:hover {
+  color: var(--text);
 }
 
 /* A domain: its head and +, then its own sessions and a quiet head per
@@ -1535,6 +1545,9 @@ main {
   top: 0;
   z-index: 1;
   flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
   padding: var(--gap);
   font-weight: 600;
   background: var(--surface);
@@ -5882,7 +5895,7 @@ body.is-resizing {
 }
 
 .sgone-stopped:has(.sresume) {
-  padding-right: 96px;
+  padding-right: 40px;
 }
 
 .sgone .srow-head::before {
@@ -5953,8 +5966,27 @@ body.is-resizing {
   transform: translateY(-50%);
 }
 
+/* A small round play button: the row is one line of text beside it. */
 .sresume-btn {
-  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text);
+}
+
+.sresume-btn:disabled svg {
+  animation: fd-resume-pulse 1s ease-in-out infinite alternate;
+}
+
+@keyframes fd-resume-pulse {
+  from { opacity: 1; }
+  to { opacity: 0.3; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sresume-btn:disabled svg {
+    animation: none;
+  }
 }
 
 /* Pressed and working. The resume does not answer until the session is up or

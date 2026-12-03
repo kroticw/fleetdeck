@@ -161,6 +161,14 @@ function unknownBadge(s) {
 // (T-159, measured over the board's own history).
 export const STARTING_SLOW_MS = 5000;
 
+// The resume control's icon: a play triangle, in the text's colour. Its words
+// are the button's accessible name and title.
+const RESUME_ICON = `<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 2.2v7.6L9.8 6z" fill="currentColor"></path></svg>`;
+
+// The new-domain control's icon: a folder with a plus, so it does not read as
+// the + on a domain's head, which adds a repository.
+const DOMAIN_NEW_ICON = `<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.75 4.25h4.5l1.5 1.5h6.5v7.5H1.75z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"></path><path d="M8 7.5v4M6 9.5h4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"></path></svg>`;
+
 // How long a click on a session's name waits for a second one before it
 // opens the session: macOS's default double-click interval is about this.
 const DOUBLE_CLICK_MS = 300;
@@ -398,7 +406,7 @@ export function goneRowHtml(s, state = {}) {
   // one resume becomes two.
   const how = resumable
     ? `<div class="sresume">
-        <button type="button" class="btn btn-sm sresume-btn" data-short="${escapeHtml(s.short)}"${state.busy ? " disabled" : ""} title="${escapeHtml(t("resume_hint"))}">${escapeHtml(state.busy ? t("resume_working") : t("resume"))}</button>
+        <button type="button" class="btn btn-icon btn-sm sresume-btn" data-short="${escapeHtml(s.short)}"${state.busy ? " disabled" : ""} aria-label="${escapeHtml(state.busy ? t("resume_working") : t("resume"))}" title="${escapeHtml(state.busy ? t("resume_working") : t("resume_hint"))}">${RESUME_ICON}</button>
       </div>`
     : "";
 
@@ -607,7 +615,7 @@ const HEAD = `<div class="slist-head">${escapeHtml(t("sessions_title"))}</div>`;
 // "Sessions · 4 live" (T-226): the counters are the window's bar now.
 function headHtml(live) {
   return `<div class="slist-head">${escapeHtml(t("sessions_title"))} <span class="slist-live">${live} ${escapeHtml(t("sessions_live"))}</span>`
-    + `<button type="button" class="btn btn-sm domain-new" title="${escapeHtml(t("domain_new_hint"))}">+ ${escapeHtml(t("domain_new"))}</button></div>`;
+    + `<button type="button" class="btn btn-icon btn-sm domain-new" aria-label="${escapeHtml(t("domain_new_title"))}" title="${escapeHtml(t("domain_new_hint"))}">${DOMAIN_NEW_ICON}</button></div>`;
 }
 
 // The same fold/unfold strip as the orchestrator column's own — same
