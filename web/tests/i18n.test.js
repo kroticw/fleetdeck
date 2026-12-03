@@ -356,6 +356,31 @@ test("every rule the board refuses a write by has a line in both dictionaries", 
   }
 });
 
+// The settings' language (ui.language) is kept by the browser, so a page opens
+// in it before its first snapshot; empty follows the system.
+test("a language chosen in the settings wins over the system's", async () => {
+  const items = new Map([["fleetdeck-language", "ru"]]);
+  globalThis.localStorage = { getItem: (k) => items.get(k) ?? null, setItem: (k, v) => items.set(k, v), removeItem: (k) => items.delete(k) };
+  try {
+    const i18n = await loadWith("en-GB");
+    assert.equal(i18n.t("card_gone"), "карточка исчезла");
+    assert.equal(i18n.langCode, "ru");
+
+    let reloads = 0;
+    i18n.followLanguage("ru", () => { reloads += 1; });
+    assert.equal(reloads, 0, "the page already speaks the chosen language");
+    i18n.followLanguage("", () => { reloads += 1; });
+    assert.equal(reloads, 1, "a new choice reloads the page into it");
+    assert.equal(items.has("fleetdeck-language"), false, "following the system keeps no choice");
+    i18n.followLanguage("en", () => { reloads += 1; });
+    assert.equal(items.get("fleetdeck-language"), "en");
+    i18n.followLanguage("de", () => { reloads += 1; });
+    assert.equal(reloads, 2, "a language the page has no words for is not followed");
+  } finally {
+    delete globalThis.localStorage;
+  }
+});
+
 test("Russian is chosen for a Russian locale and English for anything else", async () => {
   assert.equal((await loadWith("ru-RU")).t("card_gone"), "карточка исчезла");
   assert.equal((await loadWith("en-GB")).t("card_gone"), "card is gone");

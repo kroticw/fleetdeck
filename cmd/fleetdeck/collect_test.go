@@ -150,9 +150,12 @@ func TestCollectCarriesTheLook(t *testing.T) {
 	cfg := config.Default()
 	cfg.UsageEnabled = false
 	cfg.BoardPath = ""
-	cfg.UI = config.UI{Theme: "dark", TerminalFontSize: 14, Accent: "teal", Glass: "opaque", TerminalBackground: "dark"}
+	cfg.UI = config.UI{Theme: "dark", TerminalFontSize: 14, Accent: "teal", Glass: "opaque", TerminalBackground: "dark", Language: "ru"}
 
 	snap := NewCollector(cfg, deadDaemon(t), nil, t.TempDir()).Collect(context.Background())
+	if snap.Language != "ru" {
+		t.Fatalf("language = %q", snap.Language)
+	}
 	if snap.Theme != "dark" || snap.TerminalFontSize != 14 || snap.Accent != "teal" || snap.Glass != "opaque" || snap.TerminalBackground != "dark" {
 		t.Fatalf("look = %q %d %q %q %q", snap.Theme, snap.TerminalFontSize, snap.Accent, snap.Glass, snap.TerminalBackground)
 	}

@@ -43,6 +43,7 @@ fleetdeck is configured with a single YAML file. This page lists every key it re
 | `ui.accent` | string | unset (indigo) | `indigo`, `blue`, `teal`, `violet`, `rose` or `graphite`: `ui.accent "%s" is not one of indigo, blue, teal, violet, rose, graphite` |
 | `ui.glass` | string | unset (the window's glass) | `reduced` or `opaque`: `ui.glass "%s" is not one of reduced, opaque (or empty, to show the window's glass)` |
 | `ui.terminal_background` | string | unset (follows the theme) | `dark`: `ui.terminal_background "%s" is not one of dark (or empty, to follow the theme)` |
+| `ui.language` | string | unset (follows the system) | `en` or `ru`: `ui.language "%s" is not one of en, ru (or empty, to follow the system)` |
 | `name` | string | the folder above `board.path`, `main` when that says nothing | empty, spaces around it or a control character: `the top-level fleet: name ...`; the name of another fleet: see [Several fleets](#several-fleets) |
 | `fleets` | list of fleets | unset (empty) | see [Several fleets](#several-fleets) |
 | `fleets[].name` | string | none: required | empty, spaces around it or a control character: `fleets[N]: name ...`; the name of another fleet: `fleets[1]: name "clining" is already the name of fleets[0]` |

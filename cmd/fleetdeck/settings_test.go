@@ -36,13 +36,13 @@ func TestSettingsAreWrittenAndAppliedAtOnce(t *testing.T) {
 	_, err := s.write(context.Background(), map[string]any{
 		"workers.effort": "xhigh", "executors.codex.enabled": true, "default_executor": "codex",
 		"ui.terminal_font_size": float64(14), "notify.silence_after": "45m", "agent.command": []any{"/opt/claude", "--x"},
-		"ui.accent": "violet", "ui.glass": "opaque", "ui.terminal_background": "dark",
+		"ui.accent": "violet", "ui.glass": "opaque", "ui.terminal_background": "dark", "ui.language": "ru",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	live := s.collector.Config()
-	if live.UI.Accent != "violet" || live.UI.Glass != "opaque" || live.UI.TerminalBackground != "dark" {
+	if live.UI.Accent != "violet" || live.UI.Glass != "opaque" || live.UI.TerminalBackground != "dark" || live.UI.Language != "ru" {
 		t.Fatalf("look = %+v", live.UI)
 	}
 	if live.Workers.Effort != "xhigh" || !live.Codex.Enabled || live.DefaultExecutor != executor.Codex || live.UI.TerminalFontSize != 14 ||
