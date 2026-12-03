@@ -4,8 +4,13 @@
 #ifndef FLEETDECK_GO_EXPORTS_H
 #define FLEETDECK_GO_EXPORTS_H
 
+#include <stdint.h>
+
 void fleetdeckMenuReload(void);
 void fleetdeckMenuCheckForUpdates(void);
 void fleetdeckWindowChanged(char *kind);
+void fleetdeckNavigationEvent(char *webView, int kind, uintptr_t id, char *href, long code, char *domain, int pid);
+void fleetdeckSurfaceMessage(char *surface, char *message, char *origin, int mainFrame);
+int fleetdeckSurfaceNavigation(char *surface, char *target, int mainFrame);
 
 #endif
