@@ -87,8 +87,11 @@ func TestTheNativeSessionsPanelLeavesNothingBehind(t *testing.T) {
 	if r.nativeLiveAfterCreate != 1 {
 		t.Fatalf("live native panels with one made = %d, want 1", r.nativeLiveAfterCreate)
 	}
+	if r.nativeLiveAfterFirst != 0 {
+		t.Errorf("live native panels after the one shown, focused and measured was destroyed = %d, want 0", r.nativeLiveAfterFirst)
+	}
 	if r.nativeLiveAfterChurn != 0 {
-		t.Fatalf("live native panels after 21 made and destroyed = %d, want 0: destroy leaves the panel, and its snapshot stream, alive", r.nativeLiveAfterChurn)
+		t.Errorf("live native panels after 21 made and destroyed = %d, want 0: destroy leaves the panel, and its snapshot stream, alive", r.nativeLiveAfterChurn)
 	}
 }
 

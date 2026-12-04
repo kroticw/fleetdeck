@@ -203,6 +203,7 @@ type surfaceProbe struct {
 	reportsNavigation          bool
 	nativeLiveAfterCreate      int
 	nativeLiveAfterChurn       int
+	nativeLiveAfterFirst       int
 	// The native panel's stand reports (fd_test_native_sessions_reports), each
 	// a JSON array: open on glass, folded to its strip, open and opaque.
 	nativeStandOpen, nativeStandFolded, nativeStandOpaque string
@@ -273,6 +274,10 @@ func probeSurfacesForTest() surfaceProbe {
 	n.eval("ignored")
 	n.focus()
 	n.close()
+	C.fd_test_turn_run_loop(0.2)
+	// Counted apart from the churn below, so a panel left alive says whether it
+	// is the one shown, focused and measured, or a plain one.
+	out.nativeLiveAfterFirst = int(C.fd_native_sessions_live())
 	for round := 0; round < 20; round++ {
 		newNativeSessions(f.panelContent("sessions"), round, glassModeOpaque, round%2 == 0).close()
 	}
