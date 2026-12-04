@@ -53,6 +53,8 @@ public struct CardHead: Decodable, Sendable, Equatable {
 /// A card whose worker is being started (state.Start).
 public struct Start: Decodable, Sendable, Equatable {
     public var card: String
+    /// When the start began, as Go marshals a time.Time (parseGoTime).
+    public var since: String?
 }
 
 public struct Domain: Decodable, Sendable, Equatable {
