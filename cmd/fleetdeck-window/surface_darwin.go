@@ -276,10 +276,14 @@ func probeSurfacesForTest() surfaceProbe {
 	for round := 0; round < 20; round++ {
 		newNativeSessions(f.panelContent("sessions"), round, glassModeOpaque, round%2 == 0).close()
 	}
-	out.nativeLiveAfterChurn = int(C.fd_native_sessions_live())
 	out.liveAfterChurn = int(C.fd_surface_live_handlers())
 	out.webViewsAfterChurn = int(C.fd_surface_live_webviews())
 	out.subviewsAfterChurn = int(C.fd_test_subview_count(f.panelContent("orchestrator"))) + int(C.fd_test_subview_count(f.panelContent("sessions")))
 	out.classRegistrations = int(C.fd_surface_handler_class_registrations())
+	// The window lets a view it was to lay out or draw go on its next turn of
+	// the run loop, which a test takes only when asked: the panel themed and
+	// folded above waits for one, as the window would give it at once.
+	C.fd_test_turn_run_loop(0.2)
+	out.nativeLiveAfterChurn = int(C.fd_native_sessions_live())
 	return out
 }
