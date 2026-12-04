@@ -6,10 +6,46 @@ import (
 )
 
 // BlockedSettle is how long a session must sit on a bare blocked flag — state or
-// tempo "blocked", no words in Needs — before it counts as stalled. The flag is
-// also what a session looks like for the length of one message delivery, and was
-// seen to read as stalled twice in one hour on live sessions that were not
-// (web/js/header.js, BLOCKED_SETTLE_MS, which this replaces).
+// tempo "blocked", no words in Needs — before it counts as stalled. It was
+// web/js/header.js's BLOCKED_SETTLE_MS, and the reasoning moved with it:
+//
+// A bare blocked flag (state or tempo, needs empty) is genuinely ambiguous,
+// not just briefly noisy: it covers both a message still mid-delivery
+// (transient, clears on its own) and a session truly parked waiting on a
+// person (real, does not clear). Dropping either signal to "fix" the
+// transient case would silently reintroduce the other: this project already
+// caught and fixed the under-reporting side once -- see
+// internal/daemon/client_test.go's "e4fa5037" fixture record, an hour-long
+// real stall with this exact flag shape (tempo=active, state=blocked) -- and
+// under-reporting is the worse of the two failures (it hides someone
+// genuinely waiting), so the threshold has to sit clearly above the
+// transient case without crowding the real one.
+//
+// What this threshold measures changed once, and the number did not. It used
+// to be the age of the flag itself, counted from the tracker's first sight of
+// it; state, however, sticks. A session observed live on 2026-09-12 (fleet
+// session 512ed1ad) held state=blocked through 55% of a sampling window while
+// writing to its transcript every few seconds, and the badge stayed lit
+// through all of it, because the clock had run out during an earlier, real
+// stall and the sticky flag never let it restart. So the threshold is now
+// measured against silentFor -- how long ago the session last said anything
+// in its transcript, the one value in the snapshot that is a measurement rather
+// than a flag. "Has been silent continuously for T" is simply silentFor >= T,
+// with no clock of our own to accumulate and nothing to reset: a single line
+// the session writes itself is the reset. A line someone else writes there --
+// a message sent to it -- is not, since 2026-09-13 (internal/transcript.Voice).
+//
+// The number, 10 minutes, is measured rather than reasoned. Every transcript
+// on this machine over the 30 days to 2026-09-12 (103 files, 98 665 gaps
+// between consecutive writes while the session was working rather than
+// waiting on a person) puts a live session's silence at p99 = 55s,
+// p99.9 = 5.5m, p99.99 = 17.8m, longest 34.9m. Ten minutes therefore sits at
+// roughly twice the p99.9 knee: 42 of those 98 665 gaps reach it, about 1.4 a
+// day across the whole fleet, and each still needs a stuck blocked flag
+// alongside it to light anything. The step up to 15 minutes was measured too
+// and rejected: it removes about one false badge a day and delays every one
+// of the ~10 real stalls a day by a further five minutes. The attested real
+// case (e4fa5037, roughly an hour) clears any of these by a wide margin.
 const BlockedSettle = 10 * time.Minute
 
 // StalledTracker judges every session of a snapshot: the waiting verdict, and

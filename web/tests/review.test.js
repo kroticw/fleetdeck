@@ -957,7 +957,7 @@ function reviewSnap(overrides = {}) {
   return {
     orchestratorSession: "0c7e1a2b",
     cards: [{ path: CARD, id: "T-057", session: SHORT }],
-    sessions: [{ short: SHORT, name: "T-057 review", needs: "answer: which base?", lifecycle: "live" }],
+    sessions: [{ short: SHORT, name: "T-057 review", needs: "answer: which base?", waiting: "yes", lifecycle: "live" }],
     ...overrides,
   };
 }

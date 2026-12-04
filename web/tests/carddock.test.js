@@ -142,9 +142,9 @@ function snap(overrides = {}) {
   return {
     orchestratorSession: ORCH,
     sessions: [
-      { short: ASK, name: "cruises: booking review", needs: "answer: fold by double click, by a button, or both?", lifecycle: "live" },
-      { short: WORK, name: "reconciliation notes", label: "the operator's label", needs: "", lifecycle: "live" },
-      { short: ORCH, needs: "", lifecycle: "live" },
+      { short: ASK, name: "cruises: booking review", needs: "answer: fold by double click, by a button, or both?", waiting: "yes", lifecycle: "live" },
+      { short: WORK, name: "reconciliation notes", label: "the operator's label", needs: "", waiting: "no", lifecycle: "live" },
+      { short: ORCH, needs: "", waiting: "no", lifecycle: "live" },
       { short: "5e55a0ff", lifecycle: "stopped" },
       { short: "deadbeef", lifecycle: "dead" },
     ],

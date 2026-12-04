@@ -1,8 +1,7 @@
 // web/js/_tests/unanswered.test.js
 //
-// A session that has owed its next move and said nothing. Mirrors
-// internal/state/unanswered_test.go: the verdict is computed twice, once in Go for the
-// banners and once here for the screen, and the two must agree case by case.
+// A session that has owed its next move and said nothing. The verdict
+// itself is computed in Go (internal/state); this file tests the words the row picks.
 //
 // Lives under _tests/ for the same reason header.test.js does: web/embed.go's plain
 // directory pattern excludes it from the binary.
@@ -15,7 +14,7 @@ import assert from "node:assert/strict";
 // sessions.js and needs.js reach for navigator.language at import time through i18n.js.
 globalThis.navigator ??= { language: "en" };
 
-const { waiting, isWaiting, WAITING_NO, WAITING_UNKNOWN, WAITING_YES, UNANSWERED_LIMIT_MS } = await import("../needs.js");
+const { isWaiting, UNANSWERED_LIMIT_MS } = await import("../needs.js");
 const { rowHtml } = await import("../sessions.js");
 // The dictionary is picked from the machine's locale (Node has its own navigator), so
 // wording is compared through t(), never against one language's text.
@@ -32,6 +31,7 @@ function unanswered(forNs, extra = {}) {
     short: "un01",
     name: "n",
     needs: "",
+    waiting: "unknown",
     state: "working",
     tempo: "active",
     detail: "<agent-message from=\"06a1f607\">are you there?</agent-message>",
@@ -42,31 +42,6 @@ function unanswered(forNs, extra = {}) {
 }
 
 const readCall = { tool: "Read", since: "2026-09-12T18:00:00Z" };
-
-test("a session left unanswered past the limit is unknown, not no", () => {
-  assert.equal(waiting(unanswered(UNANSWERED_LIMIT_MS * NS_PER_MS)), WAITING_UNKNOWN);
-});
-
-test("a session unanswered under the limit is still no", () => {
-  assert.equal(waiting(unanswered((UNANSWERED_LIMIT_MS - 1000) * NS_PER_MS)), WAITING_NO);
-});
-
-test("silence in a finished turn keeps the daemon's no", () => {
-  assert.equal(waiting({ needs: "", state: "working", silentFor: minutes(40) }), WAITING_NO);
-});
-
-test("words still decide however long a session has owed its move", () => {
-  assert.equal(waiting(unanswered(minutes(30), { needs: "answer: Allow ssh to a new host? (yes · no)" })), WAITING_YES);
-  assert.equal(waiting(unanswered(minutes(30), { needs: "rate limited" })), WAITING_NO);
-});
-
-test("an unmeasured unanswered stretch is still no", () => {
-  assert.equal(waiting(unanswered(0)), WAITING_NO);
-});
-
-test("a dying session long unanswered is no", () => {
-  assert.equal(waiting(unanswered(minutes(30), { dying: true })), WAITING_NO);
-});
 
 test("a long unanswered session is never counted as waiting for a person", () => {
   assert.equal(isWaiting(unanswered(minutes(30))), false);
@@ -103,7 +78,7 @@ test("the unanswered badge carries no guess about why", () => {
 
 test("the unanswered badge leaves on the next snapshot once the session speaks", () => {
   const frozen = unanswered(minutes(20), { inCall: readCall });
-  const back = { ...frozen, inCall: undefined, unansweredFor: undefined, silentFor: 2 * 1e9 };
+  const back = { ...frozen, waiting: "no", inCall: undefined, unansweredFor: undefined, silentFor: 2 * 1e9 };
   assert.ok(rowHtml(frozen).includes("sbadge-unanswered"));
   const next = rowHtml(back);
   assert.ok(!next.includes("sbadge-unanswered"), "a row must not outlive its cause");
@@ -111,7 +86,7 @@ test("the unanswered badge leaves on the next snapshot once the session speaks",
 });
 
 test("a session briefly owing its move has no badge at all", () => {
-  const html = rowHtml(unanswered(minutes(3)));
+  const html = rowHtml(unanswered(minutes(3), { waiting: "no" }));
   assert.ok(!html.includes("sbadge-unknown"));
   assert.ok(!html.includes("sbadge-unanswered"));
 });
@@ -121,13 +96,13 @@ test("a long unanswered session is named even while its flags make it stalled", 
   // so after ten minutes of silence the stall tracker counts it too. A bare flag says
   // less than the unanswered stretch does -- "stalled" with the text of the last message
   // sent to it as the reason -- so the row says what is known.
-  const html = rowHtml(unanswered(minutes(20), { state: "blocked" }), true);
+  const html = rowHtml(unanswered(minutes(20), { state: "blocked", stalled: true }), true);
   assert.ok(html.includes("sbadge-unanswered"), "the unanswered stretch is the more specific thing that can be said");
   assert.ok(!html.includes("sbadge-stalled"), "one badge, the most specific one");
 });
 
 test("a stall in words still outranks everything but a question", () => {
-  const html = rowHtml(unanswered(minutes(20), { needs: "usage limit reached" }), true);
+  const html = rowHtml(unanswered(minutes(20), { needs: "usage limit reached", waiting: "no", stalled: true }), true);
   assert.ok(html.includes("sbadge-stalled"), "words decide: this session is stalled on a limit");
   assert.ok(!html.includes("sbadge-unanswered"));
 });

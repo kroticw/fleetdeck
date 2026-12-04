@@ -53,9 +53,9 @@ test("the zone is a dot before the number", () => {
 test("live states come from the snapshot's sessions: waiting before stalled before working", () => {
   const live = liveStates({
     sessions: [
-      { short: "a1", needs: "Which one?" },
-      { short: "b2", needs: "", state: "blocked" },
-      { short: "c3", needs: "" },
+      { short: "a1", needs: "Which one?", waiting: "yes" },
+      { short: "b2", needs: "", state: "blocked", waiting: "no", stalled: true },
+      { short: "c3", needs: "", waiting: "no" },
     ],
   });
   assert.equal(live.get("a1"), "waiting");

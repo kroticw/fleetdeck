@@ -10,7 +10,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { rowHtml, renderSessions } from "../sessions.js";
-import { createStalledTracker, BLOCKED_SETTLE_MS } from "../header.js";
+import { createStalledTracker } from "../header.js";
 
 // sessions.js reaches for navigator.language at import time through i18n.js.
 globalThis.navigator ??= { language: "en" };
@@ -42,7 +42,7 @@ test("a session that is neither waiting nor stalled has no reason row at all", (
   // is what an ordinary working session looks like. Omitting the key would make this
   // a session nothing is known about, and one of those does show its detail -- see
   // the unknown-verdict tests below.
-  const html = rowHtml({ short: "dd44", name: "n", needs: "", state: "working", detail: "some detail" });
+  const html = rowHtml({ short: "dd44", name: "n", needs: "", waiting: "no", state: "working", detail: "some detail" });
   assert.equal(html.includes("sreason"), false, "an absent reason is absent, not an empty box");
 });
 
@@ -62,7 +62,7 @@ test("a session whose source never reported needs is marked, not left blank", ()
 
 test("an unknown verdict is not the same row as a daemon saying there is no question", () => {
   const unknown = rowHtml({ short: "uu22", name: "n", state: "working" });
-  const answered = rowHtml({ short: "uu33", name: "n", needs: "", state: "working" });
+  const answered = rowHtml({ short: "uu33", name: "n", needs: "", waiting: "no", state: "working" });
   assert.ok(unknown.includes("sbadge-unknown"));
   assert.ok(!answered.includes("sbadge-unknown"), '"needs": "" is an answer, and the answer is no');
   assert.notEqual(unknown, answered, "the two states must be distinguishable on screen");
@@ -399,49 +399,12 @@ function isBadgedStalled(html) {
   return html.includes("srow-stalled") && html.includes("sbadge-stalled");
 }
 
-// Two independent tracker instances, not one shared between the two
-// checks: this mirrors production exactly (header.js and sessions.js each
-// own their own instance -- see sessions.js's own comment for why) and
-// proves the agreement holds without smuggling a shared closure into the
-// test that neither file actually has at runtime.
-test("control case: a fresh flag-only blocked session reads the same in the header counter and the row", () => {
-  const headerTracker = createStalledTracker();
-  const rowTracker = createStalledTracker();
-  const s = { short: "aa11", name: "n", needs: "", state: "blocked" };
-  const nowMs = 0;
-
-  const headerCountsIt = headerTracker.update([s], nowMs).length > 0;
-  const stalledNow = new Set(rowTracker.update([s], nowMs).map((x) => x.short));
-  const html = rowHtml(s, stalledNow.has(s.short));
-
-  assert.equal(headerCountsIt, false, "a fresh flag-only stall must not be counted by the header yet");
-  assert.equal(isBadgedStalled(html), false, "the row must agree with the header: not yet Stalled");
-});
-
-test("control case: a flag-only blocked session held past the threshold reads the same in both places", () => {
-  const headerTracker = createStalledTracker();
-  const rowTracker = createStalledTracker();
-  const s = { short: "aa11", name: "n", needs: "", state: "blocked" };
-
-  headerTracker.update([s], 0);
-  rowTracker.update([s], 0);
-  const nowMs = BLOCKED_SETTLE_MS + 1;
-
-  const headerCountsIt = headerTracker.update([s], nowMs).length > 0;
-  const stalledNow = new Set(rowTracker.update([s], nowMs).map((x) => x.short));
-  const html = rowHtml(s, stalledNow.has(s.short));
-
-  assert.equal(headerCountsIt, true, "a flag-only stall held past BLOCKED_SETTLE_MS must be counted");
-  assert.equal(isBadgedStalled(html), true, "the row must agree with the header: Stalled");
-});
-
-// The case the orchestrator named explicitly: a needs-based stall is the
-// daemon naming a real reason, and must read Stalled at age zero, in both
-// places, with no threshold at all -- unlike the flag-only case above.
+// Two independent tracker instances, as in production (header.js and sessions.js each
+// own one): a session the panel marked stalled reads Stalled in both places.
 test("a needs-based stall fires immediately, at age zero, in both the header and the row", () => {
   const headerTracker = createStalledTracker();
   const rowTracker = createStalledTracker();
-  const s = { short: "aa11", name: "n", needs: "login required: run `claude login`" };
+  const s = { short: "aa11", name: "n", needs: "login required: run `claude login`", stalled: true };
   const nowMs = 0; // this session was seen for the very first time, right now
 
   const headerCountsIt = headerTracker.update([s], nowMs).length > 0;
@@ -546,69 +509,6 @@ test("resizing and folding the session list never touches the orchestrator colum
   }
 });
 
-// The one the orchestrator named as the risk this whole task carries: two
-// independent trackers (this column's own, the header's) settle on the same
-// answer only for as long as both keep receiving every snapshot. Folding
-// this column must not be the thing that stops it receiving them — render()
-// runs unconditionally regardless of the [data-folded] attribute it itself
-// sets, so a stall that started before the fold keeps aging while the rows
-// are hidden, and is already correctly badged, at the true age, the instant
-// the column reopens.
-//
-// Real elapsed time cannot stand in for BLOCKED_SETTLE_MS (10 minutes) in a
-// unit test, so this drives renderSessions' own injectable clock rather than
-// waiting on the wall clock -- see renderSessions' own `now` parameter.
-test("a stall held past the threshold while the session list is folded is badged the instant it reopens, not from a clock that restarted", async () => {
-  const dom = installDOM();
-  const store = await import("../store.js");
-  store.connect();
-  const main = dom.element("main");
-  const root = dom.element("aside");
-  main.appendChild(root);
-
-  let clock = 0;
-  const resize = renderSessions(root, () => {}, undefined, { now: () => clock });
-
-  const fleet = { sessions: [{ short: "aa11", name: "first", needs: "", state: "blocked" }] };
-
-  // Seen for the first time, fresh: neither place counts it yet.
-  listSocket.push(fleet);
-  await settle();
-  assert.equal(
-    (root.innerHTML.match(/sbadge-stalled/g) ?? []).length,
-    0,
-    "precondition: a fresh flag-only stall is not yet badged",
-  );
-
-  resize.width.fold();
-  assert.equal(root.dataset.folded, "1", "precondition: the column folded");
-
-  // The clock crosses BLOCKED_SETTLE_MS while the column is still folded,
-  // and the same still-blocked session arrives again -- render() must run
-  // anyway, feeding the one tracker instance that has been counting this
-  // session continuously since clock 0.
-  clock = BLOCKED_SETTLE_MS + 1;
-  listSocket.push(fleet);
-  await settle();
-
-  assert.equal(root.dataset.folded, "1", "precondition: still folded when the threshold was crossed");
-  assert.equal(
-    (root.innerHTML.match(/sbadge-stalled/g) ?? []).length,
-    1,
-    "a stall that crossed the threshold while folded must already be badged, even before the column reopens",
-  );
-
-  resize.width.unfold();
-  assert.equal(root.dataset.folded, undefined, "precondition: the column reopened");
-  assert.equal(
-    (root.innerHTML.match(/sbadge-stalled/g) ?? []).length,
-    1,
-    "the badge must still be there on reopening, not reset by having been hidden",
-  );
-
-  dom.restore();
-});
-
 // --- several fleets: this fleet's sessions, the unclaimed, and the others ---
 //
 // The server sends every session with the fleets claiming it; the column shows
@@ -625,7 +525,7 @@ const TWO_FLEETS = {
     { short: "borch", name: "B's orchestrator", sessionId: "u-0", fleets: ["B"] },
     { short: "bb22", name: "a task of B", sessionId: "u-1", fleets: ["B"] },
     { short: "nn33", name: "nobody's session", sessionId: "u-2" },
-    { short: "aa11", name: "a task of A", sessionId: "u-3", fleets: ["A"], needs: "answer: which one?" },
+    { short: "aa11", name: "a task of A", sessionId: "u-3", fleets: ["A"], needs: "answer: which one?", waiting: "yes" },
     { short: "aa12", name: "another task of A", sessionId: "u-4", fleets: ["A"] },
   ],
 };

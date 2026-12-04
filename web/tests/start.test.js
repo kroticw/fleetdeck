@@ -121,8 +121,8 @@ test("a question waiting in a fleet is counted on that fleet alone", () => {
     snapshot(
       ["fleetdeck", "vpn"],
       [
-        { short: "a1", fleets: ["fleetdeck"], needs: "which branch?" },
-        { short: "a2", fleets: [], needs: "which branch?" },
+        { short: "a1", fleets: ["fleetdeck"], needs: "which branch?", waiting: "yes" },
+        { short: "a2", fleets: [], needs: "which branch?", waiting: "yes" },
       ],
     ),
   );

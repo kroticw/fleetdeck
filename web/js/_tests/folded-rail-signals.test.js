@@ -52,7 +52,7 @@ test("a session waiting for a person is a red mark on the folded rail", async ()
   const { root, dom } = await rail({
     sessions: [
       { short: "aa11", name: "a task", state: "working" },
-      { short: "bb22", name: "another task", state: "blocked", needs: "answer: first or after?" },
+      { short: "bb22", name: "another task", state: "blocked", needs: "answer: first or after?", waiting: "yes" },
     ],
   });
   assert.match(root.innerHTML, /class="sfold-mark sfold-waiting"[^>]*data-session="bb22"/);

@@ -1,10 +1,7 @@
 // web/js/_tests/header.test.js
 //
-// Mirrors internal/daemon/types.go's Session.Waiting()/.Stalled() test cases
-// (and the fixtures in internal/state/events_test.go) so the JS restatement
-// cannot silently drift from the Go source of truth. That restatement lives
-// in needs.js, shared by header.js and sessions.js; the cases stay here,
-// beside the header's own counters, which are what they were written against.
+// The header's counters and reason lines. The verdicts (waiting, stalled) are
+// judged in Go (internal/state) and arrive on each session; needs.js only reads them.
 //
 // This file lives under a leading-underscore directory (_tests/) on purpose:
 // web/embed.go's `//go:embed index.html app.css js` is a plain (non "all:")
@@ -25,7 +22,6 @@ import {
   escapeHTML,
   stalledList,
   createStalledTracker,
-  BLOCKED_SETTLE_MS,
   createUsageErrorTracker,
   USAGE_ERROR_STALE_MS,
   alarmHTML,
@@ -63,27 +59,22 @@ function shownReasons(html) {
 }
 
 test("a question in needs is waiting, not stalled", () => {
-  const s = { needs: "answer: pick one (A · B)" };
+  const s = { needs: "answer: pick one (A · B)", waiting: "yes" };
   assert.equal(isWaiting(s), true);
   assert.equal(isStalled(s), false);
 });
 
 test("a usage limit in needs is stalled, not waiting", () => {
-  const s = { needs: "usage limit reached" };
+  const s = { needs: "usage limit reached", waiting: "no", stalled: true };
   assert.equal(isWaiting(s), false);
   assert.equal(isStalled(s), true);
 });
 
 test("blocked state with empty needs is stalled, and detail is carried verbatim", () => {
-  const s = { needs: "", state: "blocked", detail: "waiting on my own subagents" };
+  const s = { needs: "", state: "blocked", detail: "waiting on my own subagents", waiting: "no", stalled: true };
   assert.equal(isWaiting(s), false);
   assert.equal(isStalled(s), true);
   assert.equal(stallReason(s), "waiting on my own subagents");
-});
-
-test("blocked tempo with empty needs and non-blocked state is stalled", () => {
-  const s = { needs: "", tempo: "blocked", state: "" };
-  assert.equal(isStalled(s), true);
 });
 
 test("no needs, no blocked state or tempo is neither waiting nor stalled", () => {
@@ -105,17 +96,12 @@ test("a source that never reported needs is unknown, not no", () => {
 
 test("a daemon reporting no question is no, not unknown", () => {
   // The distinction the whole change turns on: "" is an answer, absence is not.
-  assert.equal(waiting({ needs: "", state: "working" }), WAITING_NO);
+  assert.equal(waiting({ needs: "", state: "working", waiting: "no" }), WAITING_NO);
 });
 
 test("a question is yes, and a stall is no", () => {
-  assert.equal(waiting({ needs: "answer: pick one (A · B)" }), WAITING_YES);
-  assert.equal(waiting({ needs: "usage limit reached" }), WAITING_NO);
-});
-
-test("a dying session is no, even when nothing else is known", () => {
-  assert.equal(waiting({ dying: true }), WAITING_NO);
-  assert.equal(waiting({ dying: true, needs: "answer: still there?" }), WAITING_NO);
+  assert.equal(waiting({ needs: "answer: pick one (A · B)", waiting: "yes" }), WAITING_YES);
+  assert.equal(waiting({ needs: "usage limit reached", waiting: "no", stalled: true }), WAITING_NO);
 });
 
 test("isWaiting counts only a definite yes", () => {
@@ -124,7 +110,9 @@ test("isWaiting counts only a definite yes", () => {
   // established that one is needed.
   assert.equal(isWaiting({ state: "working" }), false);
   assert.equal(isWaiting({ needs: "" }), false);
-  assert.equal(isWaiting({ needs: "answer: pick one" }), true);
+  assert.equal(isWaiting({ needs: "answer: pick one", waiting: "yes" }), true);
+  assert.equal(isWaiting({ waiting: "unknown" }), false);
+  assert.equal(isWaiting({ waiting: "no" }), false);
 });
 
 test("the three answers are all truthy, so a forgotten comparison breaks loudly", () => {
@@ -135,20 +123,6 @@ test("the three answers are all truthy, so a forgotten comparison breaks loudly"
     assert.ok(v, `${v} must be truthy`);
   }
   assert.equal(new Set([WAITING_YES, WAITING_NO, WAITING_UNKNOWN]).size, 3);
-});
-
-test("an unknown verdict still falls to the flags for stalled", () => {
-  // Stalled is unchanged by this: nil needs and empty needs behave the same there,
-  // exactly as they do in Go. The silence rule is what covers a stall nobody can read.
-  assert.equal(isStalled({ state: "blocked" }), true);
-  assert.equal(isStalled({ tempo: "blocked" }), true);
-  assert.equal(isStalled({ state: "working" }), false);
-});
-
-test("a dying session is never in either counter, even with a question pending", () => {
-  const s = { needs: "answer: x", dying: true };
-  assert.equal(isWaiting(s), false);
-  assert.equal(isStalled(s), false);
 });
 
 // The fleet is open (spec 3.1): needs/detail come from sessions we did not
@@ -292,204 +266,15 @@ test("a reason that is not an envelope is untouched", () => {
 
 // --- createStalledTracker ---------------------------------------------
 //
-// A flag-only stall (empty needs, state/tempo === "blocked") is exactly
-// what a session looks like for the length of one message delivery too, so
-// the counter must not promote one to "stalled" until it has held for at
-// least BLOCKED_SETTLE_MS. A needs-based stall carries the daemon's own
-// words and is real the instant it appears -- unaffected by the threshold.
-// Time is always supplied as an explicit nowMs, never read from a real
-// clock, so these are deterministic.
+// The panel judges a stall (internal/state); the tracker only picks the sessions
+// it marked.
 
-test("a needs-based stall counts immediately, with no threshold to wait out", () => {
+test("the stalled tracker returns exactly the sessions the panel marked stalled", () => {
   const tracker = createStalledTracker();
-  const s = { short: "a", needs: "usage limit reached" };
-  const result = tracker.update([s], 1000);
-  assert.deepEqual(result, [s]);
-});
-
-test("a flag-only stall does not count on first sight", () => {
-  const tracker = createStalledTracker();
-  const s = { short: "a", needs: "", state: "blocked", detail: "" };
-  const result = tracker.update([s], 1000);
-  assert.deepEqual(result, []);
-});
-
-test("a flag-only stall counts once it has held for BLOCKED_SETTLE_MS", () => {
-  const tracker = createStalledTracker();
-  const s = { short: "a", needs: "", state: "blocked", detail: "" };
-  tracker.update([s], 0);
-  const stillFresh = tracker.update([s], BLOCKED_SETTLE_MS - 1);
-  const nowStale = tracker.update([s], BLOCKED_SETTLE_MS);
-  assert.deepEqual(stillFresh, [], "one millisecond short of the threshold must not count yet");
-  assert.deepEqual(nowStale, [s], "having held for exactly the threshold must count");
-});
-
-test("control case: a session that clears before the threshold never counts, one held past it does", () => {
-  const tracker = createStalledTracker();
-  const clearsQuickly = { short: "quick", needs: "", state: "blocked", detail: "" };
-  const staysBlocked = { short: "slow", needs: "", state: "blocked", detail: "" };
-
-  tracker.update([clearsQuickly, staysBlocked], 0);
-  // "quick" resolves well before the threshold -- gone from the next snapshot.
-  const midway = tracker.update([staysBlocked], BLOCKED_SETTLE_MS / 2);
-  const atThreshold = tracker.update([staysBlocked], BLOCKED_SETTLE_MS);
-
-  assert.deepEqual(midway, [], "the session that resolved quickly must never have counted");
-  assert.deepEqual(
-    atThreshold,
-    [staysBlocked],
-    "the session that stayed blocked the whole time must count once the threshold passes",
-  );
-});
-
-test("a session that clears and re-blocks starts a fresh clock, not a stale one", () => {
-  const tracker = createStalledTracker();
-  const s = { short: "a", needs: "", state: "blocked", detail: "" };
-  tracker.update([s], 0);
-  tracker.update([], BLOCKED_SETTLE_MS); // resolved: absent from this snapshot
-  // Re-enters blocked well past what the old timestamp would have needed.
-  const rightAfterReentry = tracker.update([s], BLOCKED_SETTLE_MS + 10);
-  assert.deepEqual(rightAfterReentry, [], "re-entering blocked must not reuse the old clock");
-});
-
-test("a session that gains needs text stops being flag-only and is judged by the needs rule instead", () => {
-  const tracker = createStalledTracker();
-  const s = { short: "a", needs: "", state: "blocked", detail: "" };
-  tracker.update([s], 0);
-  const withQuestion = { ...s, needs: "answer: pick one" };
-  const result = tracker.update([withQuestion], BLOCKED_SETTLE_MS / 2);
-  assert.deepEqual(result, [], "a question in needs is Waiting, not Stalled, at any age");
-});
-
-test("no exception for any particular session identity, orchestrator included", () => {
-  const tracker = createStalledTracker();
-  const orchestrator = { short: "06a1f607", needs: "", state: "blocked", detail: "" };
-  const ordinary = { short: "abc123", needs: "", state: "blocked", detail: "" };
-  tracker.update([orchestrator, ordinary], 0);
-  const result = tracker.update([orchestrator, ordinary], BLOCKED_SETTLE_MS);
-  assert.deepEqual(
-    result.map((s) => s.short).sort(),
-    ["06a1f607", "abc123"],
-    "the threshold applies the same way regardless of which session it is",
-  );
-});
-
-// --- the silence condition on a flag-only stall -------------------------
-//
-// A blocked flag on its own is not evidence that a session has stopped:
-// state is set by a mechanism the session does not control and has been
-// observed holding "blocked" while the session was demonstrably working.
-// silentFor -- the age of the last write to the session's transcript -- is
-// the measurement that answers "is it alive right now", and it travels in
-// the same snapshot, on the same row, beside the flag that contradicts it.
-//
-// So a flag-only stall counts only once the session has also been silent for
-// BLOCKED_SETTLE_MS. silentFor is a Go time.Duration on the wire, so it
-// arrives in nanoseconds; NS below keeps the fixtures readable.
-const NS = 1e6; // nanoseconds in a millisecond
-
-test("the operator's case: a stuck blocked flag with a fresh transcript is not stalled", () => {
-  // Observed live on 2026-09-12, fleet session 512ed1ad: tempo=active,
-  // state=blocked, needs="" held through 55% of a sampling window while
-  // silentFor never passed 35.5s -- the session was writing to its
-  // transcript the whole time. Before the silence condition the badge lit
-  // anyway: the tracker's own clock had run past the threshold during an
-  // earlier, real stall, and the sticky flag never let it reset.
-  const tracker = createStalledTracker();
-  const s = {
-    short: "512ed1ad",
-    needs: "",
-    tempo: "active",
-    state: "blocked",
-    detail: "",
-    silentFor: 23 * 1000 * NS,
-  };
-  tracker.update([s], 0);
-  const wellPastTheThreshold = tracker.update([s], BLOCKED_SETTLE_MS * 4);
-  assert.deepEqual(
-    wellPastTheThreshold,
-    [],
-    "a session that wrote to its transcript 23 seconds ago has not stalled, whatever state says",
-  );
-});
-
-test("control case e4fa5037: an hour-long real stall with tempo=active is still counted", () => {
-  // internal/daemon/testdata/list_sessions.json's record "e4fa5037" is an
-  // attested hour-long stall with exactly this flag shape (tempo=active,
-  // state=blocked, needs=""). Dropping state in favour of tempo alone was
-  // tried and rejected once, in commit 96ba6d4, because it loses this case;
-  // the silence condition must not lose it either. A session parked for an
-  // hour has written nothing for an hour, so silentFor is what tells it
-  // apart from the case above -- the flags are identical in both.
-  const tracker = createStalledTracker();
-  const s = {
-    short: "e4fa5037",
-    needs: "",
-    tempo: "active",
-    state: "blocked",
-    detail: "awaiting user decision on a dependency version",
-    silentFor: 60 * 60 * 1000 * NS,
-  };
-  assert.deepEqual(
-    tracker.update([s], 0),
-    [s],
-    "an hour of silence behind a blocked flag is a stall, and counts on first sight",
-  );
-});
-
-test("the silence threshold is BLOCKED_SETTLE_MS, to the millisecond", () => {
-  const tracker = createStalledTracker();
-  const at = { short: "at", needs: "", state: "blocked", detail: "", silentFor: BLOCKED_SETTLE_MS * NS };
-  const under = { short: "under", needs: "", state: "blocked", detail: "", silentFor: (BLOCKED_SETTLE_MS - 1) * NS };
-  const counted = tracker.update([at, under], 0).map((s) => s.short);
-  assert.deepEqual(counted, ["at"], "exactly the threshold counts; one millisecond short does not");
-});
-
-test("a session that goes quiet, is counted, then writes again leaves the count at once", () => {
-  // The stall clock must reset when the session comes back rather than
-  // accumulate across the resumption. Nothing here resets anything:
-  // silentFor is an age, not an accumulator, so one write to the transcript
-  // is the whole reset, and there is no stale timestamp left to carry over.
-  const tracker = createStalledTracker();
-  const base = { short: "a", needs: "", tempo: "active", state: "blocked", detail: "" };
-  const quiet = { ...base, silentFor: (BLOCKED_SETTLE_MS + 1000) * NS };
-  const alive = { ...base, silentFor: 2 * 1000 * NS };
-  assert.deepEqual(tracker.update([quiet], 0), [quiet], "silent past the threshold: counted");
-  assert.deepEqual(
-    tracker.update([alive], 1000),
-    [],
-    "one write to the transcript ends the stall, with no accumulated clock left over",
-  );
-  assert.deepEqual(
-    tracker.update([{ ...base, silentFor: 30 * 1000 * NS }], 2000),
-    [],
-    "and the next quiet half-minute starts from zero, not from where the old count stood",
-  );
-});
-
-test("an unmeasured silentFor falls back to the tracker's own clock, not to silence", () => {
-  // silentFor === 0 means "no transcript to stat", never "silent for zero
-  // time" -- cmd/fleetdeck/collect.go's transcriptState and sessions.js's
-  // silentLabel both read it that way. Taking that absence for "not silent
-  // enough" would hide a session that stalled before writing anything, so
-  // for as long as there is nothing to measure the flag's own age decides,
-  // exactly as it did before this rule existed.
-  const tracker = createStalledTracker();
-  const s = { short: "a", needs: "", state: "blocked", detail: "", silentFor: 0 };
-  assert.deepEqual(tracker.update([s], 0), [], "unmeasured and just seen: not yet");
-  assert.deepEqual(
-    tracker.update([s], BLOCKED_SETTLE_MS),
-    [s],
-    "unmeasured and blocked for the whole threshold: counted, as before this rule existed",
-  );
-});
-
-test("a needs-based stall ignores silentFor entirely, however fresh the transcript is", () => {
-  // The daemon's own words are real the instant they appear. The silence
-  // condition exists only to disambiguate a bare flag, which has no words.
-  const tracker = createStalledTracker();
-  const s = { short: "a", needs: "usage limit reached", state: "working", silentFor: 1000 * NS };
-  assert.deepEqual(tracker.update([s], 0), [s], "a worded stall counts at any silentFor");
+  const stalled = { short: "a", stalled: true };
+  const bare = { short: "b", needs: "", state: "blocked", detail: "" };
+  const worded = { short: "c", needs: "usage limit reached" };
+  assert.deepEqual(tracker.update([stalled, bare, worded]), [stalled]);
 });
 
 // --- createUsageErrorTracker -------------------------------------------
@@ -708,9 +493,9 @@ test("anything else closes the menu without going anywhere", () => {
 });
 
 test("the counters count this fleet and the unclaimed, never another fleet's", () => {
-  const mine = { short: "b1", fleets: ["B"], needs: "answer: ship it?" };
+  const mine = { short: "b1", fleets: ["B"], needs: "answer: ship it?", waiting: "yes" };
   const nobodys = { short: "n1", needs: "usage limit reached" };
-  const theirs = { short: "a1", fleets: ["A"], needs: "answer: go on?" };
+  const theirs = { short: "a1", fleets: ["A"], needs: "answer: go on?", waiting: "yes" };
   const theirStall = { short: "a2", fleets: ["A"], needs: "rate limited" };
   const snap = { fleet: "B", fleets: ["A", "B"], sessions: [mine, nobodys, theirs, theirStall] };
   const counts = headerCounts(snap, [nobodys, theirStall]);
@@ -729,8 +514,8 @@ test("the counters count this fleet and the unclaimed, never another fleet's", (
 test("sessions that do not report are counted apart from those that do", () => {
   const snap = {
     sessions: [
-      { short: "a", needs: "answer: pick one" },
-      { short: "b", needs: "" },
+      { short: "a", needs: "answer: pick one", waiting: "yes" },
+      { short: "b", needs: "", waiting: "no" },
       { short: "c", state: "working" },
       { short: "d" },
     ],
@@ -744,7 +529,7 @@ test("sessions that do not report are counted apart from those that do", () => {
   assert.deepEqual(
     counts.unknown.map((s) => s.short),
     ["c", "d"],
-    "a session with no needs key at all is unknown, not answered",
+    "a session with no verdict at all is unknown, not answered",
   );
 });
 
