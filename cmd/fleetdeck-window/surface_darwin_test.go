@@ -134,6 +134,15 @@ func TestTheNativeSessionsPanelReportsWhatTheSessionsPageDidOnAStand(t *testing.
 	if w, _ := scrolling["scrollbarWidth"].(float64); w > 8 || scrolling["scrollerStyle"] != "overlay" {
 		t.Errorf("the list's bar takes %v pt in style %v, want overlay and at most 8", scrolling["scrollbarWidth"], scrolling["scrollerStyle"])
 	}
+	// A machine with a mouse, as CI's runners are, gives scroll views the
+	// legacy style, and SwiftUI's scroll view takes it again after the panel
+	// asked for overlay: the panel must ask again.
+	legacy := nativeStandReports(t, "given the legacy style", surfaceResult.nativeStandLegacy)
+	if s := legacy["scrolling"]; s == nil || s["scrollerStyle"] != "overlay" {
+		t.Errorf("the list given the legacy style kept it: %v", legacy["scrolling"])
+	} else if w, _ := s["scrollbarWidth"].(float64); w > 8 {
+		t.Errorf("the list given the legacy style takes %v pt for its bar, want at most 8", w)
+	}
 	for state, text := range map[string]string{"open on glass": surfaceResult.nativeStandOpen, "open and opaque": surfaceResult.nativeStandOpaque} {
 		g := nativeStandReports(t, state, text)["grounds"]
 		elements, _ := g["elements"].([]any)

@@ -41,26 +41,24 @@ struct OverlayScrollers: NSViewRepresentable {
 }
 
 final class OverlayScrollersView: NSView {
-    private var observer: NSObjectProtocol?
+    private var style: NSKeyValueObservation?
 
     // Behind the whole list: never what a click lands on.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let observer { NotificationCenter.default.removeObserver(observer) }
-        observer = nil
-        guard window != nil else { return }
-        apply()
-        // A scroll view takes the system's style again when it changes (a mouse
-        // plugged in); after it has, this one is put back.
-        observer = NotificationCenter.default.addObserver(forName: NSScroller.preferredScrollerStyleDidChangeNotification,
-                                                          object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { DispatchQueue.main.async { self?.apply() } }
+        style = nil
+        guard window != nil, let scrollView = enclosingScrollView else { return }
+        // Whoever gives the scroll view another style -- the system, for a
+        // mouse plugged in, or SwiftUI's scroll view taking the system's again
+        // after this asked for overlay, as on CI's runners -- it is put back.
+        style = scrollView.observe(\.scrollerStyle, options: [.initial, .new]) { scrollView, _ in
+            MainActor.assumeIsolated {
+                if scrollView.scrollerStyle != .overlay { scrollView.scrollerStyle = .overlay }
+            }
         }
     }
-
-    private func apply() { enclosingScrollView?.scrollerStyle = .overlay }
 }
 
 /// A view's name as the stand prints it: its class, without generic arguments.

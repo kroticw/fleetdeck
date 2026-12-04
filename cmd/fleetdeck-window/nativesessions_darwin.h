@@ -30,4 +30,6 @@ int fd_native_sessions_live(void);
 // the string is the Swift layer's until the next call.
 const char *fd_test_native_sessions_reports(void *panel);
 
+void fd_test_native_sessions_legacy_scrollers(void *panel);
+
 #endif

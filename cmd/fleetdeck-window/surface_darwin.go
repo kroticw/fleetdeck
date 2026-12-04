@@ -207,7 +207,7 @@ type surfaceProbe struct {
 	nativeLeftBy               map[string]int
 	// The native panel's stand reports (fd_test_native_sessions_reports), each
 	// a JSON array: open on glass, folded to its strip, open and opaque.
-	nativeStandOpen, nativeStandFolded, nativeStandOpaque string
+	nativeStandOpen, nativeStandFolded, nativeStandOpaque, nativeStandLegacy string
 }
 
 func probeSurfacesForTest() surfaceProbe {
@@ -284,6 +284,9 @@ func probeSurfacesForTest() surfaceProbe {
 	n.load("about:blank")
 	// Its stand reports, open on glass, folded to its strip, and opaque.
 	out.nativeStandOpen = C.GoString(C.fd_test_native_sessions_reports(n.p))
+	C.fd_test_native_sessions_legacy_scrollers(n.p)
+	C.fd_test_turn_run_loop(0.1)
+	out.nativeStandLegacy = C.GoString(C.fd_test_native_sessions_reports(n.p))
 	n.send(map[string]any{"type": "theme", "choice": "dark"})
 	n.send(map[string]any{"type": "folded", "folded": true})
 	f.layout(layoutFor(1512, 982, panelWidths{Orchestrator: 368, Sessions: 348, SessionsFolded: true}))

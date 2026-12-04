@@ -396,3 +396,19 @@ public func testNativeSessionsReports(_ pointer: UnsafeMutableRawPointer) -> Uns
 
 @_cdecl("fd_native_sessions_live")
 public func nativeSessionsLive() -> Int32 { livePanels }
+
+/// Gives every scroll view in the panel the legacy style, as a machine with a
+/// mouse does, for the window's tests.
+@_cdecl("fd_test_native_sessions_legacy_scrollers")
+public func testNativeSessionsLegacyScrollers(_ pointer: UnsafeMutableRawPointer) {
+    nonisolated(unsafe) let pointer = pointer
+    autoreleasepool {
+        MainActor.assumeIsolated {
+            var views: [NSView] = [panel(pointer).host]
+            while let view = views.popLast() {
+                (view as? NSScrollView)?.scrollerStyle = .legacy
+                views += view.subviews
+            }
+        }
+    }
+}
