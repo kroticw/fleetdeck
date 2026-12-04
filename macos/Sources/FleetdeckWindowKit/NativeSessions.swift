@@ -294,11 +294,11 @@ private final class NativeSessionsPanel {
         guard let message = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] else { return }
         switch message["type"] as? String {
         case "theme":
-            switch message["choice"] as? String {
-            case "light": ground.appearance = NSAppearance(named: .aqua)
-            case "dark": ground.appearance = NSAppearance(named: .darkAqua)
-            default: ground.appearance = nil
-            }
+            // The window gives the whole app the theme's appearance with the
+            // same press (fd_window_set_appearance), and the panel draws in it.
+            // An appearance of the panel's own is not wanted, and on macOS 26
+            // setting one kept the panel alive past its destroy.
+            break
         case "glass":
             if let glass = message["glass"] as? String {
                 model.glass = glass
