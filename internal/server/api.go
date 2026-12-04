@@ -133,12 +133,33 @@ func (d Deps) fleetView(r *http.Request) (state.Snapshot, error) {
 	}
 	view.CanStartWork = start != nil
 	view.Starting = d.startsIn(view)
+	if r.URL.Query().Get(cardsParam) == cardsHeads {
+		view.Cards = cardHeads(view.Cards)
+	}
 	if d.CommitState != nil {
 		if q := d.CommitState(boardDir); q != (board.CommitState{}) {
 			view.BoardCommits = &q
 		}
 	}
 	return view, nil
+}
+
+// cards=heads asks for every card without its body and links: a client that
+// only names cards (the native session list) is spared most of a snapshot.
+const (
+	cardsParam = "cards"
+	cardsHeads = "heads"
+)
+
+// cardHeads copies cards without their bodies and links; the snapshot the
+// slice came from is shared by every client and keeps them.
+func cardHeads(cards []board.Card) []board.Card {
+	out := make([]board.Card, len(cards))
+	for i, c := range cards {
+		c.Body, c.Links = "", nil
+		out[i] = c
+	}
+	return out
 }
 
 // handleRetryCommits tries the failed commits of the fleet's board again: the
