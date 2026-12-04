@@ -150,6 +150,13 @@ type SessionView struct {
 	// session's working tree, which takes I/O. Empty means no repository: a
 	// session working in the home directory itself, or outside it.
 	Repo string `json:"repo,omitempty"`
+
+	// WaitingVerdict is Waiting() in words — "yes", "no" or "unknown" — and
+	// StalledNow whether the session counts as stalled now, a blocked flag only
+	// once it has settled (StalledTracker). The caller fills both on every
+	// snapshot, so every client reads one verdict instead of restating the rules.
+	WaitingVerdict string `json:"waiting,omitempty"`
+	StalledNow     bool   `json:"stalled,omitempty"`
 }
 
 // Live reports whether the daemon is still running this session. An unset
