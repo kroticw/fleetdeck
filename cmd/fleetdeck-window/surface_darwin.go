@@ -1,14 +1,16 @@
 package main
 
 /*
-#cgo LDFLAGS: -framework Cocoa -framework WebKit
+#cgo LDFLAGS: -framework Cocoa -framework WebKit -framework SwiftUI
 #include <stdlib.h>
 #include "frame_darwin.h"
+#include "nativesessions_darwin.h"
 #include "surface_darwin.h"
 */
 import "C"
 
 import (
+	"encoding/json"
 	"sync"
 	"unsafe"
 )
@@ -25,6 +27,10 @@ type surface struct {
 	// calls is the page's binding calls, answered in order (callQueue); nil
 	// until glasswindow.go gives the surface one.
 	calls *callQueue
+	// native is the sessions panel drawn by the Swift layer instead of a web
+	// view (nativesessions_darwin.h): it reads the panel itself, and its calls
+	// are fired and forgotten, so it has no page to evaluate replies in.
+	native bool
 }
 
 // surfaceScripts is what a surface's pages get at the start of every document,
@@ -59,10 +65,26 @@ func newSurface(board, container unsafe.Pointer, kind string, gen int, panelURL 
 	return &surface{p: p, kind: kind, gen: gen}
 }
 
+// newNativeSessions makes the native sessions panel in container, named as
+// the sessions surface of generation gen. It loads nothing: load does.
+func newNativeSessions(container unsafe.Pointer, gen int, glass glassMode) *surface {
+	name := C.CString(surfaceName("sessions", gen))
+	cGlass := C.CString(string(glass))
+	defer func() {
+		C.free(unsafe.Pointer(name))
+		C.free(unsafe.Pointer(cGlass))
+	}()
+	return &surface{p: C.fd_native_sessions_create(container, name, cGlass), kind: "sessions", gen: gen, native: true}
+}
+
 func (s *surface) load(url string) {
 	s.url = url
 	cURL := C.CString(url)
 	defer C.free(unsafe.Pointer(cURL))
+	if s.native {
+		C.fd_native_sessions_load(s.p, cURL)
+		return
+	}
 	C.fd_surface_load(s.p, cURL)
 }
 
@@ -70,23 +92,49 @@ func (s *surface) load(url string) {
 // that never reached its document has nothing for WebKit's reload to repeat.
 func (s *surface) reload() { s.load(s.url) }
 
+// eval runs js in the surface's page; the native panel has none.
 func (s *surface) eval(js string) {
+	if s.native {
+		return
+	}
 	cJS := C.CString(js)
 	defer C.free(unsafe.Pointer(cJS))
 	C.fd_surface_eval(s.p, cJS)
 }
 
 // send hands the page one of the window's messages (hostactions.js).
-func (s *surface) send(message map[string]any) { s.eval(receiveScript(message)) }
+func (s *surface) send(message map[string]any) {
+	if !s.native {
+		s.eval(receiveScript(message))
+		return
+	}
+	text, err := json.Marshal(message)
+	if err != nil {
+		return
+	}
+	cText := C.CString(string(text))
+	defer C.free(unsafe.Pointer(cText))
+	C.fd_native_sessions_receive(s.p, cText)
+}
 
-func (s *surface) focus() { C.fd_surface_focus(s.p) }
+func (s *surface) focus() {
+	if s.native {
+		C.fd_native_sessions_focus(s.p)
+		return
+	}
+	C.fd_surface_focus(s.p)
+}
 
 // close takes the web view down and releases it; s is not used after.
 func (s *surface) close() {
 	if s.calls != nil {
 		s.calls.close()
 	}
-	C.fd_surface_destroy(s.p)
+	if s.native {
+		C.fd_native_sessions_destroy(s.p)
+	} else {
+		C.fd_surface_destroy(s.p)
+	}
 	s.p = nil
 }
 
@@ -147,6 +195,8 @@ type surfaceProbe struct {
 	eventsSet                  bool
 	boardObserved              bool
 	reportsNavigation          bool
+	nativeLiveAfterCreate      int
+	nativeLiveAfterChurn       int
 }
 
 func probeSurfacesForTest() surfaceProbe {
@@ -196,6 +246,20 @@ func probeSurfacesForTest() surfaceProbe {
 		o.close()
 		t.close()
 	}
+	// The native sessions panel, the window's own since it stopped being a
+	// page: made, given the window's messages, and taken down as often.
+	n := newNativeSessions(f.panelContent("sessions"), 1, glassModeGlass)
+	out.nativeLiveAfterCreate = int(C.fd_native_sessions_live())
+	n.load("about:blank")
+	n.send(map[string]any{"type": "theme", "choice": "dark"})
+	n.send(map[string]any{"type": "folded", "folded": true})
+	n.eval("ignored")
+	n.focus()
+	n.close()
+	for round := 0; round < 20; round++ {
+		newNativeSessions(f.panelContent("sessions"), round, glassModeOpaque).close()
+	}
+	out.nativeLiveAfterChurn = int(C.fd_native_sessions_live())
 	out.liveAfterChurn = int(C.fd_surface_live_handlers())
 	out.webViewsAfterChurn = int(C.fd_surface_live_webviews())
 	out.subviewsAfterChurn = int(C.fd_test_subview_count(f.panelContent("orchestrator"))) + int(C.fd_test_subview_count(f.panelContent("sessions")))

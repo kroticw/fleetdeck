@@ -76,3 +76,15 @@ func TestSurfacesCreatedAndDestroyedManyTimesLeaveNothingBehind(t *testing.T) {
 		t.Fatalf("handler class registered %d times, want once per process", r.classRegistrations)
 	}
 }
+
+// The sessions panel is native: made, sent the window's messages and taken
+// down twenty times over, it leaves no panel alive and no view in its panel.
+func TestTheNativeSessionsPanelLeavesNothingBehind(t *testing.T) {
+	r := surfaceResult
+	if r.nativeLiveAfterCreate != 1 {
+		t.Fatalf("live native panels with one made = %d, want 1", r.nativeLiveAfterCreate)
+	}
+	if r.nativeLiveAfterChurn != 0 {
+		t.Fatalf("live native panels after 21 made and destroyed = %d, want 0: destroy leaves the panel, and its snapshot stream, alive", r.nativeLiveAfterChurn)
+	}
+}
