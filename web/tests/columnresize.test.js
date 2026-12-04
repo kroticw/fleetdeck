@@ -108,20 +108,46 @@ test("side defaults to left, so every call site written before this parameter ex
 });
 
 // The window tells a side surface its panel is folded (main.js's setFolded)
-// with an event on the column; the column takes it as its own state, so its
-// unfold button works afterwards.
-test("a fold the window sends folds the column, and its unfold button opens it again", () => {
+// with an event on the column. The fold is drawn and is the window's alone:
+// the column's own state stays as it was, so whatever the column opens while
+// it believes itself open -- the orchestrator's terminal -- still opens, and
+// nothing the column does on a fold of its own runs.
+test("a fold the window sends is drawn without becoming the column's own", () => {
   const dom = installDOM();
   const main = dom.element("main");
   const root = dom.element("aside");
   main.append(root);
 
-  const resize = mountColumnResize(root, undefined, { side: "left" });
+  let changes = 0;
+  const resize = mountColumnResize(root, undefined, { side: "left", onChange: () => changes++ });
   resize.paint();
+  const painted = changes;
   fireEvent(root, WINDOW_FOLD_EVENT, { detail: true });
   assert.equal(root.dataset.folded, "1", "the window's fold did not fold the column");
+  assert.equal(resize.width.state().folded, false, "the window's fold became the column's own");
+  assert.equal(changes, painted, "the window's fold ran the column's own change");
+  fireEvent(root, WINDOW_FOLD_EVENT, { detail: false });
+  assert.equal(root.dataset.folded, undefined);
+  assert.equal(changes, painted);
+  dom.restore();
+});
 
+// The page's storage on a port that never heard of the window's fold leaves
+// the column believing itself open while it is drawn folded; its unfold
+// button must still open it, or the panel stays a strip.
+test("the unfold button opens a column the window folded", () => {
+  const dom = installDOM();
+  const main = dom.element("main");
+  const root = dom.element("aside");
+  main.append(root);
+
+  let changes = 0;
+  const resize = mountColumnResize(root, undefined, { side: "left", onChange: () => changes++ });
+  resize.paint();
+  fireEvent(root, WINDOW_FOLD_EVENT, { detail: true });
+  const before = changes;
   resize.width.unfold();
   assert.equal(root.dataset.folded, undefined, "the unfold button did nothing after the window folded the column");
+  assert.equal(changes, before + 1, "the unfold was not the column's own change");
   dom.restore();
 });
