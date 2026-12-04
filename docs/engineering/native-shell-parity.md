@@ -84,7 +84,7 @@ Geometry is pure Go (geometry.go, controller.go) [Go]. Points, origin top-left:
 ## 6. Side surfaces
 
 - The frame exists only while the board reports `fleetdeckLayout({version:1, mode:"panel", fleet})`; any other report, a page of the window's own or a failed load takes it down (controller.go). [Go]
-- Two surfaces, `orchestrator` and `sessions`, on `<panelBase>?fleet=<fleet>`; transparent `WKWebView`s sharing the board's process pool and data store, with `fullScreenEnabled`, `javaScriptCanAccessClipboard` and `DOMPasteAllowed` on (paste into the terminal fails without them); user scripts at document start, main frame only; a message handler named `fleetdeck`. [platform]
+- One web surface, `orchestrator` (the sessions panel is native, `NativeSessions.swift`; the web sessions column remains only for a browser tab), on `<panelBase>?fleet=<fleet>`; transparent `WKWebView`s sharing the board's process pool and data store, with `fullScreenEnabled`, `javaScriptCanAccessClipboard` and `DOMPasteAllowed` on (paste into the terminal fails without them); user scripts at document start, main frame only; a message handler named `fleetdeck`. [platform]
 - Surfaces are named `<kind>@<generation>`; a word from another generation is ignored; calls are accepted only from the main frame of the panel's own origin.
 - Nothing is sent to a surface before its page says `panel`; then theme, glass, folded and, for the orchestrator, fullscreen, in that order.
 - Teardown: stop loading, clear delegates, remove the handler and user scripts, remove the view; never inside the surface's own delegate callback (`TestSurfacesCreatedAndDestroyedManyTimesLeaveNothingBehind`).
@@ -93,7 +93,7 @@ Geometry is pure Go (geometry.go, controller.go) [Go]. Points, origin top-left:
 - Fleet switch (`fleetdeckSwitchFleet`, capsule `fleet:<name>`, `fleets`, `newFleet`) drops the frame and navigates the board.
 - `fleetdeckPanel({side,folded})` saves widths, relays geometry and insets and tells that surface `folded`.
 - Reload (⌘R, `fleetdeckReload`) reloads the board at the page's last reported href and re-asks all surfaces with tries reset.
-- Only the board checks the build and shows the notice; the orchestrator surface gets the `панель` mark; the sessions surface gets nothing.
+- Only the board checks the build and shows the notice; the orchestrator surface gets the `панель` mark; the native sessions panel loads no page.
 - Page-load supervision, for the board and each surface (navscreen.go) [Go]: states `loading`, `panel`, `broken`, `leaving`; 3 tries; `navSilentWait` about 5.08 s, `pageLoadingWait` 2.856 s, retry pause 250 ms, process-loss reset 30 s; cancelled navigations are not failures; a word counts only after a commit since the last ask; after 3 tries the "did not load" page; a lost web content process reloads once, a second loss within 30 s shows the "keeps going down" page; every page the panel serves sets the marker (`TestEveryPageThePanelServesSetsTheMarker…`).
 
 ## 7. Bridge (`window.fleetdeckHost`)

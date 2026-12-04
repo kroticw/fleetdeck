@@ -23,8 +23,8 @@ func TestASurfaceIsATransparentWebViewSharingTheBoardsProcess(t *testing.T) {
 	if !r.sharesStore {
 		t.Fatal("the store is not shared: a surface on its own store splits localStorage")
 	}
-	if r.userScripts != 2 {
-		t.Fatalf("user scripts = %d, want the host script and the page load script", r.userScripts)
+	if r.userScripts != 3 {
+		t.Fatalf("user scripts = %d, want the host, page load and build mark scripts", r.userScripts)
 	}
 	if r.liveAfterCreate != 1 {
 		t.Fatalf("live message handlers with one surface = %d, want 1", r.liveAfterCreate)

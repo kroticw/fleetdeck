@@ -8,8 +8,8 @@ import (
 )
 
 func TestTheHostScriptNamesTheSurfaceAndGlassAtVersionOne(t *testing.T) {
-	js := hostScript("sessions", glassModeGlass, nil)
-	for _, want := range []string{`version:1`, `surface:"sessions"`, `glass:"glass"`, `receive:function`} {
+	js := hostScript("board", glassModeGlass, nil)
+	for _, want := range []string{`version:1`, `surface:"board"`, `glass:"glass"`, `receive:function`} {
 		if !strings.Contains(js, want) {
 			t.Fatalf("script lacks %s:\n%s", want, js)
 		}

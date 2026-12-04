@@ -85,7 +85,6 @@ test("in the window the island's head controls and the new card form's fields ar
 // tab has them.
 const FOLDS = [
   { surface: ':root[data-surface="orchestrator"]', opaque: ':root[data-surface="orchestrator"][data-glass="opaque"]' },
-  { surface: ':root[data-surface="sessions"]', opaque: ':root[data-surface="sessions"][data-glass="opaque"]' },
 ];
 
 const px = (body, property) => {

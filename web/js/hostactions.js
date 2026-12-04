@@ -10,7 +10,6 @@ import { onHostMessage } from "./host.js";
 const ACCEPTS = {
   board: new Set(["open", "limits", "limitSources", "setTheme", "insets", "glass"]),
   orchestrator: new Set(["theme", "glass", "folded", "focusTerminal", "fullscreen", "update"]),
-  sessions: new Set(["theme", "glass", "folded"]),
 };
 
 // The theme the window's bar may set: ui.theme's own values, "" the system's.

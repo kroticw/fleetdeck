@@ -6060,9 +6060,9 @@ body.is-resizing {
 
 /* --- the fleetdeck window: E layout ---
  *
- * In the fleetdeck window this page is one of three web views (web/js/surfaces.js):
- * the board fills the window, and the orchestrator and sessions columns are web
- * views of their own inside glass panels the window lays over it. The window
+ * In the fleetdeck window this page is one of two web views (web/js/surfaces.js):
+ * the board fills the window, and the orchestrator column is a web view of its
+ * own inside a glass panel the window lays over it; the sessions panel is native. The window
  * sends the room its panels and capsules take as --host-inset-*, and whether
  * there is glass under a web view as data-glass. Content sits on glass as opaque
  * islands; a card, a session or a document opens as a sheet over the board.
@@ -6212,114 +6212,6 @@ body.is-resizing {
 :root[data-surface="orchestrator"] .o-term:hover .xterm-scrollable-element > .scrollbar.vertical {
   opacity: 1;
   pointer-events: auto;
-}
-
-/* One head for the sessions island: the fold button and the island's name on
-   its top row, then the list. The two are the list's first children and
-   scroll with it in a browser tab; here they are fixed to the web view's top,
-   and the list starts under them, its rows cut off at its own top rather than
-   drawn under the head as they scroll. Folded, the strip is the panel's whole
-   content and stays where it is. */
-:root[data-surface="sessions"] {
-  --sessions-head: 36px;
-}
-
-:root[data-surface="sessions"] .col-sessions:not([data-folded="1"]) > .col-size {
-  position: fixed;
-  top: 0;
-  left: 0;
-  height: var(--sessions-head);
-  box-sizing: border-box;
-  align-items: center;
-  padding: 0 4px;
-  z-index: 2;
-}
-
-:root[data-surface="sessions"] .col-sessions:not([data-folded="1"]) > .slist-head {
-  position: fixed;
-  top: 0;
-  left: 30px;
-  right: 0;
-  height: var(--sessions-head);
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  padding: 0 8px;
-  z-index: 2;
-}
-
-:root[data-surface="sessions"] .col-sessions:not([data-folded="1"]) {
-  margin-top: var(--sessions-head);
-}
-
-
-/* The list stops short of the island's rounded bottom edge, and its last card
-   keeps clear of it at the end of the scroll. Its scrollbar is thin and drawn
-   as asked: a scrollbar-width or scrollbar-color other than auto makes WebKit
-   ignore ::-webkit-scrollbar, and the classic bar macOS draws for a mouse is
-   15 px wide. */
-:root[data-surface="sessions"] main {
-  padding-bottom: 10px;
-}
-
-:root[data-surface="sessions"] .col-sessions {
-  padding-bottom: 10px;
-  scrollbar-width: auto;
-  scrollbar-color: auto;
-}
-
-:root[data-surface="sessions"] .col-sessions::-webkit-scrollbar {
-  width: 6px;
-}
-
-:root[data-surface="sessions"] .col-sessions::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-:root[data-surface="sessions"] .col-sessions::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
-  border-radius: 3px;
-}
-
-/* A session's name takes up to two lines, and the edit button and the badge
-   beside it give way to it: a badge wider than the room left goes to a line of
-   its own and is cut there. One line and a badge that never gave way left a long
-   name "fl…" beside "silent inside AskUserQuestion". */
-:root[data-surface="sessions"] .srow-head {
-  flex-wrap: wrap;
-  align-items: flex-start;
-}
-
-/* One line, clipped; the whole name is in its title. From nothing, not from
-   its text: the card and the cost stay on the name's line, and only a badge
-   wider than what is left goes to the next. */
-:root[data-surface="sessions"] .sname {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  flex: 1 1 0;
-  min-width: 40%;
-}
-
-:root[data-surface="sessions"] .srow-head .sbadge {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* On the sessions glass a row is the glass itself, lit under the pointer; a
-   waiting row keeps its tint and a stalled one its outline. */
-:root[data-surface="sessions"] .srow,
-:root[data-surface="sessions"] .sgone {
-  margin: 2px 8px 0;
-}
-
-:root[data-surface="sessions"] .srow-waiting {
-  background: var(--attn-soft);
-  box-shadow: inset 0 0 0 1px var(--attn-edge);
 }
 
 /* The board: no column chrome, and the tabs and the new card button are the
@@ -6711,22 +6603,18 @@ body.is-resizing {
    folded panel: 40 pt across, a target no smaller than the bordered one it
    replaces (26 by 40 on the stand), centred in the 48 pt strip. Which of the two
    shows is still the folded state's to say (.col[data-folded="1"]). */
-:root[data-surface="orchestrator"] .col-size-fold,
-:root[data-surface="sessions"] .col-size-fold {
+:root[data-surface="orchestrator"] .col-size-fold {
   width: 28px;
   height: 28px;
 }
 
-:root[data-surface="orchestrator"] .col-size-unfold,
-:root[data-surface="sessions"] .col-size-unfold {
+:root[data-surface="orchestrator"] .col-size-unfold {
   width: 40px;
   height: 40px;
 }
 
 :root[data-surface="orchestrator"] .col-size-fold,
-:root[data-surface="sessions"] .col-size-fold,
-:root[data-surface="orchestrator"] .col-size-unfold,
-:root[data-surface="sessions"] .col-size-unfold {
+:root[data-surface="orchestrator"] .col-size-unfold {
   padding: 0;
   border: none;
   border-radius: 999px;
@@ -6735,24 +6623,18 @@ body.is-resizing {
 }
 
 :root[data-surface="orchestrator"] .col-size-fold:hover:not(:disabled),
-:root[data-surface="sessions"] .col-size-fold:hover:not(:disabled),
-:root[data-surface="orchestrator"] .col-size-unfold:hover:not(:disabled),
-:root[data-surface="sessions"] .col-size-unfold:hover:not(:disabled) {
+:root[data-surface="orchestrator"] .col-size-unfold:hover:not(:disabled) {
   background-color: var(--glass-control-hover);
 }
 
 :root[data-surface="orchestrator"][data-glass="opaque"] .col-size-fold,
-:root[data-surface="sessions"][data-glass="opaque"] .col-size-fold,
-:root[data-surface="orchestrator"][data-glass="opaque"] .col-size-unfold,
-:root[data-surface="sessions"][data-glass="opaque"] .col-size-unfold {
+:root[data-surface="orchestrator"][data-glass="opaque"] .col-size-unfold {
   background-color: var(--surface-raised);
   box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 
 :root[data-surface="orchestrator"][data-glass="opaque"] .col-size-fold:hover:not(:disabled),
-:root[data-surface="sessions"][data-glass="opaque"] .col-size-fold:hover:not(:disabled),
-:root[data-surface="orchestrator"][data-glass="opaque"] .col-size-unfold:hover:not(:disabled),
-:root[data-surface="sessions"][data-glass="opaque"] .col-size-unfold:hover:not(:disabled) {
+:root[data-surface="orchestrator"][data-glass="opaque"] .col-size-unfold:hover:not(:disabled) {
   background-color: var(--surface-hover);
 }
 

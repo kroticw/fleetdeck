@@ -11,7 +11,7 @@ import { createNewCard } from "./newcard.js";
 import { mountBoardHead } from "./boardhead.js";
 import { renderCommitNote } from "./commitnote.js";
 import { createBoardMove } from "./boardmove.js";
-import { probeColumnScroll, watchBoardScroll, watchCardSheetOnStand, watchGrounds, watchListScroll, watchTerminalScroll, watchTopBandOnStand } from "./standreport.js";
+import { probeColumnScroll, watchBoardScroll, watchCardSheetOnStand, watchTerminalScroll, watchTopBandOnStand } from "./standreport.js";
 import { watchHeaderLine } from "./standheader.js";
 import { STAND_UPDATE, updatePanelReport, initialState, onProgress, offerOf, UPDATE_BINDING, KNOWN_BINDING, PROGRESS_FUNCTION } from "./update.js";
 import { watchControls } from "./standcontrols.js";
@@ -470,12 +470,6 @@ if (host) {
   if (boardEl) watchTopBandOnStand(window, document.getElementById("center"), (report) => callHost(window, "fleetdeckStandReport", report));
   // And where a card sheet keeps its document and the author's session (T-091).
   if (boardEl) watchCardSheetOnStand(window, document.getElementById("center"), (report) => callHost(window, "fleetdeckStandReport", report));
-  // And the sessions list's scrollbar, from the sessions surface.
-  if (host.stand && host.surface === "sessions" && column) watchListScroll(window, column, (report) => callHost(window, "fleetdeckStandReport", report));
-  // And the grounds the sessions list lies on, which a screenshot of glass cannot tell from the glass.
-  if (host.stand && host.surface === "sessions" && column) watchGrounds(window, column, (report) => callHost(window, "fleetdeckStandReport", report));
-  // And which of the sessions surface's boxes do not fit, folded to a rail or not.
-  if (host.stand && host.surface === "sessions" && column) watchOverflow(window, column, "sessions", (report) => callHost(window, "fleetdeckStandReport", report));
   // And the edges down the orchestrator's terminal, from the orchestrator surface.
   if (host.stand && host.surface === "orchestrator" && column) watchTerminalScroll(window, column, (report) => callHost(window, "fleetdeckStandReport", report));
   // And which of the orchestrator surface's boxes do not fit, folded to a strip or not.

@@ -6,7 +6,7 @@
 
 export const HOST_VERSION = 1;
 
-const SURFACES = new Set(["board", "orchestrator", "sessions"]);
+const SURFACES = new Set(["board", "orchestrator"]);
 const GLASSES = new Set(["glass", "vibrancy", "opaque"]);
 
 export function readHost(win) {

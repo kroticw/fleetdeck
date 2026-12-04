@@ -224,7 +224,7 @@ func probeSurfacesForTest() surfaceProbe {
 	surfaceEvents.Unlock()
 
 	const page = "http://127.0.0.1:7777/?fleet=work"
-	s := newSurface(f.board(), f.panelContent("sessions"), "sessions", 1, page, glassModeGlass, b)
+	s := newSurface(f.board(), f.panelContent("sessions"), "orchestrator", 1, page, glassModeGlass, b)
 	webview := C.fd_test_surface_webview(s.p)
 	out.drawsBackground = C.fd_test_draws_background(webview) != 0
 	out.reportsNavigation = C.fd_test_reports_navigation(s.p) != 0
@@ -251,7 +251,7 @@ func probeSurfacesForTest() surfaceProbe {
 	out.webViewsBeforeChurn = int(C.fd_surface_live_webviews())
 	for round := 0; round < 20; round++ {
 		o := newSurface(f.board(), f.panelContent("orchestrator"), "orchestrator", 1, page, glassModeGlass, b)
-		t := newSurface(f.board(), f.panelContent("sessions"), "sessions", 1, page, glassModeGlass, b)
+		t := newSurface(f.board(), f.panelContent("sessions"), "orchestrator", 1, page, glassModeGlass, b)
 		o.close()
 		t.close()
 	}
