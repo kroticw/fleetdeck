@@ -241,16 +241,52 @@ struct DragKey: Equatable {
 @MainActor
 private final class NativeSessionsPanel {
     let model: SessionsModel
+    /// The panel's own ground, under the hosting view (StandProbe.swift).
+    let ground: PanelGround
     let host: NSHostingView<SessionsRoot>
 
-    init(container: NSView, name: String, glass: String) {
+    /// On a stand, how often the panel measures itself; nil elsewhere.
+    private var standTimer: Timer?
+    /// The last text of each kind of report sent.
+    private var standSaid: [String: String] = [:]
+
+    init(container: NSView, name: String, glass: String, onStand: Bool) {
         model = SessionsModel(name: name, glass: glass)
+        ground = PanelGround(frame: container.bounds)
+        ground.paintsGround = glass == "opaque"
+        ground.autoresizingMask = [.width, .height]
         host = NSHostingView(rootView: SessionsRoot(model: model))
         // The panel's size is the frame's to set, never the content's.
         host.sizingOptions = []
-        host.frame = container.bounds
+        host.frame = ground.bounds
         host.autoresizingMask = [.width, .height]
-        container.addSubview(host)
+        ground.addSubview(host)
+        container.addSubview(ground)
+        guard onStand else { return }
+        // A page measured itself on every change it drew; SwiftUI's layout has
+        // no such hook, so the panel looks twice a second and says what changed.
+        standTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reportOnStand() }
+        }
+    }
+
+    var probe: StandProbe { StandProbe(ground: ground, host: host, glass: model.glass, folded: model.folded) }
+
+    /// reportOnStand sends each of the panel's reports that changed through
+    /// fleetdeckStandReport, as the page sent them: the window logs them under
+    /// the sessions surface's name (cmd/fleetdeck-window/standsurface.go).
+    private func reportOnStand() {
+        // Before the page address is known a report would go nowhere, yet be
+        // counted as said.
+        guard model.endpoints != nil else { return }
+        for report in probe.reports() {
+            guard let text = standJSON(report),
+                  let value = try? JSONSerialization.jsonObject(with: Data(text.utf8)) else { continue }
+            let kind = String(describing: type(of: report))
+            if standSaid[kind] == text { continue }
+            standSaid[kind] = text
+            model.call("fleetdeckStandReport", value)
+        }
     }
 
     /// receive is one of the window's messages: theme, glass, folded.
@@ -259,12 +295,15 @@ private final class NativeSessionsPanel {
         switch message["type"] as? String {
         case "theme":
             switch message["choice"] as? String {
-            case "light": host.appearance = NSAppearance(named: .aqua)
-            case "dark": host.appearance = NSAppearance(named: .darkAqua)
-            default: host.appearance = nil
+            case "light": ground.appearance = NSAppearance(named: .aqua)
+            case "dark": ground.appearance = NSAppearance(named: .darkAqua)
+            default: ground.appearance = nil
             }
         case "glass":
-            if let glass = message["glass"] as? String { model.glass = glass }
+            if let glass = message["glass"] as? String {
+                model.glass = glass
+                ground.paintsGround = glass == "opaque"
+            }
         case "folded":
             model.folded = message["folded"] as? Bool == true
         default:
@@ -273,12 +312,14 @@ private final class NativeSessionsPanel {
     }
 
     func destroy() {
+        standTimer?.invalidate()
+        standTimer = nil
         model.stop()
         // A window keeps its first responder: a focused panel would outlive this.
         if let window = host.window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: host) {
             window.makeFirstResponder(nil)
         }
-        host.removeFromSuperview()
+        ground.removeFromSuperview()
     }
 }
 
@@ -288,13 +329,13 @@ private func panel(_ pointer: UnsafeMutableRawPointer) -> NativeSessionsPanel {
 
 @_cdecl("fd_native_sessions_create")
 public func nativeSessionsCreate(_ container: UnsafeMutableRawPointer, _ name: UnsafePointer<CChar>,
-                                 _ glass: UnsafePointer<CChar>) -> UnsafeMutableRawPointer {
+                                 _ glass: UnsafePointer<CChar>, _ onStand: Int32) -> UnsafeMutableRawPointer {
     let name = String(cString: name), glass = String(cString: glass)
     nonisolated(unsafe) let container = container
     let made = autoreleasepool {
         MainActor.assumeIsolated {
             NativeSessionsPanel(container: Unmanaged<NSView>.fromOpaque(container).takeUnretainedValue(),
-                                name: name, glass: glass)
+                                name: name, glass: glass, onStand: onStand != 0)
         }
     }
     return Unmanaged.passRetained(made).toOpaque()
@@ -334,6 +375,23 @@ public func nativeSessionsDestroy(_ pointer: UnsafeMutableRawPointer) {
         MainActor.assumeIsolated { panel(pointer).destroy() }
         Unmanaged<NativeSessionsPanel>.fromOpaque(pointer).release()
     }
+}
+
+private let standReportsText = ReturnedString()
+
+/// The panel's stand reports as it is laid out now, as one JSON array: what it
+/// would send next on a stand, for the window's tests.
+@_cdecl("fd_test_native_sessions_reports")
+public func testNativeSessionsReports(_ pointer: UnsafeMutableRawPointer) -> UnsafePointer<CChar> {
+    nonisolated(unsafe) let pointer = pointer
+    // What AppKit autoreleases while laying out would hold the panel past its
+    // destroy, as in fd_native_sessions_focus.
+    let text = autoreleasepool {
+        MainActor.assumeIsolated {
+            "[" + panel(pointer).probe.reports().compactMap(standJSON).joined(separator: ",") + "]"
+        }
+    }
+    return standReportsText.hand(text)
 }
 
 @_cdecl("fd_native_sessions_live")

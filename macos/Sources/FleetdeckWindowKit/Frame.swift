@@ -302,9 +302,13 @@ public func frameSetMode(_ pointer: UnsafeMutableRawPointer, _ mode: UnsafePoint
 public func frameLayout(_ pointer: UnsafeMutableRawPointer, _ orchestrator: fd_rect, _ sessions: fd_rect,
                         _ capsules: fd_rect, _ orchestratorResizable: Int32, _ sessionsResizable: Int32) {
     nonisolated(unsafe) let pointer = pointer
-    MainActor.assumeIsolated {
-        frame(pointer).layout(nsRect(orchestrator), nsRect(sessions), nsRect(capsules),
-                              resizable: [orchestratorResizable != 0, sessionsResizable != 0])
+    // A native panel resized here lays itself out, and what SwiftUI
+    // autoreleases would hold it until a run loop turn the caller may not take.
+    autoreleasepool {
+        MainActor.assumeIsolated {
+            frame(pointer).layout(nsRect(orchestrator), nsRect(sessions), nsRect(capsules),
+                                  resizable: [orchestratorResizable != 0, sessionsResizable != 0])
+        }
     }
 }
 

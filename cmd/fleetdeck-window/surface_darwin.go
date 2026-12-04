@@ -66,15 +66,21 @@ func newSurface(board, container unsafe.Pointer, kind string, gen int, panelURL 
 }
 
 // newNativeSessions makes the native sessions panel in container, named as
-// the sessions surface of generation gen. It loads nothing: load does.
-func newNativeSessions(container unsafe.Pointer, gen int, glass glassMode) *surface {
+// the sessions surface of generation gen. It loads nothing: load does. On a
+// stand (hostOnStand, as the pages' host script says it) it reports what the
+// sessions page reported there.
+func newNativeSessions(container unsafe.Pointer, gen int, glass glassMode, onStand bool) *surface {
 	name := C.CString(surfaceName("sessions", gen))
 	cGlass := C.CString(string(glass))
 	defer func() {
 		C.free(unsafe.Pointer(name))
 		C.free(unsafe.Pointer(cGlass))
 	}()
-	return &surface{p: C.fd_native_sessions_create(container, name, cGlass), kind: "sessions", gen: gen, native: true}
+	stand := C.int(0)
+	if onStand {
+		stand = 1
+	}
+	return &surface{p: C.fd_native_sessions_create(container, name, cGlass, stand), kind: "sessions", gen: gen, native: true}
 }
 
 func (s *surface) load(url string) {
@@ -197,6 +203,9 @@ type surfaceProbe struct {
 	reportsNavigation          bool
 	nativeLiveAfterCreate      int
 	nativeLiveAfterChurn       int
+	// The native panel's stand reports (fd_test_native_sessions_reports), each
+	// a JSON array: open on glass, folded to its strip, open and opaque.
+	nativeStandOpen, nativeStandFolded, nativeStandOpaque string
 }
 
 func probeSurfacesForTest() surfaceProbe {
@@ -248,16 +257,24 @@ func probeSurfacesForTest() surfaceProbe {
 	}
 	// The native sessions panel, the window's own since it stopped being a
 	// page: made, given the window's messages, and taken down as often.
-	n := newNativeSessions(f.panelContent("sessions"), 1, glassModeGlass)
+	n := newNativeSessions(f.panelContent("sessions"), 1, glassModeGlass, true)
 	out.nativeLiveAfterCreate = int(C.fd_native_sessions_live())
 	n.load("about:blank")
+	// Its stand reports, open on glass, folded to its strip, and opaque.
+	out.nativeStandOpen = C.GoString(C.fd_test_native_sessions_reports(n.p))
 	n.send(map[string]any{"type": "theme", "choice": "dark"})
 	n.send(map[string]any{"type": "folded", "folded": true})
+	f.layout(layoutFor(1512, 982, panelWidths{Orchestrator: 368, Sessions: 348, SessionsFolded: true}))
+	out.nativeStandFolded = C.GoString(C.fd_test_native_sessions_reports(n.p))
+	n.send(map[string]any{"type": "folded", "folded": false})
+	n.send(map[string]any{"type": "glass", "glass": "opaque"})
+	f.layout(layoutFor(1512, 982, panelWidths{Orchestrator: 368, Sessions: 348}))
+	out.nativeStandOpaque = C.GoString(C.fd_test_native_sessions_reports(n.p))
 	n.eval("ignored")
 	n.focus()
 	n.close()
 	for round := 0; round < 20; round++ {
-		newNativeSessions(f.panelContent("sessions"), round, glassModeOpaque).close()
+		newNativeSessions(f.panelContent("sessions"), round, glassModeOpaque, round%2 == 0).close()
 	}
 	out.nativeLiveAfterChurn = int(C.fd_native_sessions_live())
 	out.liveAfterChurn = int(C.fd_surface_live_handlers())

@@ -4,7 +4,10 @@ package main
 // (menu_darwin_test.go), on a window never put on screen; the tests below only
 // read what was found.
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 var surfaceResult surfaceProbe
 
@@ -86,5 +89,86 @@ func TestTheNativeSessionsPanelLeavesNothingBehind(t *testing.T) {
 	}
 	if r.nativeLiveAfterChurn != 0 {
 		t.Fatalf("live native panels after 21 made and destroyed = %d, want 0: destroy leaves the panel, and its snapshot stream, alive", r.nativeLiveAfterChurn)
+	}
+}
+
+// nativeStandReports is the native panel's reports in one of its states, by
+// what each is of: "scrolling" for the one with no report field.
+func nativeStandReports(t *testing.T, state, text string) map[string]map[string]any {
+	t.Helper()
+	var reports []map[string]any
+	if err := json.Unmarshal([]byte(text), &reports); err != nil {
+		t.Fatalf("the native panel's reports %s are not a JSON array: %v: %s", state, err, text)
+	}
+	out := map[string]map[string]any{}
+	for _, r := range reports {
+		kind, _ := r["report"].(string)
+		if kind == "" {
+			kind = "scrolling"
+		}
+		out[kind] = r
+	}
+	return out
+}
+
+// On a stand the native panel says what the sessions page said, in its
+// shapes (scripts/ci-window-stand.sh, scripts/standcheck): its list's bar no
+// wider than the islands' thin one, whatever pointing device the machine has;
+// on glass no view painting a ground, a corner or a shadow, and opaque only
+// its own ground, the page's body; and folded, a strip nothing overflows with
+// a round unfold control a press at its middle reaches.
+func TestTheNativeSessionsPanelReportsWhatTheSessionsPageDidOnAStand(t *testing.T) {
+	open := nativeStandReports(t, "open on glass", surfaceResult.nativeStandOpen)
+	scrolling, ok := open["scrolling"]
+	if !ok {
+		t.Fatalf("no scrolling report from the open list: %s", surfaceResult.nativeStandOpen)
+	}
+	if w, _ := scrolling["scrollbarWidth"].(float64); w > 8 || scrolling["scrollerStyle"] != "overlay" {
+		t.Errorf("the list's bar takes %v pt in style %v, want overlay and at most 8", scrolling["scrollbarWidth"], scrolling["scrollerStyle"])
+	}
+	for state, text := range map[string]string{"open on glass": surfaceResult.nativeStandOpen, "open and opaque": surfaceResult.nativeStandOpaque} {
+		g := nativeStandReports(t, state, text)["grounds"]
+		elements, _ := g["elements"].([]any)
+		if len(elements) < 2 {
+			t.Fatalf("%s: grounds of %d views, want the ground and the hosting view at least: %s", state, len(elements), text)
+		}
+		opaque := g["glass"] == "opaque"
+		bodyPaints := false
+		for _, e := range elements {
+			el, _ := e.(map[string]any)
+			if el["radius"] != "0px" || el["image"] != "none" || el["shadow"] != "none" {
+				t.Errorf("%s: %v draws a corner, image or shadow: %v", state, el["selector"], el)
+			}
+			if el["background"] == "rgba(0, 0, 0, 0)" {
+				continue
+			}
+			if opaque && el["selector"] == "body" {
+				bodyPaints = true
+				continue
+			}
+			t.Errorf("%s: %v paints %v", state, el["selector"], el["background"])
+		}
+		if opaque != bodyPaints {
+			t.Errorf("%s: the panel's ground paints %v, want it painted only when opaque", state, bodyPaints)
+		}
+	}
+	folded := nativeStandReports(t, "folded", surfaceResult.nativeStandFolded)["overflow"]
+	if folded == nil || folded["folded"] != true || folded["surface"] != "sessions" {
+		t.Fatalf("no folded overflow report from the sessions surface: %s", surfaceResult.nativeStandFolded)
+	}
+	if w, _ := folded["width"].(float64); w != foldedWidth {
+		t.Errorf("the folded strip is %v wide, want %v", w, foldedWidth)
+	}
+	if o, _ := folded["overflowing"].([]any); len(o) != 0 {
+		t.Errorf("views overflow the folded strip: %v", o)
+	}
+	unfold, _ := folded["unfold"].(map[string]any)
+	if unfold == nil || unfold["reachable"] != true {
+		t.Fatalf("the folded strip's unfold control is %v, want one a press at its middle reaches", folded["unfold"])
+	}
+	left, right := unfold["left"].(float64), unfold["right"].(float64)
+	top, bottom := unfold["top"].(float64), unfold["bottom"].(float64)
+	if right-left < 36 || bottom-top < 36 || left < 0 || right > foldedWidth {
+		t.Errorf("the unfold control at %v..%v by %v..%v is not a 36 pt target inside the strip", left, right, top, bottom)
 	}
 }

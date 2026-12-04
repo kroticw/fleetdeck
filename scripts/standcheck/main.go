@@ -161,9 +161,11 @@ type boardReport struct {
 }
 
 // stripReport is a side surface's word on its fit, the orchestrator's or the
-// sessions' (web/js/standoverflow.js), in points from the surface's top left:
-// whether it is folded, how wide it and its page are, every box that does not
-// fit, and, folded, what it shows and its unfold control.
+// sessions' (web/js/standoverflow.js for a page; the native sessions panel's
+// StandProbe.swift, whose boxes are its AppKit views and whose scrollWidth is
+// where its widest view ends), in points from the surface's top left: whether
+// it is folded, how wide it and its page are, every box that does not fit, and,
+// folded, what it shows and its unfold control.
 type stripReport struct {
 	Surface     string `json:"surface"`
 	Report      string `json:"report"`

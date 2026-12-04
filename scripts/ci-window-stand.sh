@@ -410,8 +410,10 @@ if [ "$loaded" = no ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
 fi
 
 # For content, the sessions list's scrollbar as the sessions surface measured
-# it (web/js/standreport.js): the classic bar macOS draws for a mouse is 15 px,
-# the islands ask for 6.
+# it: the width its bar takes from the list (the native panel's StandProbe.swift;
+# web/js/standreport.js when it was a page). The classic bar macOS draws for a
+# mouse takes 15 pt or more; the islands ask for a thin one, an overlay
+# scroller natively, which takes none.
 scrollbar=yes
 if [ "$expect" = content ]; then
 	width=$(sed -n 's/.*the sessions surface reports its scrolling: .*"scrollbarWidth":\([0-9]*\).*/\1/p' "$out/window.log" | tail -n 1)
@@ -522,8 +524,10 @@ if [ "$expect" = content ]; then
 fi
 
 # For content, the grounds the sessions list lies on, as the sessions surface
-# computed them (web/js/standreport.js, groundsReport): one island. On glass no
-# box paints a ground, an image, a shadow or a corner of its own; opaque, the
+# computed them: one island. The native panel names each drawn AppKit view it
+# lies in by its class and its own ground as body (StandProbe.swift); the page
+# named its boxes by selector (web/js/standreport.js, groundsReport). On glass
+# no box paints a ground, an image, a shadow or a corner of its own; opaque, the
 # body paints the panel and its edge, square, and nothing else paints.
 grounds=yes
 if [ "$expect" = content ]; then

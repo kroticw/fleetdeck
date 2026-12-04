@@ -371,7 +371,7 @@ func (g *glassWindow) createSurface(kind, url string, glass glassMode, gen int) 
 	if kind == "sessions" {
 		// The sessions panel is drawn natively (nativesessions_darwin.h); the
 		// orchestrator's terminal stays a page.
-		s = newNativeSessions(g.frame.panelContent(kind), gen, glass)
+		s = newNativeSessions(g.frame.panelContent(kind), gen, glass, hostOnStand)
 	} else {
 		s = newSurface(g.frame.board(), g.frame.panelContent(kind), kind, gen, g.panelURL, glass, g.bridge)
 	}

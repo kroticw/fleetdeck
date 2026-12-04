@@ -24,7 +24,7 @@ struct SessionsRoot: View {
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
-        .background(model.glass == "opaque" ? Color(nsColor: .windowBackgroundColor) : Color.clear)
+        // No ground of its own: opaque, the panel's PanelGround paints it.
     }
 }
 
@@ -51,6 +51,7 @@ private struct SessionList: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
+            .background(OverlayScrollers())
         }
         .scrollContentBackground(.hidden)
     }
@@ -593,7 +594,11 @@ private struct FoldedStrip: View {
         let t = model.strings
         let groups = liveGroups()
         VStack(spacing: 6) {
-            Button { model.fold(false) } label: { Image(systemName: "chevron.left.2") }
+            // The only way back to the list keeps a round target 36 pt across,
+            // as the page's unfold button did (scripts/standcheck minUnfoldTarget).
+            Button { model.fold(false) } label: {
+                Image(systemName: "chevron.left.2").frame(width: 36, height: 36).contentShape(Circle())
+            }
                 .buttonStyle(.borderless)
                 .help(t["column_unfold"])
                 .accessibilityLabel(t["column_unfold"])
