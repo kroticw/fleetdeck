@@ -201,14 +201,27 @@ export function mountColumnResize(root, keys, { side = "left", onChange = () => 
   const width = createColumnWidth((state) => applyColumnState(root, grip, state, onChange), keys);
   grip = mountColumnGrip(root, width, { side });
   const paint = () => applyColumnState(root, grip, width.state(), onChange);
-  // The window folds the panel this column fills (main.js's setFolded): the
-  // column takes the fold as its own, so its own buttons go on working. It is
-  // drawn folded and nothing else: onChange is what the column does on a fold
-  // of its own (the orchestrator lets its terminal go), and a panel the window
-  // folded keeps its terminal, as it always has.
+  // The window folds the panel this column fills (main.js's setFolded). The
+  // fold is drawn and stays the window's: the column's own state is left as it
+  // was, so what it opens while it believes itself open -- the orchestrator's
+  // terminal -- still opens, and onChange, what it does on a fold of its own,
+  // does not run.
   root.addEventListener(WINDOW_FOLD_EVENT, (event) => {
-    width.adopt(event.detail === true);
-    applyColumnState(root, grip, width.state(), () => {});
+    applyColumnState(root, grip, { ...width.state(), folded: event.detail === true }, () => {});
   });
-  return { width, paint };
+  // The unfold button also opens a column only the window folded: on a port
+  // whose storage never heard of that fold, the column believes itself open,
+  // and its own unfold would do nothing. Drawn open, the window hears of it
+  // through main.js's watch on the fold attribute.
+  const shown = {
+    ...width,
+    unfold() {
+      if (!width.state().folded && root.dataset.folded === "1") {
+        paint();
+        return;
+      }
+      width.unfold();
+    },
+  };
+  return { width: shown, paint };
 }

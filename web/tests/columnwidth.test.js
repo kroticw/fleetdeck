@@ -262,20 +262,3 @@ test("a column with no legacy key has nothing to migrate, and does not fail tryi
   assert.equal(globalThis.localStorage.getItem("fleetdeck-orchestrator-width"), "4");
   assert.equal(globalThis.localStorage.getItem(undefined), "4");
 });
-
-// The window folds a panel's column from outside (its saved state, which the
-// page's own storage on another port may not share). Unfolding afterwards must
-// still work: a column that believed itself open ignored its unfold button.
-test("a fold the window made is taken as the column's own, and unfolding then works", () => {
-  const seen = [];
-  const column = createColumnWidth((s) => seen.push(s));
-
-  column.adopt(true);
-  assert.equal(seen.length, 0, "the window's own fold was announced back to it");
-  assert.equal(column.state().folded, true);
-  assert.equal(storedFolded(), true);
-
-  column.unfold();
-  assert.equal(seen.length, 1, "the unfold button did nothing after the window folded the column");
-  assert.equal(seen.at(-1).folded, false);
-});
