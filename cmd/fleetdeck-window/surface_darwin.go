@@ -204,6 +204,7 @@ type surfaceProbe struct {
 	nativeLiveAfterCreate      int
 	nativeLiveAfterChurn       int
 	nativeLiveAfterFirst       int
+	nativeLeftBy               map[string]int
 	// The native panel's stand reports (fd_test_native_sessions_reports), each
 	// a JSON array: open on glass, folded to its strip, open and opaque.
 	nativeStandOpen, nativeStandFolded, nativeStandOpaque string
@@ -256,10 +257,30 @@ func probeSurfacesForTest() surfaceProbe {
 		o.close()
 		t.close()
 	}
+	// Each thing the window does to its panel, done to a panel of its own and
+	// counted alone, so a panel left alive names what kept it.
+	out.nativeLeftBy = map[string]int{}
+	for _, step := range []struct {
+		name string
+		do   func(*surface)
+	}{
+		{"loaded", func(p *surface) { p.load("about:blank") }},
+		{"themed", func(p *surface) { p.send(map[string]any{"type": "theme", "choice": "dark"}) }},
+		{"folded", func(p *surface) { p.send(map[string]any{"type": "folded", "folded": true}) }},
+		{"measured", func(p *surface) { C.fd_test_native_sessions_reports(p.p) }},
+		{"focused", func(p *surface) { p.focus() }},
+	} {
+		before := int(C.fd_native_sessions_live())
+		p := newNativeSessions(f.panelContent("sessions"), 1, glassModeGlass, true)
+		step.do(p)
+		p.close()
+		C.fd_test_turn_run_loop(0.2)
+		out.nativeLeftBy[step.name] = int(C.fd_native_sessions_live()) - before
+	}
 	// The native sessions panel, the window's own since it stopped being a
 	// page: made, given the window's messages, and taken down as often.
 	n := newNativeSessions(f.panelContent("sessions"), 1, glassModeGlass, true)
-	out.nativeLiveAfterCreate = int(C.fd_native_sessions_live())
+	out.nativeLiveAfterCreate = int(C.fd_native_sessions_live()) - liveBeforeFirst(out.nativeLeftBy)
 	n.load("about:blank")
 	// Its stand reports, open on glass, folded to its strip, and opaque.
 	out.nativeStandOpen = C.GoString(C.fd_test_native_sessions_reports(n.p))
@@ -277,7 +298,7 @@ func probeSurfacesForTest() surfaceProbe {
 	C.fd_test_turn_run_loop(0.2)
 	// Counted apart from the churn below, so a panel left alive says whether it
 	// is the one shown, focused and measured, or a plain one.
-	out.nativeLiveAfterFirst = int(C.fd_native_sessions_live())
+	out.nativeLiveAfterFirst = int(C.fd_native_sessions_live()) - liveBeforeFirst(out.nativeLeftBy)
 	for round := 0; round < 20; round++ {
 		newNativeSessions(f.panelContent("sessions"), round, glassModeOpaque, round%2 == 0).close()
 	}
@@ -289,6 +310,16 @@ func probeSurfacesForTest() surfaceProbe {
 	// the run loop, which a test takes only when asked: the panel themed and
 	// folded above waits for one, as the window would give it at once.
 	C.fd_test_turn_run_loop(0.2)
-	out.nativeLiveAfterChurn = int(C.fd_native_sessions_live())
+	out.nativeLiveAfterChurn = int(C.fd_native_sessions_live()) - liveBeforeFirst(out.nativeLeftBy)
 	return out
+}
+
+// liveBeforeFirst is how many panels the single steps left alive, which every
+// later count leaves out so it speaks of its own panels only.
+func liveBeforeFirst(left map[string]int) int {
+	n := 0
+	for _, v := range left {
+		n += v
+	}
+	return n
 }
