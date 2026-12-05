@@ -60,49 +60,6 @@ test("the orchestrator's terminal is the island's lower part, not a box inside i
   assert.match(ruleBody(':root[data-surface="orchestrator"] .o-term .xterm'), /padding:\s*0 10px 6px/);
 });
 
-// The counters are the window's bar now (T-226): the list itself starts under
-// the head, its rows cut off at its own top instead of drawn under the head.
-test("the sessions island has one head: the fold button and the name on a row, the list under them", () => {
-  const open = ':root[data-surface="sessions"] .col-sessions:not([data-folded="1"])';
-  assert.match(ruleBody(`${open} > .col-size`), /position:\s*fixed/);
-  assert.match(ruleBody(`${open} > .slist-head`), /position:\s*fixed/);
-  assert.match(ruleBody(open), /margin-top:\s*var\(--sessions-head\)/);
-});
-
-// A scrollbar-width or scrollbar-color other than auto makes WebKit ignore
-// ::-webkit-scrollbar (the board's finding, web/tests/app-css.test.js); the
-// classic bar macOS draws for a mouse is 15 px wide.
-test("the sessions list has a thin scrollbar that WebKit draws as asked", () => {
-  const list = ruleBody(':root[data-surface="sessions"] .col-sessions');
-  assert.match(list, /scrollbar-width:\s*auto/);
-  assert.match(list, /scrollbar-color:\s*auto/);
-  assert.match(ruleBody(':root[data-surface="sessions"] .col-sessions::-webkit-scrollbar'), /width:\s*6px/);
-  assert.match(ruleBody(':root[data-surface="sessions"] .col-sessions::-webkit-scrollbar-thumb'), /background:\s*var\(--border-strong\)/);
-});
-
-// A name was one line, and the edit button and the badge beside it never gave
-// way: "silent inside AskUserQuestion" left a long name its first two letters.
-test("a session's name takes one clipped line and its badge gives way to it", () => {
-  assert.match(ruleBody(':root[data-surface="sessions"] .srow-head'), /flex-wrap:\s*wrap/);
-  const name = ruleBody(':root[data-surface="sessions"] .sname');
-  assert.match(name, /white-space:\s*nowrap/);
-  assert.match(name, /text-overflow:\s*ellipsis/);
-  assert.match(name, /min-width:\s*40%/);
-  // Grown from nothing, so the card and the cost keep to the name's row.
-  assert.match(name, /flex:\s*1 1 0;/);
-  const badge = ruleBody(':root[data-surface="sessions"] .srow-head .sbadge');
-  assert.match(badge, /flex:\s*0 1 auto/);
-  assert.match(badge, /max-width:\s*100%/);
-  assert.match(badge, /text-overflow:\s*ellipsis/);
-});
-
-// The list scrolled to the island's very edge, and its rounded corner cut the
-// card under it.
-test("the sessions list stops short of the island's rounded bottom edge", () => {
-  assert.match(ruleBody(':root[data-surface="sessions"] main'), /padding-bottom:\s*10px/);
-  assert.match(ruleBody(':root[data-surface="sessions"] .col-sessions'), /padding-bottom:\s*10px/);
-});
-
 // The terminal's scroll bars read as the edge of one more frame down its right
 // side. xterm's viewport scrolls natively under its own bar (web/vendor/xterm.css,
 // overflow-y: scroll), and WebKit draws a classic bar for it that no one uses:

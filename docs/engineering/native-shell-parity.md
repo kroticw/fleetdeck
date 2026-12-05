@@ -84,7 +84,7 @@ Geometry is pure Go (geometry.go, controller.go) [Go]. Points, origin top-left:
 ## 6. Side surfaces
 
 - The frame exists only while the board reports `fleetdeckLayout({version:1, mode:"panel", fleet})`; any other report, a page of the window's own or a failed load takes it down (controller.go). [Go]
-- Two surfaces, `orchestrator` and `sessions`, on `<panelBase>?fleet=<fleet>`; transparent `WKWebView`s sharing the board's process pool and data store, with `fullScreenEnabled`, `javaScriptCanAccessClipboard` and `DOMPasteAllowed` on (paste into the terminal fails without them); user scripts at document start, main frame only; a message handler named `fleetdeck`. [platform]
+- One web surface, `orchestrator` (the sessions panel is native, `NativeSessions.swift`; the web sessions column remains only for a browser tab), on `<panelBase>?fleet=<fleet>`; transparent `WKWebView`s sharing the board's process pool and data store, with `fullScreenEnabled`, `javaScriptCanAccessClipboard` and `DOMPasteAllowed` on (paste into the terminal fails without them); user scripts at document start, main frame only; a message handler named `fleetdeck`. [platform]
 - Surfaces are named `<kind>@<generation>`; a word from another generation is ignored; calls are accepted only from the main frame of the panel's own origin.
 - Nothing is sent to a surface before its page says `panel`; then theme, glass, folded and, for the orchestrator, fullscreen, in that order.
 - Teardown: stop loading, clear delegates, remove the handler and user scripts, remove the view; never inside the surface's own delegate callback (`TestSurfacesCreatedAndDestroyedManyTimesLeaveNothingBehind`).
@@ -93,7 +93,7 @@ Geometry is pure Go (geometry.go, controller.go) [Go]. Points, origin top-left:
 - Fleet switch (`fleetdeckSwitchFleet`, capsule `fleet:<name>`, `fleets`, `newFleet`) drops the frame and navigates the board.
 - `fleetdeckPanel({side,folded})` saves widths, relays geometry and insets and tells that surface `folded`.
 - Reload (⌘R, `fleetdeckReload`) reloads the board at the page's last reported href and re-asks all surfaces with tries reset.
-- Only the board checks the build and shows the notice; the orchestrator surface gets the `панель` mark; the sessions surface gets nothing.
+- Only the board checks the build and shows the notice; the orchestrator surface gets the `панель` mark; the native sessions panel loads no page.
 - Page-load supervision, for the board and each surface (navscreen.go) [Go]: states `loading`, `panel`, `broken`, `leaving`; 3 tries; `navSilentWait` about 5.08 s, `pageLoadingWait` 2.856 s, retry pause 250 ms, process-loss reset 30 s; cancelled navigations are not failures; a word counts only after a commit since the last ask; after 3 tries the "did not load" page; a lost web content process reloads once, a second loss within 30 s shows the "keeps going down" page; every page the panel serves sets the marker (`TestEveryPageThePanelServesSetsTheMarker…`).
 
 ## 7. Bridge (`window.fleetdeckHost`)
@@ -122,6 +122,8 @@ Geometry is pure Go (geometry.go, controller.go) [Go]. Points, origin top-left:
 | `fleetdeckChooseFolder` | board | `NSOpenPanel` for a folder |
 | `fleetdeckReveal` | board | reveal in Finder |
 | `fleetdeckStandReport` | stand | logged verbatim |
+
+- The native sessions panel sends the sessions page's stand reports itself, through the same `fleetdeckStandReport` call, so `scripts/ci-window-stand.sh` and `scripts/standcheck` read them unchanged (`StandProbe.swift`; `TestTheNativeSessionsPanelReportsWhatTheSessionsPageDidOnAStand`). The window tells it it is on a stand when it creates it (`hostOnStand`, the fact the host script gives a page). It measures its AppKit views twice a second and sends each report that changed. **Scrolling:** the width the list's `NSScrollView` scroller takes from its clip view (an overlay scroller, forced whatever the pointing device, takes none; the legacy bar a mouse gets takes 15 pt or more), and the scroller's style. **Grounds:** every drawn view it lies in, by class, with the panel's own ground view as `body`; a hidden view paints nothing, and the scroller belongs to the scrolling report. **Fit:** each view past the panel's edges or a scroll view with a document wider than its clip view. `scrollWidth` is where its widest view ends, because a native panel never scrolls sideways. Folded, it also reports the strip's unfold button and whether the window's hit test at the button's middle reaches it. A page's computed styles, `overflow-y` and background images have no native match. Only a `CAGradientLayer` counts as an image.
 
 - Window to page, through `receive`, only while the frame is up and the surface has said `panel`: `insets`, `glass`, `theme`, `folded`, `fullscreen`, `open`, `focusTerminal`, `update`, `limits`, `limitSources`, `setTheme`. Evaluated by name: `window.fleetdeckUpdateProgress(...)`, `window.fleetdeckRepaintPanelNotice()`.
 - The notice's buttons are wired with `addEventListener`, never inline `onclick`: the panel's CSP is `script-src 'self'`.

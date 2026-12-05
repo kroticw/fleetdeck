@@ -229,15 +229,26 @@ func (t *Takeover) Run(ctx context.Context) error {
 	}
 	defer t.phase.v.Store(takeoverEnded)
 	report(StepAlive, "")
+	// Each step's time, in the window's log: the old window's deadline is the
+	// sum of them, and a takeover that misses it says which step took it.
+	mark := time.Now()
+	took := func(step string) {
+		now := time.Now()
+		t.logf("taking the panel over: %s took %v", step, now.Sub(mark).Round(time.Millisecond))
+		mark = now
+	}
 
 	if err := StopHolder(ctx, t.URL, stopGrace); err != nil {
 		report(StepFailed, err.Error())
 		return err
 	}
+	took("stopping the old panel")
 	t.StartKeeper()
 	if err := t.waitOwnAnswer(ctx); err != nil {
+		took("starting the staged panel, which failed")
 		return fail(err)
 	}
+	took("starting the staged panel")
 	rev, err := panelRevision(ctx, t.URL)
 	if err != nil {
 		return fail(err)
@@ -257,6 +268,7 @@ func (t *Takeover) Run(ctx context.Context) error {
 	if err := Swap(t.Staged, t.Canonical); err != nil {
 		return fail(err)
 	}
+	took("swapping the bundles")
 	t.phase.swapped.Store(true)
 	// LaunchServices moves before swapped is said. The old window may give up on
 	// the handover at any moment after that (T-060), and one given up on between
@@ -266,16 +278,19 @@ func (t *Takeover) Run(ctx context.Context) error {
 	// 2026-09-14: forgetting and registering together took 19-30 ms, inside a
 	// handover whose worst stand run was 1144 ms against the old window's 2436.
 	t.reregister()
+	took("telling LaunchServices")
 	report(StepSwapped, t.Canonical)
 
 	t.Keeper.Restart(PanelIn(t.Canonical))
 	if err := t.waitOwnAnswer(ctx); err != nil {
+		took("restarting the panel installed, which failed")
 		// The canonical bundle is the new one now, and it is the one that just
 		// answered from the staged path: the old window, starting its panel
 		// again, starts this build.
 		report(StepFailed, err.Error())
 		return err
 	}
+	took("restarting the panel installed")
 	report(StepDone, "")
 	// The deadline is behind: from here the keeper's starts, a panel dying while
 	// the bundle swapped out waits to be removed, get the window's own ceiling.

@@ -20,8 +20,8 @@ test("a host with an unknown surface or glass is treated as no host", () => {
 });
 
 test("a valid host names its surface and glass", () => {
-  const win = { fleetdeckHost: { version: HOST_VERSION, surface: "sessions", glass: "opaque" } };
-  assert.deepEqual(readHost(win), { surface: "sessions", glass: "opaque" });
+  const win = { fleetdeckHost: { version: HOST_VERSION, surface: "orchestrator", glass: "opaque" } };
+  assert.deepEqual(readHost(win), { surface: "orchestrator", glass: "opaque" });
 });
 
 test("calling the window without its binding answers null, not a rejected promise", () => {

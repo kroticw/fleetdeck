@@ -18,6 +18,15 @@
 # every symbol, as Swift 6.4's default build system does itself.
 set -eu
 
+# One build at a time: make test runs packages side by side, several of whose
+# tests call make targets that build this layer, and two swift builds of
+# different architectures in the one macos/.build took each other's objects
+# (an x86_64 slice made of arm64 objects).
+if [ -z "${FLEETDECK_SWIFT_LAYER_LOCKED:-}" ]; then
+	mkdir -p macos/.build
+	FLEETDECK_SWIFT_LAYER_LOCKED=1 exec lockf -k macos/.build/swift-layer.lock "$0" "$@"
+fi
+
 out=$1
 arches=$2
 work=$(mktemp -d "${TMPDIR:-/tmp}/swift-layer.XXXXXX")

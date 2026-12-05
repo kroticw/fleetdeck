@@ -114,7 +114,7 @@ const SNAP = {
     { short: "aa11", name: "fleet work", lifecycle: "live", state: "working", needs: "", repo: "opensource/fleetdeck" },
     { short: "bb22", name: "client work", lifecycle: "live", state: "working", needs: "", repo: "vpn/ksh-client" },
     { short: "cc33", name: "home network", lifecycle: "live", state: "working", needs: "" },
-    { short: "dd44", name: "client question", lifecycle: "live", state: "blocked", needs: "which branch?", repo: "vpn/ksh-client" },
+    { short: "dd44", name: "client question", lifecycle: "live", state: "blocked", needs: "which branch?", waiting: "yes", repo: "vpn/ksh-client" },
   ],
 };
 
@@ -171,7 +171,7 @@ test("a domain's head carries its count, its waiting and its + button", async ()
   const { root, dom } = await list({
     domains: DOMAINS,
     sessions: [
-      { short: "dd44", name: "client question", lifecycle: "live", state: "blocked", needs: "which branch?", repo: "vpn/ksh-client" },
+      { short: "dd44", name: "client question", lifecycle: "live", state: "blocked", needs: "which branch?", waiting: "yes", repo: "vpn/ksh-client" },
       { short: "ee55", name: "router", lifecycle: "live", state: "working", needs: "", repo: "vpn" },
     ],
   });

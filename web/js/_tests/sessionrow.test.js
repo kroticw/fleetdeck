@@ -16,7 +16,7 @@ test("a working session is marked working, its state said as a word", () => {
 });
 
 test("a session waiting for an answer is marked so", () => {
-  const html = rowHtml({ short: "bb22", name: "diploma", needs: "Which structure?", state: "idle" });
+  const html = rowHtml({ short: "bb22", name: "diploma", needs: "Which structure?", waiting: "yes", state: "idle" });
   assert.match(html, /data-state="waiting"/);
   assert.match(html, new RegExp(`class="sstate">${t("dock_state_waiting")}<`));
 });

@@ -2,7 +2,7 @@
 
 These are facts from fixing a badge that lit on sessions which were working (2026-09-12, Claude Code 2.1.263). Each fact says how it was established: **measured** (observed on the live fleet or reconstructed from real transcripts), **read** (in code or a protocol document), or **decided** (a choice, with its reason).
 
-Read this before changing `createStalledTracker` in `web/js/header.js`, before touching `BLOCKED_SETTLE_MS`, and before adding any rule that reads `state` or `tempo` to decide whether a session has stopped.
+Read this before changing `StalledTracker` in `internal/state/verdict.go`, before touching `BlockedSettle`, and before adding any rule that reads `state` or `tempo` to decide whether a session has stopped.
 
 The protocol side of Waiting/Stalled lives in [`docs/protocol/daemon-control-socket.md`](../protocol/daemon-control-socket.md) section 5, and is deliberately not repeated here. That document classifies what arrives on the wire. This page is about the other half, which that document itself puts out of its own scope: what the panel is entitled to show a person, given that the wire's answer is sometimes wrong.
 
@@ -62,7 +62,9 @@ The number is unchanged from what `BLOCKED_SETTLE_MS` held before, which is a co
 
 **Read.** `SilentFor` lives on `state.SessionView`, one layer up, where the collector attaches it. That is also the layer at which the panel decides what to show.
 
-**Decided.** So the silence rule lives in the panel, in `createStalledTracker`, and nowhere else. Both consumers — the header's counter and the session row's badge — already share that one function, which is why the whole change fits in `web/js/header.js` and why the two can no longer disagree. Section 5 of the protocol document draws the same line from its own side: presentation obligations are explicitly out of its scope and must not be pushed back into `Waiting`/`Stalled`.
+**Decided.** So the silence rule lives in the panel, in `createStalledTracker`, and nowhere else. Both consumers — the header's counter and the session row's badge — already share that one function, which is why the whole change fits in `web/js/header.js` and why the two can no longer disagree.
+
+**Decided (2026-12-04).** The rule moved from the page to the panel's Go side: `state.StalledTracker` in `internal/state/verdict.go` judges every session on each collect cycle and sends `stalled` (and the `waiting` verdict) with it in the snapshot. `BLOCKED_SETTLE_MS` became `state.BlockedSettle`. The page's `createStalledTracker` only filters on that field, so the web page and the native session list read one verdict instead of each restating the rule. Sections above that name `createStalledTracker` and `BLOCKED_SETTLE_MS` describe the rule as it was written then; it is unchanged. Section 5 of the protocol document draws the same line from its own side: presentation obligations are explicitly out of its scope and must not be pushed back into `Waiting`/`Stalled`.
 
 **A trap left in place.** `web/js/sessions.js` defines a local `isStalled` that nothing calls; it is the per-instant flag rule, kept as documentation beside the comment explaining why the row must *not* use it. It is dead code that looks live. Anyone reaching for it should read this page first.
 

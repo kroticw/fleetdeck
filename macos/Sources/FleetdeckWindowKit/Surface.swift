@@ -264,3 +264,11 @@ public func testSubviewCount(_ pointer: UnsafeMutableRawPointer) -> Int32 {
     nonisolated(unsafe) let pointer = pointer
     return MainActor.assumeIsolated { Int32(object(pointer, as: NSView.self).subviews.count) }
 }
+
+/// Turns the main run loop for a moment, as the window always does between
+/// events: what AppKit keeps until then — a view waiting to be laid out or
+/// drawn — is let go. For the window's tests, which have no run loop of their own.
+@_cdecl("fd_test_turn_run_loop")
+public func testTurnRunLoop(_ seconds: Double) {
+    _ = CFRunLoopRunInMode(.defaultMode, seconds, false)
+}

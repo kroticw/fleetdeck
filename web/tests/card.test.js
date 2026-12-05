@@ -1331,9 +1331,9 @@ function withAuthors(snap, { cardSession = "a41c09d2", orchestrator = "" } = {})
   s.orchestratorSession = orchestrator;
   s.sessions = [
     ...(s.sessions ?? []).filter((x) => !["a41c09d2", "909bf9b2", "0c7e1a2b"].includes(x.short)),
-    { short: "a41c09d2", needs: "answer: which way?", lifecycle: "live" },
-    { short: "909bf9b2", needs: "", lifecycle: "live" },
-    { short: "0c7e1a2b", needs: "", lifecycle: "live" },
+    { short: "a41c09d2", needs: "answer: which way?", waiting: "yes", lifecycle: "live" },
+    { short: "909bf9b2", needs: "", waiting: "no", lifecycle: "live" },
+    { short: "0c7e1a2b", needs: "", waiting: "no", lifecycle: "live" },
   ];
   return s;
 }
@@ -1461,6 +1461,7 @@ test("the author's state moves the dot on its tab and leaves the open document a
 
   const next = withAuthors(snapshot());
   next.sessions.find((s) => s.short === "909bf9b2").needs = "answer: which way?";
+  next.sessions.find((s) => s.short === "909bf9b2").waiting = "yes";
   store.push(next);
 
   assert.equal(dot(), "waiting");
@@ -1631,6 +1632,7 @@ test("a live session's state is a badge beside its chip, as on the board", () =>
   const waiting = snapshot();
   waiting.sessions[0].state = "blocked";
   waiting.sessions[0].needs = "question";
+  waiting.sessions[0].waiting = "yes";
   const again = open(waiting, FLEET_UI).root.querySelector(".card-session-state");
   assert.equal(again.className, "kbadge kbadge-waiting card-session-state");
 });
@@ -1640,6 +1642,7 @@ test("the state badge follows the session while the card stays open", () => {
   const next = snapshot();
   next.sessions[0].state = "blocked";
   next.sessions[0].needs = "question";
+  next.sessions[0].waiting = "yes";
   store.push(next);
   assert.equal(root.querySelector(".card-session-state").className, "kbadge kbadge-waiting card-session-state");
 });

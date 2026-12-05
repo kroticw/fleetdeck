@@ -798,9 +798,8 @@ export function foldedStripHtml(sessions, stalledNow, domains = [], order = read
 
 // onOpenCard is optional: without it the card control is not offered at all,
 // because a control that cannot do what it says is the defect this replaced.
-// `now` defaults to the real clock; a test overrides it to prove the tracker
-// keeps counting BLOCKED_SETTLE_MS while this column is folded, which real
-// elapsed time cannot practically stand in for.
+// `now` defaults to the real clock; a test overrides it to age a start past
+// STARTING_SLOW_MS without waiting for it.
 //
 // Returns the resize handle (see web/js/columnresize.js) — main.js has no
 // use for it, but a test does: this column's whole content is a markup
@@ -841,36 +840,17 @@ export function renderSessions(
   let lastSnap = null;
   let lastConnected = false;
 
-  // One tracker per renderSessions() call, outside render: it holds
-  // since-timestamps across snapshots (the same shape header.js's own
-  // instance does), not something a single render may rebuild. Two
-  // independent instances -- this one and the header's -- fed the same
-  // sessions on every snapshot (both push through the same store.js
-  // broadcast) settle on identical per-session answers; a single shared
-  // instance would need this column and the header wired together across
-  // a third file, which the two-instance shape avoids.
+  // The panel judges every stall (internal/state, StalledTracker); the
+  // tracker only picks out the sessions it marked, the same as the header's.
   const stalledTracker = createStalledTracker();
 
   // The same resize/fold mechanism as the orchestrator column's own
   // (web/js/columnresize.js), reading and writing its own storage entries
   // (SESSIONS_KEYS, not ORCHESTRATOR_KEYS) so folding or resizing this
   // column never touches the orchestrator's remembered state, or the other
-  // way round. One instance for the column's lifetime, like stalledTracker
-  // above: width and fold are state that persists across snapshots, not
-  // something a single render may rebuild.
-  //
-  // render() is unconditional below — every snapshot reaches it regardless
-  // of whether this column is currently folded, the same as it always was.
-  // Folding is purely what web/app.css does with a [data-folded] attribute
-  // on `root` once painted here; it never gates render() itself, so
-  // stalledTracker.update() keeps running, and settling, while the column is
-  // folded. A version that skipped rendering — and so skipped feeding the
-  // tracker — while folded would silently stop the clock on a flag-only
-  // stall the moment the column was put aside, and restart it from zero on
-  // unfold: the exact header-says-X/row-says-Y mismatch this file's own
-  // stalledNow was built to end, reappearing between two points in time
-  // instead of between two places on screen. See sessions.test.js for the
-  // mutation that proves it.
+  // way round. One instance for the column's lifetime: width and fold are
+  // state that persists across snapshots, not something a single render may
+  // rebuild.
   const resize = mountColumnResize(root, SESSIONS_KEYS, { side: "right" });
   // Painted once, now: root has no content yet, but width/folded are root's
   // own style and dataset, untouched by every render() below rewriting its

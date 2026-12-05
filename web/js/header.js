@@ -6,7 +6,7 @@ import { initTheme } from "./theme.js";
 import { brandHTML, hasUnsentText, pageStorage } from "./buildcheck.js";
 import { headerSessions, fleetEntries, switchFleet } from "./fleet.js";
 import { fleetIconHTML } from "./icon.js";
-import { isWaiting, isWaitingUnknown, isNeedsStalled, isFlagOnlyStalled } from "./needs.js";
+import { isWaiting, isWaitingUnknown, isStalled } from "./needs.js";
 import { UPDATE_BINDING, KNOWN_BINDING, PROGRESS_FUNCTION, UPDATE_REPAINT_MS, initialState, needsRepaint, onPress, onProgress, panelPlace, settle, updateHTML } from "./update.js";
 
 // The icon beside the fleet's name in the header: small enough to sit in a
@@ -14,124 +14,15 @@ import { UPDATE_BINDING, KNOWN_BINDING, PROGRESS_FUNCTION, UPDATE_REPAINT_MS, in
 // dot. The start page shows the same drawing much larger.
 const FLEET_ICON_SIZE = 20;
 
-// How long a flag-only stall must go without a sign of life before the
-// counter shows it.
-//
-// A bare blocked flag (state or tempo, needs empty) is genuinely ambiguous,
-// not just briefly noisy: it covers both a message still mid-delivery
-// (transient, clears on its own) and a session truly parked waiting on a
-// person (real, does not clear). Dropping either signal to "fix" the
-// transient case would silently reintroduce the other: this project already
-// caught and fixed the under-reporting side once -- see
-// internal/daemon/client_test.go's "e4fa5037" fixture record, an hour-long
-// real stall with this exact flag shape (tempo=active, state=blocked) -- and
-// under-reporting is the worse of the two failures (it hides someone
-// genuinely waiting), so the threshold has to sit clearly above the
-// transient case without crowding the real one.
-//
-// What this threshold measures changed once, and the number did not. It used
-// to be the age of the flag itself, counted from the tracker's first sight of
-// it; state, however, sticks. A session observed live on 2026-09-12 (fleet
-// session 512ed1ad) held state=blocked through 55% of a sampling window while
-// writing to its transcript every few seconds, and the badge stayed lit
-// through all of it, because the clock had run out during an earlier, real
-// stall and the sticky flag never let it restart. So the threshold is now
-// measured against silentFor -- how long ago the session last said anything
-// in its transcript, the one value in the snapshot that is a measurement rather
-// than a flag. "Has been silent continuously for T" is simply silentFor >= T,
-// with no clock of our own to accumulate and nothing to reset: a single line
-// the session writes itself is the reset. A line someone else writes there --
-// a message sent to it -- is not, since 2026-09-13 (internal/transcript.Voice).
-//
-// The number, 10 minutes, is measured rather than reasoned. Every transcript
-// on this machine over the 30 days to 2026-09-12 (103 files, 98 665 gaps
-// between consecutive writes while the session was working rather than
-// waiting on a person) puts a live session's silence at p99 = 55s,
-// p99.9 = 5.5m, p99.99 = 17.8m, longest 34.9m. Ten minutes therefore sits at
-// roughly twice the p99.9 knee: 42 of those 98 665 gaps reach it, about 1.4 a
-// day across the whole fleet, and each still needs a stuck blocked flag
-// alongside it to light anything. The step up to 15 minutes was measured too
-// and rejected: it removes about one false badge a day and delays every one
-// of the ~10 real stalls a day by a further five minutes. The attested real
-// case (e4fa5037, roughly an hour) clears any of these by a wide margin.
-export const BLOCKED_SETTLE_MS = 10 * 60 * 1000;
-
-// silentFor is a Go time.Duration crossing the wire (internal/state's
-// SessionView), so it arrives in nanoseconds.
-const NS_PER_MS = 1e6;
-
-// How long this session has been silent, in milliseconds, or 0 for "not
-// measured". Zero on the wire means there was no transcript to stat, never
-// "silent for zero time" -- cmd/fleetdeck/collect.go's transcriptState says
-// so, and sessions.js's silentLabel renders it as unknown for the same
-// reason. Absent and zero are the same answer here, and both mean the caller
-// must fall back to something else rather than read a session as freshly
-// alive.
-function silentForMs(s) {
-  const ns = s.silentFor;
-  if (!ns) return 0;
-  return ns / NS_PER_MS;
-}
-
-// Session identity for tracking how long a flag-only stall has held.
-// Mirrors the field sessions.js keys its own DOM rows on (data-short).
-function sessionKey(s) {
-  return s.short ?? s.sessionId ?? "";
-}
-
-// createStalledTracker decides which sessions the counter and the row badge
-// should call stalled right now. update(sessions, nowMs) is called once per
-// snapshot and returns every needs-based stall immediately, plus every
-// flag-only stall that has also been silent for at least BLOCKED_SETTLE_MS.
-//
-// Two ways of establishing that silence, because one of them is not always
-// available:
-//
-//   - silentFor measured: it is the answer outright. It is an age, not an
-//     accumulator, so it needs no state here and cannot survive the session
-//     coming back to life -- which is exactly the failure this replaced.
-//   - silentFor unmeasured (no transcript to stat yet): fall back to the age
-//     of the flag itself, held per session in `since`, as this tracker did
-//     for every session before silentFor was consulted. A session that
-//     stalls before writing anything must still be counted, and there is
-//     nothing else left to measure it by.
-//
-// nowMs is always supplied by the caller rather than read from Date.now() in
-// here, so a test can drive the fallback without waiting on a real clock.
+// createStalledTracker keeps the shape the counters were written against, but
+// no longer decides anything: the panel judges every session's stall on each
+// snapshot (internal/state, StalledTracker, where the 10-minute settle of a
+// bare blocked flag and the measurement behind it now live), and this only
+// picks out the sessions it judged stalled.
 export function createStalledTracker() {
-  const since = new Map();
   return {
-    update(sessions, nowMs) {
-      const seen = new Set();
-      const result = [];
-      for (const s of sessions) {
-        if (isNeedsStalled(s)) {
-          result.push(s);
-          continue;
-        }
-        if (!isFlagOnlyStalled(s)) continue;
-        const silentMs = silentForMs(s);
-        if (silentMs > 0) {
-          if (silentMs >= BLOCKED_SETTLE_MS) result.push(s);
-          continue;
-        }
-        const key = sessionKey(s);
-        seen.add(key);
-        let startedAt = since.get(key);
-        if (startedAt === undefined) {
-          startedAt = nowMs;
-          since.set(key, startedAt);
-        }
-        if (nowMs - startedAt >= BLOCKED_SETTLE_MS) result.push(s);
-      }
-      // Forget sessions no longer being timed by the fallback -- resolved,
-      // gone, now carrying needs text, or now measurable through silentFor --
-      // so a later re-entry starts a fresh clock instead of reusing a stale
-      // timestamp from an unrelated stall.
-      for (const key of since.keys()) {
-        if (!seen.has(key)) since.delete(key);
-      }
-      return result;
+    update(sessions) {
+      return sessions.filter(isStalled);
     },
   };
 }

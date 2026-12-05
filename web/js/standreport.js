@@ -69,46 +69,6 @@ export function boardScrollReport(win, board) {
   };
 }
 
-// listScrollReport is what the sessions surface's list (#sessions) in win says
-// of its vertical scrolling: how much taller its content is than it, and how wide
-// the bar beside it is. macOS draws a classic 15 px bar for a mouse; the islands
-// ask WebKit for 6 (web/app.css).
-export function listScrollReport(win, list) {
-  return {
-    surface: "sessions",
-    scrollHeight: list.scrollHeight,
-    clientHeight: list.clientHeight,
-    scrollbarWidth: barWidth(win, list),
-    overflowY: win.getComputedStyle(list).overflowY,
-  };
-}
-
-// The boxes the sessions list lies in, outermost first. On glass none paints a
-// ground or rounds a corner of its own: the glass is the island. Opaque, the
-// body paints the panel, square, and the window's frame rounds it.
-const GROUND_SELECTORS = ["html", "body", "main", "#sessions", "#header", ".col-size", ".slist-head", ".fleet-group-head"];
-
-// groundsReport is what surface's page in win says of those boxes: each one
-// there is, with its computed ground, image, corners and shadow, and the
-// material the window said the page lies on (data-glass), null if none.
-export function groundsReport(win, surface) {
-  const doc = win.document;
-  const elements = [];
-  for (const selector of GROUND_SELECTORS) {
-    for (const el of doc.querySelectorAll(selector)) {
-      const style = win.getComputedStyle(el);
-      elements.push({
-        selector,
-        background: style.backgroundColor,
-        image: style.backgroundImage,
-        radius: style.borderRadius,
-        shadow: style.boxShadow,
-      });
-    }
-  }
-  return { surface, report: "grounds", glass: doc.documentElement.dataset.glass ?? null, elements };
-}
-
 // watch reports what measure says of target once laid out, on a resize,
 // whenever target's children change as observed, and when the returned
 // function is called; at most once a frame, and only when the report changed.
@@ -132,17 +92,6 @@ function watch(win, target, observed, measure, report) {
   if (typeof win.MutationObserver === "function") new win.MutationObserver(later).observe(target, observed);
   later();
   return later;
-}
-
-// watchListScroll reports list's scrolling whenever the list draws its rows.
-export function watchListScroll(win, list, report) {
-  return watch(win, list, { childList: true }, () => listScrollReport(win, list), report);
-}
-
-// watchGrounds reports the sessions surface's grounds whenever anything in its
-// list is drawn: a head or a group heading comes with the first rows.
-export function watchGrounds(win, list, report) {
-  return watch(win, list, { childList: true, subtree: true }, () => groundsReport(win, "sessions"), report);
 }
 
 // How long after a change the terminal is measured again: xterm's own bar fades

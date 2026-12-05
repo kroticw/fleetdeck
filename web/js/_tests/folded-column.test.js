@@ -56,7 +56,7 @@ test("a session's full name and state are on the mark for hovering", () => {
 
 test("a session waiting for a person is marked as waiting on the strip", () => {
   const html = foldedStripHtml([
-    live("aa11", "one", { needs: "answer: which branch? (a · b)" }),
+    live("aa11", "one", { needs: "answer: which branch? (a · b)", waiting: "yes" }),
     live("bb22", "two"),
   ], new Set());
   assert.match(html, /class="sfold-mark sfold-waiting"[^>]*data-session="aa11"/);
@@ -75,7 +75,7 @@ test("a stalled session is marked stalled, and never as waiting", () => {
 test("a waiting session is first on the strip, as it is first in the list", () => {
   const html = foldedStripHtml([
     live("aa11", "one"),
-    live("bb22", "two", { needs: "answer: anything?" }),
+    live("bb22", "two", { needs: "answer: anything?", waiting: "yes" }),
   ], new Set());
   assert.ok(html.indexOf('data-session="bb22"') < html.indexOf('data-session="aa11"'));
 });

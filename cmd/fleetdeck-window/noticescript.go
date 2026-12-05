@@ -11,8 +11,7 @@ const noticeMarkID = "fleetdeck-window-notice-mark"
 // noticeScriptFor is the notice script for a web view of the glass window. The
 // board shows the notice itself, as the window's one web view always has. The
 // orchestrator's surface carries the header's brand row, so it gets the mark
-// on the build in it and nothing else: the notice box stays the board's. The
-// sessions surface shows no build and gets nothing.
+// on the build in it and nothing else: the notice box stays the board's.
 func noticeScriptFor(surface string) string {
 	switch surface {
 	case "board":

@@ -50,10 +50,10 @@ test("where a session is in its life comes before what it last said", () => {
   assert.equal(authorState("a", snap([{ short: "a", lifecycle: "stopped", needs: "answer: x?" }])), "stopped");
 });
 
-test("stalled, waiting and working follow needs.js", () => {
-  assert.equal(authorState("a", snap([{ short: "a", needs: "usage limit reached" }])), "stalled");
-  assert.equal(authorState("a", snap([{ short: "a", needs: "", state: "blocked" }])), "stalled");
-  assert.equal(authorState("a", snap([{ short: "a", needs: "answer: first or after?" }])), "waiting");
-  assert.equal(authorState("a", snap([{ short: "a", needs: "" }])), "working");
-  assert.equal(authorState("a", snap([{ short: "a", lifecycle: "live", needs: "" }])), "working");
+test("stalled, waiting and working follow the panel's verdicts", () => {
+  assert.equal(authorState("a", snap([{ short: "a", needs: "usage limit reached", waiting: "no", stalled: true }])), "stalled");
+  assert.equal(authorState("a", snap([{ short: "a", needs: "", state: "blocked", waiting: "no", stalled: true }])), "stalled");
+  assert.equal(authorState("a", snap([{ short: "a", needs: "answer: first or after?", waiting: "yes" }])), "waiting");
+  assert.equal(authorState("a", snap([{ short: "a", needs: "", waiting: "no" }])), "working");
+  assert.equal(authorState("a", snap([{ short: "a", lifecycle: "live", needs: "", waiting: "no" }])), "working");
 });

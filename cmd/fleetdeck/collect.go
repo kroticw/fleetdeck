@@ -146,6 +146,10 @@ type Collector struct {
 	// codexState is the Codex runtimes' state directory; empty lists none.
 	codexState string
 
+	// stalls judges every collected session's waiting verdict and stall,
+	// remembering between cycles how long a bare blocked flag has been seen.
+	stalls state.StalledTracker
+
 	// domains is the operator's domains, carried in every snapshot; nil
 	// carries none.
 	domains *domains.Store
@@ -689,6 +693,8 @@ func (c *Collector) Collect(ctx context.Context) state.Snapshot {
 	snap.OrphanCards = state.OrphanCards(snap.Sessions, snap.Boards[0].Cards)
 	snap.StoppedCards = state.StoppedCards(snap.Sessions, snap.Boards[0].Cards)
 	c.pruneContextCache(c.enrich(snap.Sessions, cfg.SessionLabels))
+	// After enrich: the verdicts read SilentFor and UnansweredFor.
+	c.stalls.Judge(snap.Sessions, c.now())
 
 	if cfg.UsageEnabled && c.usage != nil {
 		if l, err := usage.ReadLocal(localRateLimitsPath); err == nil {

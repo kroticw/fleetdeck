@@ -30,5 +30,6 @@ int fd_test_draws_background(void *webview);
 int fd_test_shares_store(void *surface, void *board);
 int fd_test_user_scripts(void *surface);
 int fd_test_subview_count(void *view);
+void fd_test_turn_run_loop(double seconds);
 
 #endif
