@@ -79,6 +79,9 @@ type standFrameReport struct {
 	DragBand      measuredBox   `json:"dragBand"`
 	DragBandPress measuredPoint `json:"dragBandPress"`
 	DragBandHit   bool          `json:"dragBandHit"`
+	// Sheet is the native session sheet where it lies, zero while none is
+	// open: the band has to survive it (T-079), measured with it open.
+	Sheet measuredBox `json:"sheet"`
 }
 
 // measuredPoint is a point in the window, in points from its top left.
@@ -124,6 +127,9 @@ func measureFrame(f *frame, window unsafe.Pointer, mode glassMode) standFrameRep
 		RoundedTopInset:    float64(C.fd_test_rounded_segment_top_inset()),
 		ContentLayoutTop:   float64(C.fd_test_content_layout_top(window)),
 		DragBand:           boxOf(C.fd_test_frame_of(C.fd_test_band(f.p))),
+	}
+	if C.fd_test_is_hidden(f.sheet()) == 0 {
+		out.Sheet = boxOf(C.fd_test_frame_of(f.sheet()))
 	}
 	out.DragBandPress = dragBandPress(out.Row, out.DragBand)
 	out.DragBandHit = out.DragBand.H > 0 &&

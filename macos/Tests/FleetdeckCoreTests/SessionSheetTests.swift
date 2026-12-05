@@ -1,0 +1,150 @@
+import Foundation
+import Testing
+@testable import FleetdeckCore
+
+// The session sheet's rules (web/js/session.js and requests.js, and their
+// tests web/tests/session.test.js and requests.test.js).
+
+private let t = Strings(language: "en")
+
+private func cards(_ json: String) -> [SessionCard] { try! JSONDecoder().decode([SessionCard].self, from: Data(json.utf8)) }
+private func requests(_ json: String) -> [CodexRequest] { try! JSONDecoder().decode([CodexRequest].self, from: Data(json.utf8)) }
+
+// --- the head ------------------------------------------------------------------------
+
+@Test func theHeadNamesTheSessionWithItsVerdictFolderCostAndContext() {
+    let snap = snapshot(#"{"sessions":[{"short":"ab12","label":"Fix it","name":"x","model":"opus","cwd":"/Users/me/src/app","waiting":"yes","costUSD":1.234,"context":{"tokens":50,"window":200}}]}"#)
+    let head = SessionHead.of(snap, short: "ab12")
+    #expect(head.title == "Fix it", "the operator's label first")
+    #expect(head.mark == "FI")
+    #expect(head.state == .waiting)
+    #expect(t[head.state.wordKey] == "waiting for an answer")
+    #expect(head.meta == "opus · ~/src/app")
+    #expect(head.cost == "$1.23")
+    #expect(head.context == "25%")
+}
+
+@Test func aSessionNotListedIsNamedByItsShortIdNeverByNothing() {
+    let head = SessionHead.of(snapshot(#"{"sessions":[]}"#), short: "ab12cd")
+    #expect(head.title == "ab12cd")
+    #expect(head.mark == "AB")
+    #expect(head.state == .working)
+    #expect(head.meta.isEmpty && head.cost.isEmpty && head.context.isEmpty)
+    #expect(SessionHead.of(nil, short: "zz").title == "zz")
+}
+
+@Test func anIdleSessionIsIdleAndAnyOtherIsWorking() {
+    let snap = snapshot(#"{"sessions":[{"short":"a","state":"idle","waiting":"no"},{"short":"b","state":"busy","waiting":"unknown"}]}"#)
+    #expect(SessionHead.of(snap, short: "a").state == .idle)
+    #expect(SessionHead.of(snap, short: "b").state == .working)
+}
+
+@Test func theMetaLineWritesTheHomeAsTildeAndLeavesTheRest() {
+    #expect(metaLine(model: "sonnet", cwd: "/home/u/x") == "sonnet · ~/x")
+    #expect(metaLine(model: nil, cwd: "/opt/Users/me") == "/opt/Users/me")
+    #expect(metaLine(model: "m", cwd: nil) == "m")
+    #expect(metaLine(model: nil, cwd: nil) == "")
+}
+
+// --- the cards row --------------------------------------------------------------------
+
+@Test func theRowReadsFirstThenTheChainNoneOrTheFailure() {
+    var h = CardsHistory()
+    #expect(h.row == .loading, "a history on its way says so, never a blank row")
+    let first = h.snapshot(snapshot(#"{"sessions":[]}"#), short: "ab")
+    #expect(first == 1)
+    h.answered(1, .success([]))
+    #expect(h.row == .none)
+    let chain = cards(#"[{"id":"T-1","title":"a","stage":"done","archived":true},{"id":"T-2","path":"/b/T-2.md"}]"#)
+    h.answered(1, .success(chain))
+    #expect(h.row == .chain(chain))
+    h.answered(1, .failure(Refusal("board unreadable")))
+    #expect(h.row == .failed("board unreadable"))
+}
+
+@Test func theHistoryIsAskedAgainWhenTheSessionsCardsChangeAndAfterAFailure() {
+    var h = CardsHistory()
+    let one = snapshot(#"{"cards":[{"path":"/b/T-1.md","session":"ab","stage":"active"},{"path":"/b/T-9.md","session":"zz"}]}"#)
+    #expect(h.snapshot(one, short: "ab") == 1)
+    h.answered(1, .success([]))
+    #expect(h.snapshot(one, short: "ab") == nil, "not on every snapshot")
+    let otherMoved = snapshot(#"{"cards":[{"path":"/b/T-1.md","session":"ab","stage":"active"},{"path":"/b/T-9.md","session":"zz","stage":"done"}]}"#)
+    #expect(h.snapshot(otherMoved, short: "ab") == nil, "another session's card is not this one's history")
+    let closed = snapshot(#"{"cards":[{"path":"/b/T-1.md","session":" ab ","stage":"done"}]}"#)
+    #expect(h.snapshot(closed, short: "ab") == 2)
+    h.answered(2, .failure(Refusal("x")))
+    #expect(h.snapshot(closed, short: "ab") == 3, "a failed history is asked for again with the next snapshot")
+}
+
+@Test func anOlderAnswerIsNeverDrawnOverANewerOne() {
+    var h = CardsHistory()
+    _ = h.snapshot(snapshot(#"{"cards":[]}"#), short: "ab")
+    _ = h.snapshot(snapshot(#"{"cards":[{"path":"/p","session":"ab"}]}"#), short: "ab")
+    let newer = cards(#"[{"id":"T-2"}]"#)
+    h.answered(2, .success(newer))
+    h.answered(1, .success([]))
+    #expect(h.row == .chain(newer))
+    h.cancel()
+    h.answered(2, .success([]))
+    #expect(h.row == .chain(newer), "nothing is drawn once the sheet goes")
+}
+
+@Test func aCardOnTheBoardOpensAndAnArchivedOneIsText() {
+    let both = cards(#"[{"id":"T-1","title":"Fix","stage":"done","created":"2026-01-02","archived":true},{"path":"/b/T-2.md","stage":"active"}]"#)
+    #expect(!both[0].openable)
+    #expect(both[1].openable)
+    #expect(both[0].label == "Fix")
+    #expect(both[1].label == "/b/T-2.md")
+    #expect(both[0].hint(t) == "T-1 Fix — done, 2026-01-02 — archived")
+    #expect(both[1].hint(t) == "active")
+}
+
+// --- a Codex session's requests ---------------------------------------------------------
+
+@Test func aCommandIsShownAsItWillRunWithItsThreeAnswers() {
+    let r = requests(#"[{"kind":"command","token":"k1","command":"rm -rf build","cwd":"/w","reason":"clean"}]"#)[0]
+    #expect(r.shape(t) == .approval(title: "Codex asks to run", command: "rm -rf build", details: ["in: /w", "why: clean"]))
+    #expect(CodexRequest.decisions == ["accept", "decline", "cancel"])
+    let file = requests(#"[{"kind":"fileChange","token":"k2","grantRoot":"/w"}]"#)[0]
+    #expect(file.shape(t) == .approval(title: "Codex asks to change files", command: nil, details: ["write access to: /w"]))
+}
+
+@Test func questionsWithOptionsAreChosenAndAnsweredTogether() throws {
+    let r = requests(#"[{"kind":"userInput","token":"k","questions":[{"id":"a","question":"one?","options":["x","y"]},{"id":"b","header":"Two","options":["z"]}]}]"#)[0]
+    guard case .choose(let qs) = r.shape(t) else { Issue.record("not a choice"); return }
+    #expect(qs.map(\.id) == ["a", "b"])
+    var c = RequestChoices()
+    #expect(c.choose("x", for: "a", in: r) == nil, "not until every question has a choice")
+    #expect(c.choose("y", for: "a", in: r) == nil, "a choice can change")
+    let answer = c.choose("z", for: "b", in: r)
+    #expect(answer == RequestAnswer(token: "k", answers: ["a": ["y"], "b": ["z"]]))
+    let body = try JSONSerialization.jsonObject(with: JSONEncoder().encode(answer)) as? [String: Any]
+    #expect(body?["decision"] == nil, "an answer carries the choices only")
+    let decided = try JSONSerialization.jsonObject(with: JSONEncoder().encode(RequestAnswer(token: "k", decision: "accept"))) as? [String: Any]
+    #expect(decided?["decision"] as? String == "accept" && decided?["answers"] == nil)
+}
+
+@Test func whatTheSheetCannotAnswerPointsToTheTerminal() {
+    let free = requests(#"[{"kind":"userInput","token":"k","questions":[{"id":"a","question":"why?","options":[]}]}]"#)[0]
+    #expect(free.shape(t) == .inTerminal(["Codex asks: why?", t["request_in_terminal"]]))
+    let other = requests(#"[{"kind":"mcp","token":"k","method":"elicit"}]"#)[0]
+    #expect(other.shape(t) == .inTerminal(["\(t["request_in_terminal"]): elicit"]))
+}
+
+@Test func theRequestsAreAskedForWhileTheSessionWaitsAtMostEveryThreeSeconds() {
+    let now = Date()
+    #expect(RequestPoll.due(waits: true, shown: false, now: now, last: nil))
+    #expect(!RequestPoll.due(waits: false, shown: false, now: now, last: nil), "nothing waits and nothing shown")
+    #expect(RequestPoll.due(waits: false, shown: true, now: now, last: now.addingTimeInterval(-5)), "shown ones can go")
+    #expect(!RequestPoll.due(waits: true, shown: true, now: now, last: now.addingTimeInterval(-1)))
+    #expect(RequestPoll.due(waits: true, shown: true, now: now, last: now.addingTimeInterval(-3)))
+}
+
+// --- the addresses ------------------------------------------------------------------------
+
+@Test func theSheetsAddressesAreTheSessionsInItsFleet() {
+    let e = PanelEndpoints(page: "http://127.0.0.1:7777/?fleet=work")!
+    #expect(e.cards(short: "ab12").absoluteString == "http://127.0.0.1:7777/api/sessions/ab12/cards?fleet=work")
+    #expect(e.requests(id: "codex:x").absoluteString == "http://127.0.0.1:7777/api/sessions/codex:x/requests")
+    #expect(e.respond(id: "codex:x").absoluteString == "http://127.0.0.1:7777/api/sessions/codex:x/requests/respond")
+}

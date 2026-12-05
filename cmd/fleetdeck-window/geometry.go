@@ -24,6 +24,11 @@ const (
 	// minCenterWidth is the narrowest the board's island between the panels
 	// gets: the panels narrow for it, and the window is no narrower.
 	minCenterWidth = 360.0
+	// boardHead is the board island's head row under the bar (web/app.css
+	// --board-head), and sheetMargin what a sheet keeps from the sessions
+	// panel and the window's bottom: where a sheet over the board opens.
+	boardHead   = 52.0
+	sheetMargin = 16.0
 )
 
 type rect struct{ X, Y, W, H float64 }
@@ -44,6 +49,9 @@ type panelWidths struct {
 type geometry struct {
 	Orchestrator, Sessions, Capsules rect
 	Board                            insets
+	// Sheet is where the native session sheet lies over the board, the box
+	// web/app.css gives a sheet from the same insets.
+	Sheet rect
 	// Resizable: the panel has an edge to drag. A folded panel is the strip of
 	// marks, with no width of its own.
 	OrchestratorResizable, SessionsResizable bool
@@ -110,15 +118,31 @@ func layoutPastButtons(width, height float64, w panelWidths, buttonsEnd float64)
 	if buttonsEnd > 0 {
 		capX = buttonsEnd + capsuleGapLeft
 	}
+	board := insets{Top: boardInsetTop, Left: o.X + o.W + boardGapLeft, Right: 0, ContentRight: width - s.X}
 	return geometry{
 		Orchestrator: o,
 		Sessions:     s,
 		// Across the bar, from past the window's buttons to the right margin.
 		Capsules: rect{X: capX, Y: capsuleTop, W: math.Max(0, width-panelMargin-capX), H: capsuleHeight},
-		Board:    insets{Top: boardInsetTop, Left: o.X + o.W + boardGapLeft, Right: 0, ContentRight: width - s.X},
+		Board:    board,
+		Sheet:    sheetRect(width, height, board),
 
 		OrchestratorResizable: !w.OrchestratorFolded,
 		SessionsResizable:     !w.SessionsFolded,
+	}
+}
+
+// sheetRect is the box a sheet over the board takes in a window this size with
+// the board's insets b: under the bar and the board's head, from the board's
+// left inset to clear of the sessions panel, and clear of the window's bottom
+// (web/app.css, #session-panel in the window).
+func sheetRect(width, height float64, b insets) rect {
+	top := b.Top + boardHead
+	return rect{
+		X: b.Left,
+		Y: top,
+		W: math.Max(0, width-b.ContentRight-sheetMargin-b.Left),
+		H: math.Max(0, height-sheetMargin-top),
 	}
 }
 

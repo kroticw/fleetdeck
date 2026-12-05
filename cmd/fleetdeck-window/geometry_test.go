@@ -21,6 +21,9 @@ func TestTheDefaultLayoutMatchesTheDesign(t *testing.T) {
 		// The board starts under the bar; a card, a session or a document opens
 		// clear of the sessions panel.
 		Board: insets{Top: 52, Left: 396, Right: 0, ContentRight: 358},
+		// A session's sheet: under the bar and the board's 52 pt head, 16 pt
+		// clear of the sessions panel and the window's bottom.
+		Sheet: rect{X: 396, Y: 104, W: 742, H: 862},
 
 		OrchestratorResizable: true,
 		SessionsResizable:     true,
@@ -169,5 +172,18 @@ func TestAFoldedPanelIsNotWidenedOrNarrowedForTheBoard(t *testing.T) {
 func TestTheFramesMinimumWidthIsBothPanelsTheBoardAndTheMargins(t *testing.T) {
 	if got := frameMinWidth(); got != 4*10+2*220+360 {
 		t.Fatalf("frame minimum = %v, want %v", got, 4*10+2*220+360)
+	}
+}
+
+// The sheet follows the board's insets: a folded or narrowed panel widens it,
+// and a window too small for it leaves it nothing, never a negative box.
+func TestTheSessionSheetLiesWhereTheBoardsInsetsLeaveIt(t *testing.T) {
+	folded := layoutFor(1512, 982, panelWidths{Orchestrator: 368, Sessions: 348, OrchestratorFolded: true, SessionsFolded: true})
+	if want := (rect{X: 10 + 48 + 18, Y: 104, W: 1512 - 58 - 16 - 76, H: 862}); folded.Sheet != want {
+		t.Fatalf("both panels folded: sheet = %+v, want %+v", folded.Sheet, want)
+	}
+	tiny := sheetRect(100, 50, insets{Top: 52, Left: 90, ContentRight: 40})
+	if tiny.W != 0 || tiny.H != 0 {
+		t.Fatalf("a window too small: sheet = %+v, want no room", tiny)
 	}
 }

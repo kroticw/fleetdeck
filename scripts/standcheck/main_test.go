@@ -684,6 +684,19 @@ func TestADragBandShorterThanTheWindowIsAProblem(t *testing.T) {
 	wantProblem(t, problems, "drag band is 300 pt wide")
 }
 
+// The native session sheet opens under the bar and the board's head: open
+// there it is no problem, and one reaching into the band is.
+func TestASessionSheetInsideTheDragBandIsAProblem(t *testing.T) {
+	f := goodFrame(false)
+	f.Sheet = box{X: 396, Y: 104, W: 600, H: 600}
+	if problems := check(logOf(t, f, goodBoard(false), goodHeader(false)), 0); len(problems) != 0 {
+		t.Fatalf("a sheet under the band: %v", problems)
+	}
+	f.Sheet.Y = 40
+	problems := check(logOf(t, f, goodBoard(false), goodHeader(false)), 0)
+	wantProblem(t, problems, "session sheet starts at 40 pt, inside the 64 pt drag band")
+}
+
 // A window in full screen is not moved, and the band must be gone: a press at
 // the top there belongs to the page.
 func TestADragBandKeptInFullScreenIsAProblem(t *testing.T) {

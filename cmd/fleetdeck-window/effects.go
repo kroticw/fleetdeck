@@ -27,6 +27,11 @@ type natives interface {
 	// boardInsets tells the board its insets for the frame as it is now:
 	// the controller's boardInsetsNow, carried out.
 	boardInsets()
+	// openSheet puts the native session sheet over the board on short, named
+	// sheetSurface of generation gen, reading the panel at url; closeSheet
+	// takes it down. One sheet at a time: a new one replaces the last.
+	openSheet(short, url, theme string, gen int)
+	closeSheet()
 }
 
 // runEffects carries effects out in the order the controller gave them.
@@ -69,6 +74,10 @@ func runEffects(n natives, effects []effect) {
 			n.showToolbar(e.Visible)
 		case sendBoardInsets:
 			n.boardInsets()
+		case openSheet:
+			n.openSheet(e.Short, e.URL, e.Theme, e.Gen)
+		case closeSheet:
+			n.closeSheet()
 		}
 	}
 }

@@ -402,7 +402,7 @@ private struct UpdatePanel: View {
 
 /// The terminal's pane. It opens the terminal once the pane has room, so the
 /// session is attached at the pane's size, not at a guess.
-private struct TerminalHost: NSViewRepresentable {
+struct TerminalHost: NSViewRepresentable {
     let terminal: LiveTerminal
     let placed: (LiveTerminal) -> Void
 

@@ -41,15 +41,18 @@
 #                    buttons concentric in the orchestrator panel's corner with
 #                    the header's row on their line.
 #
-# FLEETDECK_STAND_OPEN=session, for content: the board opens the first session
-# the panel lists, as a sheet over the dimmed board
-# (cmd/fleetdeck-window/standsettings.go, web/js/main.js). The band the window is
-# dragged by has to survive it: the board says what stands in the way of its own
-# top (web/js/standreport.js, topBandReport) and the height it reports must be
-# more than nothing, and the window's own measurement of the band -- its height,
-# and whether a press in the middle of it lands on it -- is held to the same by
-# scripts/standcheck. v0.12.0 reported no band the moment a session opened and
-# could not be moved at all, and no stand had ever opened one (T-079).
+# FLEETDECK_STAND_OPEN=session, for content: the board asks the window to open
+# the first session the panel lists, and the window opens its native session
+# sheet over the dimmed board (cmd/fleetdeck-window/standsettings.go,
+# web/js/main.js, NativeSessionSheet.swift), which says so in the log ("the
+# session surface reports its session sheet"). The band the window is dragged
+# by has to survive it: the board says what stands in the way of its own top
+# (web/js/standreport.js, topBandReport) and the height it reports must be more
+# than nothing, and the window's own measurement of the band with the sheet
+# open -- its height, whether a press in the middle of it lands on it over the
+# scrim, and the sheet below it -- is held to the same by scripts/standcheck.
+# v0.12.0 reported no band the moment a session opened and could not be moved
+# at all, and no stand had ever opened one (T-079).
 #
 # FLEETDECK_STAND_FULLSCREEN=on, for content: the window goes into full screen
 # once its surfaces have loaded, comes out of it after a while, and goes in and
@@ -253,11 +256,11 @@ if [ "$expect" = content ]; then
 	done
 fi
 # opened_sheet: the sheet the stand was told to take the frame with open --
-# session-panel for a session, card-panel for a card's document with its
-# author's session docked (T-091) -- or nothing.
+# session-sheet for a session (the window's native sheet), card-panel for a
+# card's document with its author's session docked (T-091) -- or nothing.
 opened_sheet() {
 	case ",${FLEETDECK_STAND_OPEN:-}," in
-		*,session,*) echo session-panel ;;
+		*,session,*) echo session-sheet ;;
 		*,carddoc-*) echo card-panel ;;
 		*) echo "" ;;
 	esac
@@ -267,14 +270,22 @@ opened_sheet() {
 opens_a_session() {
 	[ -n "$(opened_sheet)" ]
 }
+# sheet_said: the log line that says the sheet is open -- the native session
+# sheet's own report, or the board's word on its top band naming its sheet.
+sheet_said() {
+	case "$(opened_sheet)" in
+		session-sheet) echo 'the session surface reports its session sheet: ' ;;
+		*) echo "the board reports its top band: .*\"sheetOpen\":\[\"$(opened_sheet)\"\]" ;;
+	esac
+}
 # A session opens as a sheet over the dimmed board, and the sheet is what the
-# band is measured against: the gates below run once the board has said it is
+# band is measured against: the gates below run once the sheet has said it is
 # open, not before.
 sheet_open=yes
 if [ "$expect" = content ] && opens_a_session; then
 	sheet_open=no
 	for _ in $(seq 20); do
-		if grep -q "the board reports its top band: .*\"sheetOpen\":\[\"$(opened_sheet)\"\]" "$out/window.log" 2>/dev/null; then
+		if grep -q "$(sheet_said)" "$out/window.log" 2>/dev/null; then
 			sheet_open=yes
 			break
 		fi

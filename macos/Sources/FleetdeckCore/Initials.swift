@@ -43,7 +43,8 @@ private func markFrom(_ name: String, _ alt: Int) -> String {
     return first + String(second).uppercased()
 }
 
-private func fromShort(_ short: String) -> String {
+/// The mark of a session known only by its short id.
+func fromShort(_ short: String) -> String {
     short.isEmpty ? "??" : String(short.prefix(2)).uppercased()
 }
 

@@ -30,9 +30,14 @@ func (f *frame) setMode(m glassMode) {
 }
 
 func (f *frame) layout(g geometry) {
-	C.fd_frame_layout(f.p, fdRect(g.Orchestrator), fdRect(g.Sessions), fdRect(g.Capsules),
+	C.fd_frame_layout(f.p, fdRect(g.Orchestrator), fdRect(g.Sessions), fdRect(g.Capsules), fdRect(g.Sheet),
 		cBool(g.OrchestratorResizable), cBool(g.SessionsResizable))
 }
+
+// sheet is the view the native session sheet goes into; showSheet shows it
+// and the scrim around it, or hides both.
+func (f *frame) sheet() unsafe.Pointer { return C.fd_frame_sheet(f.p) }
+func (f *frame) showSheet(shown bool)  { C.fd_frame_show_sheet(f.p, cBool(shown)) }
 
 func cBool(b bool) C.int {
 	if b {
@@ -270,6 +275,12 @@ type bandProbe struct {
 	// routed from the window, lands on the band, and whether a press on the
 	// sheet's own first row reaches the board.
 	bandWithASheetOpen, sheetBelowTheBandReachesTheBoard bool
+	// The session sheet open: the root's subview order (board, scrim, sheet,
+	// band, a panel, the capsules), where it lies, and where clicks land.
+	sheetOrder                                       [6]int
+	sheetFrame                                       rect
+	sheetBand, sheetCapsule, sheetPanel, sheetItself bool
+	sheetScrimTakesTheBoard, boardBackAfterTheSheet  bool
 	// Counts of drag, zoom, fill, minimize.
 	press       [4]int
 	doubleClick map[string][4]int
@@ -341,6 +352,25 @@ func probeBandForTest(g geometry) bandProbe {
 	formTop := boardInsetTop - 8
 	f.setDragBand(formTop)
 	out.cancelOnTheOpenFormReachesTheBoard = within(g.Board.Left+60, formTop+50, f.board())
+
+	// The native session sheet open over the board: the scrim takes the
+	// board's clicks around it, the sheet its own, and the band, the panels and
+	// the capsules keep theirs. Closed, the board has its clicks back.
+	f.setDragBand(boardInsetTop)
+	sheetView := C.fd_test_add_subview(f.sheet(), fdRect(rect{W: g.Sheet.W, H: g.Sheet.H}))
+	f.showSheet(true)
+	root := C.fd_test_root(f.p)
+	for i, v := range []unsafe.Pointer{f.board(), C.fd_test_scrim(f.p), f.sheet(), band, C.fd_test_panel(f.p, 0), f.capsules()} {
+		out.sheetOrder[i] = int(C.fd_test_subview_index(root, v))
+	}
+	out.sheetFrame = rectOf(C.fd_test_frame_of(f.sheet()))
+	out.sheetBand = fromWindow(boardX, 30, band)
+	out.sheetCapsule = fromWindow(g.Capsules.X+20, g.Capsules.Y+capsuleHeight/2, capsule)
+	out.sheetPanel = within(g.Orchestrator.X+20, g.Orchestrator.Y+20, f.panelContent("orchestrator"))
+	out.sheetItself = within(g.Sheet.X+20, g.Sheet.Y+20, sheetView)
+	out.sheetScrimTakesTheBoard = within(boardX, g.Sheet.Y-20, C.fd_test_scrim(f.p))
+	f.showSheet(false)
+	out.boardBackAfterTheSheet = within(boardX, g.Sheet.Y-20, f.board())
 
 	f.setDragBand(20)
 	out.boardBelowAShortBand = within(boardX, 30, f.board())

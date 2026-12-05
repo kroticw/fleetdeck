@@ -337,6 +337,18 @@ public struct PanelEndpoints: Equatable, Sendable {
     /// POST, {}: a stopped session back with its history.
     public func resume(short: String) -> URL { session(short, "resume") }
 
+    /// GET: the cards the session worked on, read from this fleet's board.
+    public func cards(short: String) -> URL {
+        var c = URLComponents(url: session(short, "cards"), resolvingAgainstBaseURL: false)!
+        if let fleet { c.queryItems = [URLQueryItem(name: "fleet", value: fleet)] }
+        return c.url!
+    }
+
+    /// GET: what a Codex session waits on; POST {token, decision|answers} to
+    /// requests/respond answers one.
+    public func requests(id: String) -> URL { session(id, "requests") }
+    public func respond(id: String) -> URL { session(id, "requests/respond") }
+
     /// GET, no-store, once per terminal socket.
     public var terminalToken: URL { URL(string: "\(origin)/api/terminal-token")! }
     /// PATCH, {"ui.terminal_font_size": n}.

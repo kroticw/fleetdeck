@@ -22,9 +22,19 @@ void fd_frame_set_mode(void *frame, const char *mode);
 
 // The panels' edges carry a strip that drags their width, shown only for a
 // resizable panel; a drag calls fleetdeckResize with the side, the phase (0
-// press, 1 drag, 2 release) and the pointer's x in the window.
-void fd_frame_layout(void *frame, fd_rect orchestrator, fd_rect sessions, fd_rect capsules, int orchestratorResizable,
-                     int sessionsResizable);
+// press, 1 drag, 2 release) and the pointer's x in the window. sheet is where
+// the session sheet lies over the board, shown or not (fd_frame_show_sheet).
+void fd_frame_layout(void *frame, fd_rect orchestrator, fd_rect sessions, fd_rect capsules, fd_rect sheet,
+                     int orchestratorResizable, int sessionsResizable);
+
+// fd_frame_sheet is the view the native session sheet goes into: rounded,
+// above the board and a scrim that dims the board around it, below the drag
+// band, the panels, the capsules and the strips. fd_frame_show_sheet shows
+// both, or hides them (non-zero / 0); hidden, they take no click.
+void *fd_frame_sheet(void *frame);
+void fd_frame_show_sheet(void *frame, int shown);
+// The scrim, for the tests.
+void *fd_test_scrim(void *frame);
 
 // side 0 is the orchestrator panel, 1 the sessions panel.
 void *fd_frame_panel_content(void *frame, int side);

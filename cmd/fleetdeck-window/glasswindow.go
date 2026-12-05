@@ -119,6 +119,13 @@ func newGlassWindow(w WebView, panelURL string, askBoard func(), putUp func(page
 		g.later(effects)
 		return nil, nil
 	})
+	// The session sheet's ✕, and the board opening a sheet of its own (a card,
+	// a document, a review): either way the native session sheet goes. The
+	// argument says which; nothing turns on it.
+	g.bind(sheetBindingName, func(string, json.RawMessage) (any, error) {
+		g.later(g.ctl.sheetClosed())
+		return nil, nil
+	})
 	g.bind("fleetdeckSwitchFleet", func(_ string, args json.RawMessage) (any, error) {
 		var name string
 		if err := json.Unmarshal(args, &name); err != nil {
@@ -418,10 +425,39 @@ func (g *glassWindow) destroySurfaces() {
 	}
 	g.surfaces = map[string]*surface{}
 	g.framed = false
+	g.frame.showSheet(false)
 	// No panel page, no frame (spec 5.5): the panels and the capsules fold
 	// away until the board reports a panel again.
 	g.frame.layout(geometry{})
 	clearCapsules(g.frame.capsules())
+}
+
+// sheetBindingName is how the session sheet's ✕ and the board's own sheets
+// close the native session sheet (web/js/hostroutes.js announceSheet).
+const sheetBindingName = "fleetdeckSheet"
+
+// openSheet puts the native session sheet over the board on short, in place
+// of any sheet open, and gives its terminal the keys.
+func (g *glassWindow) openSheet(short, url, theme string, gen int) {
+	if old := g.surfaces[sheetSurface]; old != nil {
+		old.close()
+	}
+	s := newNativeSheet(g.frame.sheet(), gen, short, theme, hostOnStand)
+	s.calls = newCallQueue(g.answerCalls(sheetSurface, s))
+	g.surfaces[sheetSurface] = s
+	g.frame.showSheet(true)
+	s.load(url)
+	s.focus()
+	g.reportFrame()
+}
+
+func (g *glassWindow) closeSheet() {
+	if s := g.surfaces[sheetSurface]; s != nil {
+		s.close()
+		delete(g.surfaces, sheetSurface)
+	}
+	g.frame.showSheet(false)
+	g.reportFrame()
 }
 
 func (g *glassWindow) send(surface string, msg map[string]any) {

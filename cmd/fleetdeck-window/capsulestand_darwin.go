@@ -80,6 +80,9 @@ func (n *standNatives) reloadBoard()           {}
 func (n *standNatives) setDragBand(float64)    {}
 func (n *standNatives) showToolbar(bool)       {}
 
+func (n *standNatives) openSheet(string, string, string, int) {}
+func (n *standNatives) closeSheet()                           {}
+
 // standFrame is what is on the screen: the window's width as laid out, the
 // panels' widths and inner edges, the row's width and minimum, its capsules,
 // and the last insets the board was sent.

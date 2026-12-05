@@ -33,6 +33,10 @@ func (f *fakeNatives) setDragBand(h float64) {
 	f.calls = append(f.calls, fmt.Sprintf("drag band %v", h))
 }
 func (f *fakeNatives) boardInsets() { f.calls = append(f.calls, "board insets") }
+func (f *fakeNatives) openSheet(short, url, theme string, gen int) {
+	f.calls = append(f.calls, fmt.Sprintf("sheet %s %s %q %d", short, url, theme, gen))
+}
+func (f *fakeNatives) closeSheet() { f.calls = append(f.calls, "close sheet") }
 func (f *fakeNatives) showToolbar(visible bool) {
 	f.calls = append(f.calls, fmt.Sprintf("toolbar %v", visible))
 }
@@ -68,11 +72,13 @@ func TestEffectsRunInTheOrderTheControllerGaveThem(t *testing.T) {
 		reloadBoard{},
 		setDragBand{Height: 40},
 		sendBoardInsets{},
+		openSheet{Short: "abc", URL: "u", Theme: "dark", Gen: 2},
+		closeSheet{},
 	})
 	want := []string{
 		"destroy", "navigate u", "external https://x", "reload sessions", "page <h1>x</h1>", "appearance dark",
 		"geometry", "save", "capsules", "frame opaque", "send board insets", "focus board", "reload board", "drag band 40",
-		"board insets",
+		"board insets", `sheet abc u "dark" 2`, "close sheet",
 	}
 	if !reflect.DeepEqual(f.calls, want) {
 		t.Fatalf("calls = %v", f.calls)

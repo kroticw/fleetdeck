@@ -67,11 +67,17 @@ public struct CardHead: Decodable, Sendable, Equatable {
     public var path: String?
     public var id: String?
     public var title: String?
+    /// The short id of the session working it, and where it stands: what
+    /// tells the session sheet a session's history may have changed.
+    public var session: String?
+    public var stage: String?
 
-    public init(path: String?, id: String?, title: String?) {
+    public init(path: String?, id: String?, title: String?, session: String? = nil, stage: String? = nil) {
         self.path = path
         self.id = id
         self.title = title
+        self.session = session
+        self.stage = stage
     }
 }
 
@@ -121,6 +127,7 @@ public struct Session: Decodable, Sendable, Identifiable, Equatable {
     public var label: String?
     public var state: String?
     public var tempo: String?
+    public var model: String?
     public var cwd: String?
     /// Absent and empty differ: absent means the source never said.
     public var needs: String?
@@ -153,7 +160,7 @@ public struct Session: Decodable, Sendable, Identifiable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case short, sessionId, name, label, state, tempo, cwd, needs, detail, lifecycle, lastState
+        case short, sessionId, name, label, state, tempo, model, cwd, needs, detail, lifecycle, lastState
         case repo, cardPath, cardId, fleets, silentFor, unansweredFor, inCall, context, costUSD
         case dying, waiting, stalled
     }
@@ -166,6 +173,7 @@ public struct Session: Decodable, Sendable, Identifiable, Equatable {
         label = try c.decodeIfPresent(String.self, forKey: .label)
         state = try c.decodeIfPresent(String.self, forKey: .state)
         tempo = try c.decodeIfPresent(String.self, forKey: .tempo)
+        model = try c.decodeIfPresent(String.self, forKey: .model)
         cwd = try c.decodeIfPresent(String.self, forKey: .cwd)
         needs = try c.decodeIfPresent(String.self, forKey: .needs)
         detail = try c.decodeIfPresent(String.self, forKey: .detail)

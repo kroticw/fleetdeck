@@ -121,6 +121,27 @@ final class DragBand: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
+// --- the session sheet's scrim ---------------------------------------------------
+//
+// The board dimmed under an open session sheet, as the page's #sheet-scrim
+// did (web/app.css --sheet-scrim). It takes every click that would have gone
+// to the board, and none of the drag band's, the panels' or the capsules':
+// they are all above it.
+
+@objc(FleetdeckSheetScrim)
+final class SheetScrim: NSView {
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        layer?.backgroundColor = dark ? NSColor(srgbRed: 5 / 255, green: 6 / 255, blue: 8 / 255, alpha: 0.42).cgColor
+            : NSColor(srgbRed: 20 / 255, green: 22 / 255, blue: 28 / 255, alpha: 0.16).cgColor
+    }
+
+    // A press on the dimmed board goes nowhere, as one on the page's scrim did.
+    override func mouseDown(with event: NSEvent) {}
+}
+
 // --- the frame -----------------------------------------------------------------
 
 @MainActor
@@ -134,6 +155,9 @@ final class Frame {
     var rects: [NSRect] = [.zero, .zero]
     let capsules: FrameView
     let strips: [ResizeStrip]
+    /// The session sheet's view and the scrim under it, hidden until a sheet opens.
+    let scrim: SheetScrim
+    let sheet: NSView
     var mode = ""
     /// Whether the board took the navigation delegate.
     let boardObserved: Bool
@@ -173,6 +197,20 @@ final class Frame {
             board.autoresizingMask = [.width, .height]
             root.addSubview(board)
         }
+        // Over the board and under everything else: the scrim dims the board
+        // around the sheet, never the band the window is dragged by, the
+        // panels or the capsules, which all go in above them.
+        scrim = SheetScrim(frame: bounds)
+        scrim.autoresizingMask = [.width, .height]
+        scrim.wantsLayer = true
+        scrim.isHidden = true
+        root.addSubview(scrim)
+        sheet = NSView(frame: .zero)
+        sheet.wantsLayer = true
+        sheet.layer?.cornerRadius = cornerRadius
+        sheet.layer?.masksToBounds = true
+        sheet.isHidden = true
+        root.addSubview(sheet)
         // Right over the board: the panels go in above it (setMode), the capsules
         // and the strips after it. Width follows the window; the height is the
         // page's (setDragBand), none until it says.
@@ -245,8 +283,9 @@ final class Frame {
         }
     }
 
-    func layout(_ orchestrator: NSRect, _ sessions: NSRect, _ capsuleRow: NSRect, resizable: [Bool]) {
+    func layout(_ orchestrator: NSRect, _ sessions: NSRect, _ capsuleRow: NSRect, _ sheetRect: NSRect, resizable: [Bool]) {
         rects = [orchestrator, sessions]
+        sheet.frame = sheetRect
         for side in 0..<2 {
             guard let wrapper = wrappers[side] else { continue }
             wrapper.frame = rects[side]
@@ -261,6 +300,11 @@ final class Frame {
             strips[side].isHidden = !(resizable[side] && r.width > 0)
             strips[side].window?.invalidateCursorRects(for: strips[side])
         }
+    }
+
+    func showSheet(_ shown: Bool) {
+        scrim.isHidden = !shown
+        sheet.isHidden = !shown
     }
 
     func setDragBand(_ height: Double) {
@@ -300,16 +344,34 @@ public func frameSetMode(_ pointer: UnsafeMutableRawPointer, _ mode: UnsafePoint
 
 @_cdecl("fd_frame_layout")
 public func frameLayout(_ pointer: UnsafeMutableRawPointer, _ orchestrator: fd_rect, _ sessions: fd_rect,
-                        _ capsules: fd_rect, _ orchestratorResizable: Int32, _ sessionsResizable: Int32) {
+                        _ capsules: fd_rect, _ sheet: fd_rect, _ orchestratorResizable: Int32, _ sessionsResizable: Int32) {
     nonisolated(unsafe) let pointer = pointer
     // A native panel resized here lays itself out, and what SwiftUI
     // autoreleases would hold it until a run loop turn the caller may not take.
     autoreleasepool {
         MainActor.assumeIsolated {
-            frame(pointer).layout(nsRect(orchestrator), nsRect(sessions), nsRect(capsules),
+            frame(pointer).layout(nsRect(orchestrator), nsRect(sessions), nsRect(capsules), nsRect(sheet),
                                   resizable: [orchestratorResizable != 0, sessionsResizable != 0])
         }
     }
+}
+
+@_cdecl("fd_frame_sheet")
+public func frameSheet(_ pointer: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? {
+    nonisolated(unsafe) let pointer = pointer
+    return mainPointer { frame(pointer).sheet }
+}
+
+@_cdecl("fd_frame_show_sheet")
+public func frameShowSheet(_ pointer: UnsafeMutableRawPointer, _ shown: Int32) {
+    nonisolated(unsafe) let pointer = pointer
+    MainActor.assumeIsolated { frame(pointer).showSheet(shown != 0) }
+}
+
+@_cdecl("fd_test_scrim")
+public func testScrim(_ pointer: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? {
+    nonisolated(unsafe) let pointer = pointer
+    return mainPointer { frame(pointer).scrim }
 }
 
 @_cdecl("fd_frame_panel_content")

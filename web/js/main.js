@@ -23,7 +23,7 @@ import { t, followLanguage } from "./i18n.js";
 import { readHost, callHost } from "./host.js";
 import { regionsFor, layoutReport } from "./surfaces.js";
 import { wireHostActions } from "./hostactions.js";
-import { routesFor } from "./hostroutes.js";
+import { routesFor, announceSheet } from "./hostroutes.js";
 import { mountDomainDialogs } from "./domains.js";
 import { currentTheme, initTheme, setConfiguredLook, setConfiguredTheme } from "./theme.js";
 import { refreshTerminalThemes } from "./liveterminal.js";
@@ -111,9 +111,11 @@ const sessionPanel = document.getElementById("session-panel");
 // openSession closes the card panel before it opens the session.
 //
 // Only where the board is: a side surface hands every card and document to the
-// board through the window, and has neither overlay to open.
+// board through the window, and has neither overlay to open. In the window
+// each says when it opens (announceSheet): the window's own session sheet lies
+// over the board, and goes for it.
 const noOverlay = { open() {}, close() {} };
-const cardPanel = center
+const cardPanel = announceSheet(window, host, center
   ? createCardPanel(document.getElementById("card-panel"), {
       onOpenSession: (short) => showSession(short),
       // Only a document the card does not link: its own open on their tabs.
@@ -136,8 +138,8 @@ const cardPanel = center
         return terminalLinks;
       },
     })
-  : noOverlay;
-const reader = center
+  : noOverlay, "card");
+const reader = announceSheet(window, host, center
   ? createReader(document.getElementById("reader-panel"), {
       onOpenCard: (path) => {
         reader.close();
@@ -145,12 +147,12 @@ const reader = center
         cardPanel.open(path);
       },
     })
-  : noOverlay;
+  : noOverlay, "doc");
 // The review overlay: a third overlay over the same column as the card panel
 // and the reader, so only one of the three may be up at a time. The way back
 // reopens the card it came from; the card's session in it is wired as the
 // card's own.
-const reviewPanel = center
+const reviewPanel = announceSheet(window, host, center
   ? createReviewPanel(document.getElementById("review-panel"), {
       onBack: (path, how) => {
         reviewPanel.close();
@@ -161,7 +163,7 @@ const reviewPanel = center
         return terminalLinks;
       },
     })
-  : noOverlay;
+  : noOverlay, "review");
 
 // Exactly one session panel at a time, and its stop function held here.
 //
@@ -505,8 +507,9 @@ connect();
 // The session that was open when this page was last loaded, reopened once.
 // Nothing above opens or closes a session while the module loads, so the
 // stored value is still the one the previous page left. Only the board shows
-// sessions; a side surface leaves the stored value to it.
-const reopen = regions.has("center") ? takeOpenSession(storage) : "";
+// sessions; a side surface leaves the stored value to it. In the window the
+// session sheet is the window's, and outlives a reload of this page by itself.
+const reopen = regions.has("center") && !host ? takeOpenSession(storage) : "";
 if (reopen) openSession(reopen);
 
 // A stand told to take the frame with a session open (FLEETDECK_STAND_OPEN, and
@@ -514,7 +517,8 @@ if (reopen) openSession(reopen);
 // a snapshot names one and once only. Not the orchestrator's pinned session --
 // in the window that one is a panel of its own and opens no sheet -- because the
 // sheet is the point: over the dimmed board it is what took v0.12.0's drag band
-// down to nothing, and no stand had opened one (T-079).
+// down to nothing, and no stand had opened one (T-079). The window draws the
+// sheet natively now: the board asks it to, as every session the board opens.
 if (center && host?.open?.includes("session")) {
   let opened = false;
   let stop = null;
@@ -523,7 +527,7 @@ if (center && host?.open?.includes("session")) {
     const first = (snap?.sessions ?? []).find((s) => s.short && s.short !== snap.orchestratorSession);
     if (!first) return;
     opened = true;
-    openSession(first.short);
+    routes.openSession(first.short);
     stop?.();
   });
   if (opened) stop();

@@ -6,6 +6,7 @@ package main
 #include "frame_darwin.h"
 #include "nativeorchestrator_darwin.h"
 #include "nativesessions_darwin.h"
+#include "nativesheet_darwin.h"
 #include "surface_darwin.h"
 */
 import "C"
@@ -106,11 +107,30 @@ func newNativeOrchestrator(container unsafe.Pointer, gen int, glass glassMode, o
 	return &surface{p: C.fd_native_orchestrator_create(container, name, cGlass, stand, cOpen), kind: "orchestrator", gen: gen, native: true}
 }
 
+// newNativeSheet makes the native session sheet on short in container (the
+// frame's sheet view), named as surface sheetSurface of generation gen. It
+// loads nothing: load does.
+func newNativeSheet(container unsafe.Pointer, gen int, short, theme string, onStand bool) *surface {
+	name := C.CString(surfaceName(sheetSurface, gen))
+	cShort := C.CString(short)
+	cTheme := C.CString(theme)
+	defer func() {
+		C.free(unsafe.Pointer(name))
+		C.free(unsafe.Pointer(cShort))
+		C.free(unsafe.Pointer(cTheme))
+	}()
+	p := C.fd_native_sheet_create(container, name, cShort, cTheme, cBool(onStand))
+	return &surface{p: p, kind: sheetSurface, gen: gen, native: true}
+}
+
 func (s *surface) load(url string) {
 	s.url = url
 	cURL := C.CString(url)
 	defer C.free(unsafe.Pointer(cURL))
 	switch {
+	case s.native && s.kind == sheetSurface:
+		C.fd_native_sheet_load(s.p, cURL)
+		return
 	case s.native && s.kind == "orchestrator":
 		C.fd_native_orchestrator_load(s.p, cURL)
 		return
@@ -147,8 +167,12 @@ func (s *surface) send(message map[string]any) {
 	}
 	cText := C.CString(string(text))
 	defer C.free(unsafe.Pointer(cText))
-	if s.kind == "orchestrator" {
+	switch s.kind {
+	case "orchestrator":
 		C.fd_native_orchestrator_receive(s.p, cText)
+		return
+	case sheetSurface:
+		C.fd_native_sheet_receive(s.p, cText)
 		return
 	}
 	C.fd_native_sessions_receive(s.p, cText)
@@ -156,6 +180,9 @@ func (s *surface) send(message map[string]any) {
 
 func (s *surface) focus() {
 	switch {
+	case s.native && s.kind == sheetSurface:
+		C.fd_native_sheet_focus(s.p)
+		return
 	case s.native && s.kind == "orchestrator":
 		C.fd_native_orchestrator_focus(s.p)
 		return
@@ -172,6 +199,8 @@ func (s *surface) close() {
 		s.calls.close()
 	}
 	switch {
+	case s.native && s.kind == sheetSurface:
+		C.fd_native_sheet_destroy(s.p)
 	case s.native && s.kind == "orchestrator":
 		C.fd_native_orchestrator_destroy(s.p)
 	case s.native:
@@ -251,6 +280,8 @@ type surfaceProbe struct {
 	liveTerminal liveTerminalProbe
 	// The native orchestrator panel, made and taken down in its panel.
 	orchestrator orchestratorProbe
+	// The native session sheet, made and taken down in the frame's sheet view.
+	sheet sheetProbe
 }
 
 func probeSurfacesForTest() surfaceProbe {
@@ -269,6 +300,7 @@ func probeSurfacesForTest() surfaceProbe {
 	out.eventsSet = surfaceEvents.message != nil && surfaceEvents.navigate != nil
 	surfaceEvents.Unlock()
 	out.orchestrator = probeNativeOrchestratorForTest(f)
+	out.sheet = probeNativeSheetForTest(f)
 
 	const page = "http://127.0.0.1:7777/?fleet=work"
 	s := newSurface(f.board(), f.panelContent("sessions"), "board", 1, page, glassModeGlass, b)

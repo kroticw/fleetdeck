@@ -363,14 +363,105 @@ func TestTheWindowsOwnPageTakesTheSurfacesDown(t *testing.T) {
 	}
 }
 
-func TestOpeningASessionFromASideSurfaceGoesToTheBoardAndFocusesIt(t *testing.T) {
-	got := loadedFrame().open("session", "", "abc12345")
+// A session opens in the window's own sheet over the board, from any surface
+// and from the board too: the board page draws no session sheet in the window.
+func TestOpeningASessionOpensTheNativeSheetOverTheBoard(t *testing.T) {
+	c := loadedFrame()
+	c.theme("dark")
+	got := c.open("session", "", "abc12345")
+	want := []effect{openSheet{Short: "abc12345", URL: "http://127.0.0.1:7777/?fleet=work", Theme: "dark", Gen: 1}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("effects = %#v", got)
+	}
+	// The same session again keeps its terminal and takes the keys back.
+	if got := c.open("session", "", "abc12345"); !reflect.DeepEqual(got, []effect{focusSurface{Surface: sheetSurface}}) {
+		t.Fatalf("the same session again: %#v", got)
+	}
+	// Another session replaces it, under a name of its own.
+	if got := c.open("session", "", "def67890"); len(got) != 1 || got[0].(openSheet).Gen != 2 || got[0].(openSheet).Short != "def67890" {
+		t.Fatalf("another session: %#v", got)
+	}
+	if got := c.open("session", "", ""); len(got) != 0 {
+		t.Fatalf("no session: %#v, want nothing", got)
+	}
+	if got := started().open("session", "", "abc12345"); len(got) != 0 {
+		t.Fatalf("with the frame down: %#v, want nothing", got)
+	}
+}
+
+// A card, a document or a domain opens in the board, and the session sheet
+// over it goes first; with no sheet open there is nothing to close.
+func TestOpeningACardClosesTheSessionSheet(t *testing.T) {
+	c := loadedFrame()
+	c.open("session", "", "abc12345")
+	got := c.open("card", "/b/active/T-1.md", "")
 	want := []effect{
-		sendTo{Surface: "board", Message: map[string]any{"type": "open", "kind": "session", "short": "abc12345"}},
+		closeSheet{},
+		sendTo{Surface: "board", Message: map[string]any{"type": "open", "kind": "card", "path": "/b/active/T-1.md"}},
 		focusSurface{Surface: "board"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("effects = %#v", got)
+	}
+	if got := c.open("doc", "/d/x.md", ""); len(got) != 2 {
+		t.Fatalf("with no sheet open: %#v, want the open and the focus only", got)
+	}
+}
+
+// The sheet's ✕, and the board opening a sheet of its own, close it and give
+// the board the keys; once closed, there is nothing more to close.
+func TestTheSheetsCloseAndTheBoardsOwnSheetCloseIt(t *testing.T) {
+	c := loadedFrame()
+	if got := c.sheetClosed(); len(got) != 0 {
+		t.Fatalf("no sheet open: %#v, want nothing", got)
+	}
+	c.open("session", "", "abc12345")
+	if got, want := c.sheetClosed(), []effect{closeSheet{}, focusSurface{Surface: "board"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("effects = %#v", got)
+	}
+	if got := c.sheetClosed(); len(got) != 0 {
+		t.Fatalf("closed twice: %#v, want nothing", got)
+	}
+	// Closed, the same session opens anew.
+	if got := c.open("session", "", "abc12345"); len(got) != 1 {
+		t.Fatalf("reopened: %#v", got)
+	}
+}
+
+// The sheet is the window's: a reload of the board's page keeps it, and the
+// theme reaches its terminal; a switch of fleet takes it down with the frame.
+func TestTheSheetOutlivesABoardReloadAndNotAFleetSwitch(t *testing.T) {
+	c := loadedFrame()
+	c.open("session", "", "abc12345")
+	for _, e := range c.layout(1, "panel", "work") {
+		if _, ok := e.(closeSheet); ok {
+			t.Fatalf("the board's page reloaded closed the sheet: %#v", e)
+		}
+	}
+	if got := c.theme("light"); !reflect.DeepEqual(got[len(got)-1], sendTo{Surface: sheetSurface, Message: map[string]any{"type": "theme", "choice": "light"}}) {
+		t.Fatalf("theme effects = %#v, want the sheet told last", got)
+	}
+	if got := c.switchFleet("home"); !reflect.DeepEqual(got[0], destroySurfaces{}) {
+		t.Fatalf("switch = %#v", got)
+	}
+	if c.sheet != "" {
+		t.Fatalf("after a fleet switch the sheet is still %q", c.sheet)
+	}
+	for _, e := range c.theme("dark") {
+		if s, ok := e.(sendTo); ok && s.Surface == sheetSurface {
+			t.Fatalf("a closed sheet was told the theme: %#v", e)
+		}
+	}
+}
+
+// The sheet has no page: a page's word under its name is nobody's.
+func TestTheSheetsNameIsNoPagesSurface(t *testing.T) {
+	c := loadedFrame()
+	if _, ok := c.current(surfaceName(sheetSurface, c.generation)); ok {
+		t.Fatal("the sheet's name was taken as a surface shown now")
+	}
+	if got := c.pageLoadedFrom(surfaceName(sheetSurface, c.generation), "panel"); len(got) != 0 {
+		t.Fatalf("effects = %#v, want none", got)
 	}
 }
 
