@@ -17,7 +17,7 @@ func TestTheHostScriptNamesTheSurfaceAndGlassAtVersionOne(t *testing.T) {
 }
 
 func TestTheHostScriptDefinesEveryBindingAsAPromiseOverTheMessageHandler(t *testing.T) {
-	js := hostScript("orchestrator", glassModeOpaque, []string{"fleetdeckOpen", "fleetdeckReload"})
+	js := hostScript("board", glassModeOpaque, []string{"fleetdeckOpen", "fleetdeckReload"})
 	for _, want := range []string{`"fleetdeckOpen"`, `"fleetdeckReload"`, `messageHandlers.fleetdeck.postMessage`, `new Promise`} {
 		if !strings.Contains(js, want) {
 			t.Fatalf("script lacks %s", want)

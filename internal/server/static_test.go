@@ -200,8 +200,6 @@ func TestEmbeddedFSContainsExpectedFiles(t *testing.T) {
 		"js/capsules.js":       true,
 		"js/topband.js":        true,
 		"js/standreport.js":    true,
-		"js/standoverflow.js":  true,
-		"js/standheader.js":    true,
 		"js/standcontrols.js":  true,
 		"vendor/xterm.js":      true,
 		"vendor/xterm.css":     true,

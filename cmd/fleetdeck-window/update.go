@@ -160,17 +160,16 @@ func ownRevision() string {
 	return ""
 }
 
-// progressScript hands one step to the page: one guarded call, its argument
-// JSON -- which, being a JS literal too, needs nothing escaped for the eval.
-// The reason travels beside the step so the page can say why in the reader's
-// own language; the detail is this refusal's particulars, whatever language
-// they are in.
-func progressScript(p supervisor.Progress, reason string) string {
-	arg, _ := json.Marshal(report{Step: p.Step, Reason: reason, Detail: p.Detail})
-	return fmt.Sprintf("window.%s && window.%s(%s)", progressFunction, progressFunction, arg)
+// progressReport is one step of an update as the page and the orchestrator's
+// panel are told it. The reason travels beside the step so they can say why in
+// the reader's own language; the detail is this refusal's particulars,
+// whatever language they are in.
+func progressReport(p supervisor.Progress, reason string) report {
+	return report{Step: p.Step, Reason: reason, Detail: p.Detail}
 }
 
-// reportScript is progressScript for a report the window made itself.
+// reportScript hands one report to the page: one guarded call, its argument
+// JSON -- which, being a JS literal too, needs nothing escaped for the eval.
 func reportScript(r report) string {
 	arg, _ := json.Marshal(r)
 	return fmt.Sprintf("window.%s && window.%s(%s)", progressFunction, progressFunction, arg)

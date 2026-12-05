@@ -172,3 +172,74 @@ public struct StandOverflow: Codable, Equatable, Sendable {
         try c.encode(unfold, forKey: .unfold)
     }
 }
+
+// --- the orchestrator panel -----------------------------------------------------------
+
+/// The edges down the orchestrator's terminal, as terminalScrollReport in
+/// web/js/standreport.js said them of xterm: viewportScrollbarWidth is what a
+/// bar takes from the terminal's width (SwiftTerm's scroller in the legacy
+/// style, shown), ownBarOpacity how visible the overlay knob is. No report
+/// field: the window logs it as "scrolling", and the stand waits for both at 0.
+public struct StandTerminalScroll: Codable, Equatable, Sendable {
+    public var surface = "orchestrator"
+    public var viewportScrollbarWidth: Int
+    public var ownBarOpacity: Double
+
+    public init(barWidth: CGFloat, knobOpacity: CGFloat) {
+        viewportScrollbarWidth = max(0, Int(barWidth.rounded()))
+        ownBarOpacity = tenth(knobOpacity)
+    }
+}
+
+/// The update panel over the orchestrator's terminal, as updatePanelReport in
+/// web/js/update.js: its words, button and problem mark, whether it is shown,
+/// where it lies from the panel's top left against the terminal's top and the
+/// panel's width, and whether its words run past its box.
+public struct StandUpdatePanel: Codable, Equatable, Sendable {
+    public struct Box: Codable, Equatable, Sendable {
+        public var top, left, right, bottom: Double
+    }
+
+    public var report = "update"
+    public var text: String
+    public var button: Bool
+    public var problem: Bool
+    public var shown: Bool
+    public var box: Box?
+    public var termTop: Double?
+    public var pageWidth: Double
+    public var clipped: Bool
+
+    /// box and words are in the panel's coordinates, top left origin; nil
+    /// when not laid out.
+    public init(text: String, button: Bool, problem: Bool, shown: Bool, box: CGRect?, words: CGRect?,
+                termTop: CGFloat?, pageWidth: CGFloat) {
+        self.text = text
+        self.button = button
+        self.problem = problem
+        self.shown = shown
+        self.box = box.map { Box(top: tenth($0.minY), left: tenth($0.minX), right: tenth($0.maxX), bottom: tenth($0.maxY)) }
+        self.termTop = termTop.map(tenth)
+        self.pageWidth = tenth(pageWidth)
+        if let box, let words {
+            clipped = words.minX < box.minX - standSlack || words.maxX > box.maxX + standSlack
+                || words.minY < box.minY - standSlack || words.maxY > box.maxY + standSlack
+        } else {
+            clipped = false
+        }
+    }
+
+    // termTop and box are written as null when absent, as the page wrote them.
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(report, forKey: .report)
+        try c.encode(text, forKey: .text)
+        try c.encode(button, forKey: .button)
+        try c.encode(problem, forKey: .problem)
+        try c.encode(shown, forKey: .shown)
+        try c.encode(box, forKey: .box)
+        try c.encode(termTop, forKey: .termTop)
+        try c.encode(pageWidth, forKey: .pageWidth)
+        try c.encode(clipped, forKey: .clipped)
+    }
+}

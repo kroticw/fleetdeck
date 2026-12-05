@@ -2,29 +2,19 @@
 
 package main
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
-func TestTheBuildMarkFollowsTheBrandIntoTheOrchestratorSurface(t *testing.T) {
+func TestOnlyTheBoardIsGivenTheNoticeScript(t *testing.T) {
 	if noticeScriptFor("board") != noticeScript {
 		t.Fatal("the board keeps the notice as it is")
 	}
-	orchestrator := noticeScriptFor("orchestrator")
-	for _, want := range []string{".build-rev::before", noticeBindingName, noticeRepaintFunction} {
-		if !strings.Contains(orchestrator, want) {
-			t.Fatalf("the orchestrator surface's script lacks %s:\n%s", want, orchestrator)
+	for _, side := range sideSurfaces {
+		if noticeScriptFor(side) != "" {
+			t.Fatalf("the %s panel is native: it has no page to mark", side)
 		}
 	}
-	if strings.Contains(orchestrator, noticeShownBindingName) || strings.Contains(orchestrator, replaceBindingName) {
-		t.Fatal("the orchestrator surface paints the mark only; the notice box and its button stay the board's")
-	}
-}
-
-func TestTheOrchestratorSurfaceIsGivenTheBuildMarkScript(t *testing.T) {
 	b := newBridge()
-	if got := len(surfaceScripts("orchestrator", "http://127.0.0.1:7777/", glassModeGlass, b)); got != 3 {
-		t.Fatalf("orchestrator scripts = %d, want the host, page load and build mark scripts", got)
+	if got := len(surfaceScripts("board", "http://127.0.0.1:7777/", glassModeGlass, b)); got != 3 {
+		t.Fatalf("board scripts = %d, want the host, page load and notice scripts", got)
 	}
 }

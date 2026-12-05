@@ -60,7 +60,7 @@ func TestTheCanonicalBundleIsTheOneTheWindowWasToldAfterAHandover(t *testing.T) 
 }
 
 func TestProgressReachesThePageAsOneCallWithItsTextQuoted(t *testing.T) {
-	script := progressScript(supervisor.Progress{Step: "failed", Detail: `a "quoted" </script> detail`}, "")
+	script := reportScript(progressReport(supervisor.Progress{Step: "failed", Detail: `a "quoted" </script> detail`}, ""))
 	prefix := "window." + progressFunction + " && window." + progressFunction + "("
 	if !strings.HasPrefix(script, prefix) || !strings.HasSuffix(script, ")") {
 		t.Fatalf("script %q is not one guarded call", script)

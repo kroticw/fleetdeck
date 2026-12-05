@@ -26,7 +26,7 @@ var hostStandOpen string
 
 func hostScript(surface string, glass glassMode, bindings []string) string {
 	switch surface {
-	case "board", "orchestrator":
+	case "board":
 	default:
 		panic(fmt.Sprintf("hostScript: unknown surface %q", surface))
 	}

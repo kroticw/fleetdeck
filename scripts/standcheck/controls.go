@@ -6,11 +6,14 @@ import (
 	"strings"
 )
 
-// The capsules the pages draw in the window's material (T-070): the
-// orchestrator island's head and the new card form, and the panels that float
-// over content, the new card form itself and the fleet menu's list. Each surface
+// The capsules the pages draw in the window's material (T-070): the new card
+// form's, and the panels that float over content, the form itself. Each page
 // reports them (web/js/standcontrols.js) as it lays out; the last report is what
-// the frame shows.
+// the frame shows. The orchestrator's panel was a page with capsules of its own
+// (its head's pencil, its fold, the update panel); it is native now, its
+// controls AppKit's drawn in the window's appearance, which none of the CSS
+// material checks below applies to, so it is not asked for a report. One it
+// still sends is held like any other.
 const (
 	orchestratorControlsPrefix = "fleetdeck-window: the orchestrator surface reports its controls: "
 	boardControlsPrefix        = "fleetdeck-window: the board reports its controls: "
@@ -54,20 +57,14 @@ var floatingPanels = map[string]bool{"newCard": true, "fleetList": true, "update
 // it. They are still held to being solid with no glass.
 var accents = map[string]bool{"newCardCreate": true}
 
-// islandHead is what the orchestrator island's head always shows unfolded.
-// The fleet's menu is the window's bar's now, a system menu (T-226).
-var islandHead = []string{"editPencil"}
-
 // opened is what each thing a stand opens has to report, by surface.
 var opened = map[string]struct {
 	surface string
 	names   []string
 }{
 	"newcard": {"board", []string{"newCard", "newCardTitle", "newCardZone", "newCardCreate", "newCardClose"}},
-	// The update panel over the orchestrator's terminal (updatecontrol.go).
-	"check-checking": {"orchestrator", []string{"updatePanel"}},
-	"check-latest":   {"orchestrator", []string{"updatePanel"}},
-	"check-failed":   {"orchestrator", []string{"updatePanel"}},
+	// The update panel over the orchestrator's terminal is the native panel's:
+	// updatecontrol.go holds it.
 }
 
 // openList is FLEETDECK_STAND_OPEN as the window reads it: names, comma-separated.
@@ -130,9 +127,6 @@ func controlsCheck(log string, open []string) []string {
 		return problems
 	}
 	required := map[string][]string{}
-	if !orchestratorFolded(*frame) {
-		required["orchestrator"] = append(required["orchestrator"], islandHead...)
-	}
 	for _, name := range open {
 		if o, ok := opened[name]; ok {
 			required[o.surface] = append(required[o.surface], o.names...)
@@ -141,7 +135,9 @@ func controlsCheck(log string, open []string) []string {
 	for _, surface := range []string{"orchestrator", "board"} {
 		r, ok := reports[surface]
 		if !ok {
-			problems = append(problems, fmt.Sprintf("no controls report from the %s: its capsules were never measured", surface))
+			if surface == "board" {
+				problems = append(problems, fmt.Sprintf("no controls report from the %s: its capsules were never measured", surface))
+			}
 			continue
 		}
 		if r.Glass != frame.Glass {

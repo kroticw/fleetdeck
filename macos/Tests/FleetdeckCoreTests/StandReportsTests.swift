@@ -66,3 +66,27 @@ private func json(_ value: some Encodable) throws -> [String: Any] {
     #expect(none["unfold"] is NSNull)
     #expect((none["shown"] as? [String]) == [])
 }
+
+@Test func theTerminalAtRestSaysNeitherBar() throws {
+    let rest = try json(StandTerminalScroll(barWidth: 0, knobOpacity: 0))
+    #expect(rest["report"] == nil, "logged as scrolling, which the stand greps")
+    #expect(rest["surface"] as? String == "orchestrator")
+    #expect(rest["viewportScrollbarWidth"] as? Int == 0)
+    #expect(rest["ownBarOpacity"] as? Double == 0)
+    #expect(StandTerminalScroll(barWidth: 15.4, knobOpacity: 0.55).viewportScrollbarWidth == 15)
+}
+
+@Test func theUpdatePanelSaysWhereItLiesAndWhetherItsWordsFit() throws {
+    let box = CGRect(x: 8, y: 150, width: 297, height: 60)
+    let fits = StandUpdatePanel(text: "x", button: false, problem: true, shown: true, box: box,
+                                words: CGRect(x: 18, y: 160, width: 270, height: 32), termTop: 140, pageWidth: 313)
+    #expect(fits.box == .init(top: 150, left: 8, right: 305, bottom: 210))
+    #expect(!fits.clipped)
+    let past = StandUpdatePanel(text: "x", button: false, problem: true, shown: true, box: box,
+                                words: CGRect(x: 18, y: 160, width: 300, height: 32), termTop: 140, pageWidth: 313)
+    #expect(past.clipped)
+    let none = try json(StandUpdatePanel(text: "", button: false, problem: false, shown: false, box: nil, words: nil, termTop: nil, pageWidth: 313))
+    #expect(none["report"] as? String == "update")
+    #expect(none["box"] is NSNull)
+    #expect(none["termTop"] is NSNull)
+}

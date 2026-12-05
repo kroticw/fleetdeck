@@ -107,6 +107,18 @@ func newGlassWindow(w WebView, panelURL string, askBoard func(), putUp func(page
 		g.later(g.ctl.open(open.Kind, open.Path, open.Short))
 		return nil, nil
 	})
+	// The orchestrator panel's wizard button: the address goes where a link to
+	// it from a surface's page went (navigationDecision), the panel's other
+	// pages into the board with the frame taken down.
+	g.bridge.handle(navigateBindingName, func(surface string, args json.RawMessage) (any, error) {
+		var target string
+		if err := json.Unmarshal(args, &target); err != nil {
+			return nil, err
+		}
+		_, effects := g.ctl.navigateFrom(surface, target, true)
+		g.later(effects)
+		return nil, nil
+	})
 	g.bind("fleetdeckSwitchFleet", func(_ string, args json.RawMessage) (any, error) {
 		var name string
 		if err := json.Unmarshal(args, &name); err != nil {
@@ -170,7 +182,7 @@ func (g *glassWindow) bindForBoard(name string) {
 }
 
 // share puts a binding the board already has into the registry, for the
-// surfaces: the update button lives in the orchestrator's surface.
+// surfaces: the update button lives in the orchestrator's panel.
 func (g *glassWindow) share(name string, f func() (any, error)) {
 	g.bridge.handle(name, func(string, json.RawMessage) (any, error) { return f() })
 }
@@ -215,6 +227,20 @@ func (g *glassWindow) surfaceMessage(surface, message, origin string, mainFrame 
 // settles its promise in that same web view, if it is still the one shown.
 func (g *glassWindow) answerCalls(kind string, s *surface) func(message string) {
 	return func(message string) {
+		// A native panel has no page to settle a promise in: an answer goes
+		// back to it as a message, and a call with none goes unanswered.
+		if s.native {
+			reply := answerNativeCall(g.bridge, surfaceName(kind, s.gen), message)
+			if reply == nil {
+				return
+			}
+			g.w.Dispatch(func() {
+				if replyGoesTo(g.surfaces, kind, s) {
+					s.send(reply)
+				}
+			})
+			return
+		}
 		// Under the surface's name, so a binding tells its generation
 		// (pageLoaded).
 		reply := answerSurfaceCall(g.bridge, surfaceName(kind, s.gen), message)
@@ -367,13 +393,17 @@ func (g *glassWindow) createSurface(kind, url string, glass glassMode, gen int) 
 	if old := g.surfaces[kind]; old != nil {
 		old.close()
 	}
+	// Both side panels are drawn natively (nativesessions_darwin.h,
+	// nativeorchestrator_darwin.h); the board is the one page left.
 	var s *surface
 	if kind == "sessions" {
-		// The sessions panel is drawn natively (nativesessions_darwin.h); the
-		// orchestrator's terminal stays a page.
 		s = newNativeSessions(g.frame.panelContent(kind), gen, glass, hostOnStand)
 	} else {
-		s = newSurface(g.frame.board(), g.frame.panelContent(kind), kind, gen, g.panelURL, glass, g.bridge)
+		open := ""
+		if hostOnStand {
+			open = hostStandOpen
+		}
+		s = newNativeOrchestrator(g.frame.panelContent(kind), gen, glass, hostOnStand, open)
 	}
 	s.calls = newCallQueue(g.answerCalls(kind, s))
 	g.surfaces[kind] = s
@@ -495,9 +525,21 @@ func drawCapsuleRow(f *frame, model json.RawMessage, mode glassMode, ctl *contro
 	run(ctl.capsuleRow(drawCapsules(f.capsules(), m, mode)))
 }
 
-// broadcast is the board's web view with Eval reaching the surfaces too: the
-// update's reports go to every page, since the update button lives in the
-// orchestrator's surface.
+// tellUpdate hands one of the update's reports, from any goroutine, to the
+// board's page, whose bar offers a version found, and to the orchestrator's
+// native panel, where the update button lives.
+func (g *glassWindow) tellUpdate(r report) {
+	g.w.Dispatch(func() {
+		g.view().Eval(reportScript(r))
+		for _, s := range g.surfaces {
+			if s.native && s.kind == "orchestrator" {
+				s.send(map[string]any{"type": "updateProgress", "step": r.Step, "reason": r.Reason, "detail": r.Detail})
+			}
+		}
+	})
+}
+
+// broadcast is the board's web view with Eval reaching the surfaces' pages too.
 type broadcast struct {
 	WebView
 	g *glassWindow

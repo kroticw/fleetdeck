@@ -92,6 +92,12 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
     private var sizeNoteAtLimit = false
     private var heldUntil = ContinuousClock.now
 
+    /// How the application asked for mouse reports, followed through every
+    /// stream into this view, as SwiftTerm's own state is.
+    private var mouseEncoding = MouseEncodingTracker()
+    private var wheel = WheelFollower()
+    private var wheelMonitor: Any?
+
     private let noticeLabel = OverlayLabel()
     private let sizeLabel = OverlayLabel()
     private let underline = PassThroughView()
@@ -205,7 +211,7 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
         }
         // The pane's own size, because attaching sets the session's for everyone.
         let geometry = fitted() ?? Geometry(cols: 80, rows: 24)
-        let task = URLSession.shared.webSocketTask(with: endpoints.pty(short: short, geometry: geometry))
+        let task = SocketCloses.session.webSocketTask(with: endpoints.pty(short: short, geometry: geometry))
         task.maximumMessageSize = TerminalProtocol.maxMessageBytes
         socket = task
         gate = ResizeGate(attachedAt: geometry)
@@ -219,6 +225,7 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
                 case .data(let data):
                     // Appended, never redrawn: the session's own output, in order.
                     let bytes = ArraySlice([UInt8](data))
+                    mouseEncoding.feed(bytes)
                     bytesSeen?(bytes)
                     terminal.feed(byteArray: bytes)
                 case .string(let text):
@@ -229,8 +236,13 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
             }
         } catch {
             guard socket === task else { return }
-            let reason = task.closeReason.map { String(decoding: $0, as: UTF8.self) } ?? ""
-            closed(code: task.closeCode.rawValue, reason: reason)
+            // The code the panel closed with, as the delegate heard it: after a
+            // receive error task.closeCode may still be "invalid", which would
+            // read a final 4000, 4001 or 4404 as a lost connection.
+            let heard = await SocketCloses.shared.code(of: task)
+            guard socket === task else { return }
+            let reason = heard.reason.map { String(decoding: $0, as: UTF8.self) } ?? ""
+            closed(code: heard.code, reason: reason)
         }
     }
 
@@ -535,6 +547,53 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
         openCard?(found.path)
     }
 
+    // --- the wheel ----------------------------------------------------------------------
+
+    /// The wheel is taken before SwiftTerm sees it while this view is in a
+    /// window: SwiftTerm's scrollWheel cannot be overridden from here, and it
+    /// sends one report per wheel notch however far the notch asks to go.
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            if let wheelMonitor { NSEvent.removeMonitor(wheelMonitor) }
+            wheelMonitor = nil
+        } else if wheelMonitor == nil {
+            wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                let taken = MainActor.assumeIsolated { self?.followWheel(event) ?? false }
+                return taken ? nil : event
+            }
+        }
+    }
+
+    /// A wheel event over the terminal of an application that tracks the
+    /// mouse, as single-line reports (WheelFollower); true when it was taken.
+    /// Shift held, and an application that does not track the mouse, are
+    /// SwiftTerm's own: it scrolls its scrollback.
+    private func followWheel(_ event: NSEvent) -> Bool {
+        guard event.window === window, event.scrollingDeltaY != 0, !terminal.isHiddenOrHasHiddenAncestor else { return false }
+        let point = terminal.convert(event.locationInWindow, from: nil)
+        guard terminal.bounds.contains(point) else { return false }
+        guard !event.modifierFlags.contains(.shift), let cell = cell(),
+              let screen = terminal.terminalContentSnapshot(region: .viewport), screen.inputState.mouseMode != .off else {
+            wheel = WheelFollower()
+            return false
+        }
+        let size = terminal.terminalDimensions
+        // AppKit has put the system's scroll direction into scrollingDeltaY,
+        // up positive; the follower counts down positive, as a browser does.
+        let lines = wheel.take(delta: -Double(event.scrollingDeltaY), mode: event.hasPreciseScrollingDeltas ? .pixel : .line,
+                               cellHeight: cell.height, rows: size.rows)
+        let down = terminal.bounds.height - point.y
+        let flags = event.modifierFlags
+        let report = WheelReport.bytes(up: lines < 0, col: min(max(0, Int(point.x / cell.width)), size.cols - 1),
+                                       row: min(max(0, Int(down / cell.height)), size.rows - 1),
+                                       pixelX: Int(point.x), pixelY: Int(down),
+                                       meta: flags.contains(.option), control: flags.contains(.control),
+                                       encoding: mouseEncoding.encoding)
+        for _ in 0..<abs(lines) { sendBytes(report[...]) }
+        return true
+    }
+
     // --- TerminalViewDelegate -----------------------------------------------------------
 
     public func send(source: TerminalView, data: ArraySlice<UInt8>) { sendBytes(data) }
@@ -602,5 +661,35 @@ private final class PassThroughView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         color.setFill()
         bounds.fill()
+    }
+}
+
+/// The code and reason each terminal socket was closed with, as the
+/// session's delegate hears them (URLSessionWebSocketDelegate didCloseWith).
+final class SocketCloses: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
+    static let shared = SocketCloses()
+    /// The terminals' session: one for the process, never invalidated.
+    static let session = URLSession(configuration: .default, delegate: shared, delegateQueue: nil)
+
+    private let lock = NSLock()
+    // shortcut: a socket the panel closed itself may be heard and never asked
+    // after, a few bytes each; clear them in closeSocket if terminals ever churn.
+    private var heard: [Int: (code: Int, reason: Data?)] = [:]
+
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
+                    didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
+        lock.withLock { heard[webSocketTask.taskIdentifier] = (closeCode.rawValue, reason) }
+    }
+
+    /// What the delegate heard of task's close, waited for a moment after the
+    /// receive that failed: the two arrive in either order. With nothing heard
+    /// it is what the task says, "invalid" for a connection that just went.
+    func code(of task: URLSessionWebSocketTask) async -> (code: Int, reason: Data?) {
+        let id = task.taskIdentifier
+        for _ in 0..<25 {
+            if let found = lock.withLock({ heard.removeValue(forKey: id) }) { return found }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return (task.closeCode.rawValue, task.closeReason)
     }
 }

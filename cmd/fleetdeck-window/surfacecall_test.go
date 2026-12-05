@@ -63,3 +63,25 @@ func TestAMessageForThePageIsHandedToItsHost(t *testing.T) {
 		t.Fatalf("the message is not JSON: %v", err)
 	}
 }
+
+// A native panel has no promise to settle: a call with an answer is answered
+// with a reply message naming the call, and one with nothing to say is not
+// answered at all.
+func TestANativePanelIsRepliedToOnlyWhenThereIsAnAnswer(t *testing.T) {
+	b := newBridge()
+	b.handle("known", func(string, json.RawMessage) (any, error) { return report{Step: "available", Detail: "v1"}, nil })
+	b.handle("quiet", func(string, json.RawMessage) (any, error) { return nil, nil })
+	got := answerNativeCall(b, "orchestrator@1", `{"id":3,"name":"known","args":null}`)
+	if got["type"] != "reply" || got["id"] != int64(3) || got["ok"] != true || got["value"] != (report{Step: "available", Detail: "v1"}) {
+		t.Fatalf("the answer = %v", got)
+	}
+	if got := answerNativeCall(b, "orchestrator@1", `{"id":4,"name":"quiet","args":null}`); got != nil {
+		t.Fatalf("a call with nothing to say was answered: %v", got)
+	}
+	if got := answerNativeCall(b, "orchestrator@1", `{"id":5,"name":"nobody","args":null}`); got["ok"] != false || got["error"] == "" {
+		t.Fatalf("an unknown binding = %v, want a refusal", got)
+	}
+	if got := answerNativeCall(b, "orchestrator@1", `not a call`); got != nil {
+		t.Fatalf("a message that is no call was answered: %v", got)
+	}
+}

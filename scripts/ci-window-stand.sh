@@ -234,15 +234,17 @@ if [ "$expect" = content ]; then
 	done
 fi
 # terminal_at_rest: the orchestrator surface's last report says neither bar down
-# its terminal is in sight -- no native bar under xterm's viewport, and xterm's
-# own bar faded out (web/js/standreport.js). It sets native and own.
+# its terminal is in sight -- no scroller taking room beside the terminal, and
+# the overlay knob faded out. The native panel measures SwiftTerm's scroller and
+# knob (NativeOrchestrator.swift); the page measured xterm's (web/js/standreport.js).
+# It sets native and own.
 terminal_at_rest() {
 	terminal=$(grep 'the orchestrator surface reports its scrolling' "$out/window.log" | grep 'viewportScrollbarWidth' | tail -n 1)
 	native=$(printf '%s\n' "$terminal" | sed -n 's/.*"viewportScrollbarWidth":\([0-9]*\).*/\1/p')
 	own=$(printf '%s\n' "$terminal" | sed -n 's/.*"ownBarOpacity":\([0-9.]*\).*/\1/p')
 	[ "$native" = 0 ] && [ "$own" = 0 ]
 }
-# For content the screenshot is of the terminal at rest: xterm's bar shows while
+# For content the screenshot is of the terminal at rest: the knob shows while
 # the terminal writes its first screen and fades after.
 if [ "$expect" = content ]; then
 	for _ in $(seq 15); do
@@ -421,11 +423,11 @@ if [ "$expect" = content ]; then
 	if [ -z "$width" ] || [ "$width" -gt 8 ]; then
 		scrollbar=no
 	fi
-	# And down the orchestrator's terminal, at rest: no native bar under xterm's
-	# viewport, and xterm's own bar out of sight.
+	# And down the orchestrator's terminal, at rest: no bar taking room beside it,
+	# and the overlay knob out of sight.
 	rest=yes
 	terminal_at_rest || rest=no
-	echo "--- the orchestrator's terminal at rest: native bar ${native:-not reported} px, xterm's own bar opacity ${own:-not reported}"
+	echo "--- the orchestrator's terminal at rest: bar ${native:-not reported} px, overlay knob opacity ${own:-not reported}"
 	if [ "$rest" = no ]; then
 		scrollbar=no
 	fi

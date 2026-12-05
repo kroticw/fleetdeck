@@ -22,11 +22,17 @@ public struct Snapshot: Decodable, Sendable, Equatable {
     /// or empty to follow the theme).
     public var accent: String?
     public var terminalBackground: String?
+    /// The pinned orchestrator's working order: where it belongs, and whether
+    /// it is not on disk or is a file fleetdeck did not write (never both).
+    public var orchestratorBriefPath: String?
+    public var orchestratorBriefMissing: Bool
+    public var orchestratorBriefForeign: Bool
 
     enum CodingKeys: String, CodingKey {
         case sessions, cards, starting, domains, orchestratorSession, fleet, fleets
         case daemonError, jobsError, language, theme, glass
         case terminalFontSize, accent, terminalBackground
+        case orchestratorBriefPath, orchestratorBriefMissing, orchestratorBriefForeign
     }
 
     public init(from decoder: Decoder) throws {
@@ -47,6 +53,9 @@ public struct Snapshot: Decodable, Sendable, Equatable {
         terminalFontSize = try c.decodeIfPresent(Int.self, forKey: .terminalFontSize) ?? 0
         accent = try c.decodeIfPresent(String.self, forKey: .accent)
         terminalBackground = try c.decodeIfPresent(String.self, forKey: .terminalBackground)
+        orchestratorBriefPath = try c.decodeIfPresent(String.self, forKey: .orchestratorBriefPath)
+        orchestratorBriefMissing = try c.decodeIfPresent(Bool.self, forKey: .orchestratorBriefMissing) ?? false
+        orchestratorBriefForeign = try c.decodeIfPresent(Bool.self, forKey: .orchestratorBriefForeign) ?? false
     }
 
     public static func decode(_ data: Data) throws -> Snapshot {

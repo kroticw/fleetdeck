@@ -55,6 +55,29 @@ func answerSurfaceCall(b *bridge, surface, message string) string {
 	return replyScript(call.ID, value, err)
 }
 
+// navigateBindingName is the native orchestrator panel's way to an address,
+// its wizard button: what a link in a surface's page did (navigationDecision).
+const navigateBindingName = "fleetdeckNavigate"
+
+// answerNativeCall runs the binding call in message for a native panel, and
+// answers with the "reply" message the panel takes in place of a settled
+// promise: nil for a message that is no call, and for a call with nothing to
+// say, which most of a panel's calls are.
+func answerNativeCall(b *bridge, surface, message string) map[string]any {
+	call, err := parseSurfaceCall(message)
+	if err != nil {
+		return nil
+	}
+	value, err := b.call(surface, call.Name, call.Args)
+	switch {
+	case err != nil:
+		return map[string]any{"type": "reply", "id": call.ID, "ok": false, "error": err.Error()}
+	case value == nil:
+		return nil
+	}
+	return map[string]any{"type": "reply", "id": call.ID, "ok": true, "value": value}
+}
+
 // receiveScript hands the window's message to the page (web/js/host.js).
 func receiveScript(message map[string]any) string {
 	text, _ := json.Marshal(message)

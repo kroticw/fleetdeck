@@ -4,6 +4,7 @@ package main
 #cgo LDFLAGS: -framework Cocoa -framework WebKit -framework SwiftUI
 #include <stdlib.h>
 #include "frame_darwin.h"
+#include "nativeorchestrator_darwin.h"
 #include "nativesessions_darwin.h"
 #include "surface_darwin.h"
 */
@@ -15,9 +16,10 @@ import (
 	"unsafe"
 )
 
-// surface is the web view of a side surface -- the orchestrator's column or
-// the sessions column -- inside its glass panel (surface_darwin.c). Every
-// method is AppKit and runs on the main thread.
+// surface is a side surface -- the orchestrator's column or the sessions
+// column -- inside its glass panel: a web view (surface_darwin.c), or a panel
+// the Swift layer draws natively. Every method is AppKit and runs on the main
+// thread.
 type surface struct {
 	p    unsafe.Pointer
 	kind string
@@ -27,9 +29,10 @@ type surface struct {
 	// calls is the page's binding calls, answered in order (callQueue); nil
 	// until glasswindow.go gives the surface one.
 	calls *callQueue
-	// native is the sessions panel drawn by the Swift layer instead of a web
-	// view (nativesessions_darwin.h): it reads the panel itself, and its calls
-	// are fired and forgotten, so it has no page to evaluate replies in.
+	// native is a panel drawn by the Swift layer instead of a web view, by
+	// kind (nativesessions_darwin.h, nativeorchestrator_darwin.h): it reads the
+	// panel itself and has no page to evaluate anything in; a call with an
+	// answer is answered with a "reply" message (glasswindow.go answerCalls).
 	native bool
 }
 
@@ -83,11 +86,35 @@ func newNativeSessions(container unsafe.Pointer, gen int, glass glassMode, onSta
 	return &surface{p: C.fd_native_sessions_create(container, name, cGlass, stand), kind: "sessions", gen: gen, native: true}
 }
 
+// newNativeOrchestrator makes the native orchestrator panel in container,
+// named as the orchestrator surface of generation gen. It loads nothing: load
+// does. On a stand it reports what the orchestrator page reported there, and
+// holds its update panel in the state standOpen names (check-*), if any.
+func newNativeOrchestrator(container unsafe.Pointer, gen int, glass glassMode, onStand bool, standOpen string) *surface {
+	name := C.CString(surfaceName("orchestrator", gen))
+	cGlass := C.CString(string(glass))
+	cOpen := C.CString(standOpen)
+	defer func() {
+		C.free(unsafe.Pointer(name))
+		C.free(unsafe.Pointer(cGlass))
+		C.free(unsafe.Pointer(cOpen))
+	}()
+	stand := C.int(0)
+	if onStand {
+		stand = 1
+	}
+	return &surface{p: C.fd_native_orchestrator_create(container, name, cGlass, stand, cOpen), kind: "orchestrator", gen: gen, native: true}
+}
+
 func (s *surface) load(url string) {
 	s.url = url
 	cURL := C.CString(url)
 	defer C.free(unsafe.Pointer(cURL))
-	if s.native {
+	switch {
+	case s.native && s.kind == "orchestrator":
+		C.fd_native_orchestrator_load(s.p, cURL)
+		return
+	case s.native:
 		C.fd_native_sessions_load(s.p, cURL)
 		return
 	}
@@ -120,11 +147,19 @@ func (s *surface) send(message map[string]any) {
 	}
 	cText := C.CString(string(text))
 	defer C.free(unsafe.Pointer(cText))
+	if s.kind == "orchestrator" {
+		C.fd_native_orchestrator_receive(s.p, cText)
+		return
+	}
 	C.fd_native_sessions_receive(s.p, cText)
 }
 
 func (s *surface) focus() {
-	if s.native {
+	switch {
+	case s.native && s.kind == "orchestrator":
+		C.fd_native_orchestrator_focus(s.p)
+		return
+	case s.native:
 		C.fd_native_sessions_focus(s.p)
 		return
 	}
@@ -136,9 +171,12 @@ func (s *surface) close() {
 	if s.calls != nil {
 		s.calls.close()
 	}
-	if s.native {
+	switch {
+	case s.native && s.kind == "orchestrator":
+		C.fd_native_orchestrator_destroy(s.p)
+	case s.native:
 		C.fd_native_sessions_destroy(s.p)
-	} else {
+	default:
 		C.fd_surface_destroy(s.p)
 	}
 	s.p = nil
@@ -211,6 +249,8 @@ type surfaceProbe struct {
 
 	// The native live terminal, made and taken down in the orchestrator's panel.
 	liveTerminal liveTerminalProbe
+	// The native orchestrator panel, made and taken down in its panel.
+	orchestrator orchestratorProbe
 }
 
 func probeSurfacesForTest() surfaceProbe {
@@ -228,9 +268,10 @@ func probeSurfacesForTest() surfaceProbe {
 	surfaceEvents.Lock()
 	out.eventsSet = surfaceEvents.message != nil && surfaceEvents.navigate != nil
 	surfaceEvents.Unlock()
+	out.orchestrator = probeNativeOrchestratorForTest(f)
 
 	const page = "http://127.0.0.1:7777/?fleet=work"
-	s := newSurface(f.board(), f.panelContent("sessions"), "orchestrator", 1, page, glassModeGlass, b)
+	s := newSurface(f.board(), f.panelContent("sessions"), "board", 1, page, glassModeGlass, b)
 	webview := C.fd_test_surface_webview(s.p)
 	out.drawsBackground = C.fd_test_draws_background(webview) != 0
 	out.reportsNavigation = C.fd_test_reports_navigation(s.p) != 0
@@ -256,8 +297,8 @@ func probeSurfacesForTest() surfaceProbe {
 	// against what was alive before it.
 	out.webViewsBeforeChurn = int(C.fd_surface_live_webviews())
 	for round := 0; round < 20; round++ {
-		o := newSurface(f.board(), f.panelContent("orchestrator"), "orchestrator", 1, page, glassModeGlass, b)
-		t := newSurface(f.board(), f.panelContent("sessions"), "orchestrator", 1, page, glassModeGlass, b)
+		o := newSurface(f.board(), f.panelContent("orchestrator"), "board", 1, page, glassModeGlass, b)
+		t := newSurface(f.board(), f.panelContent("sessions"), "board", 1, page, glassModeGlass, b)
 		o.close()
 		t.close()
 	}

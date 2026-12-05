@@ -2,8 +2,8 @@
 #define FLEETDECK_LIVETERMINAL_DARWIN_H
 
 // The native live terminal (macos/Sources/FleetdeckWindowKit/LiveTerminal.swift),
-// reached here only by the window's tests (LiveTerminalProbe.swift): no place
-// in the window shows it yet.
+// as the window's tests reach it on its own (LiveTerminalProbe.swift); the
+// window shows it in the orchestrator's panel (nativeorchestrator_darwin.h).
 //
 // fd_test_live_terminal_create puts a 600 x 300 terminal into container, with
 // one card ("T-1 fix") its wiki links can name, and no stream: nothing

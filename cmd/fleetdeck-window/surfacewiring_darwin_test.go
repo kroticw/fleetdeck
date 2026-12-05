@@ -92,25 +92,35 @@ func TestTheWindowKeepsASurfacesGenerationFromItsMakingToItsCalls(t *testing.T) 
 		}
 		return true
 	})
-	if !callsWith(funcBody(t, window, "answerCalls"), "answerSurfaceCall", 1, "surfaceName(kind, s.gen)") {
+	answers := funcBody(t, window, "answerCalls")
+	if !callsWith(answers, "answerSurfaceCall", 1, "surfaceName(kind, s.gen)") || !callsWith(answers, "answerNativeCall", 1, "surfaceName(kind, s.gen)") {
 		t.Error("answerCalls does not answer under the surface's name with its generation: its page's load report would not tell its generation")
 	}
-	if !callsWith(funcBody(t, window, "createSurface"), "newSurface", 3, "gen") {
-		t.Error("createSurface does not make the surface of the generation it is given")
+	// Both side panels are native now; the web surface is kept to its tests.
+	create := funcBody(t, window, "createSurface")
+	if !callsWith(create, "newNativeSessions", 1, "gen") || !callsWith(create, "newNativeOrchestrator", 1, "gen") {
+		t.Error("createSurface does not make the panels of the generation it is given")
 	}
 
-	surface := funcBody(t, parsed(t, "surface_darwin.go"), "newSurface")
-	if !callsWith(surface, "C.CString", 0, "surfaceName(kind, gen)") {
-		t.Error("newSurface does not name its web view for its kind and generation: every word from it would be dropped as no surface's")
-	}
-	keeps := false
-	ast.Inspect(surface, func(n ast.Node) bool {
-		if kv, ok := n.(*ast.KeyValueExpr); ok && types.ExprString(kv.Key) == "gen" && types.ExprString(kv.Value) == "gen" {
-			keeps = true
+	file := parsed(t, "surface_darwin.go")
+	for maker, name := range map[string]string{
+		"newSurface":            "surfaceName(kind, gen)",
+		"newNativeSessions":     `surfaceName("sessions", gen)`,
+		"newNativeOrchestrator": `surfaceName("orchestrator", gen)`,
+	} {
+		surface := funcBody(t, file, maker)
+		if !callsWith(surface, "C.CString", 0, name) {
+			t.Errorf("%s does not name its view for its kind and generation: every word from it would be dropped as no surface's", maker)
 		}
-		return true
-	})
-	if !keeps {
-		t.Error("newSurface does not keep its generation on the surface: its calls would find no queue")
+		keeps := false
+		ast.Inspect(surface, func(n ast.Node) bool {
+			if kv, ok := n.(*ast.KeyValueExpr); ok && types.ExprString(kv.Key) == "gen" && types.ExprString(kv.Value) == "gen" {
+				keeps = true
+			}
+			return true
+		})
+		if !keeps {
+			t.Errorf("%s does not keep its generation on the surface: its calls would find no queue", maker)
+		}
 	}
 }
