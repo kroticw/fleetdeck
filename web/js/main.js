@@ -11,11 +11,9 @@ import { createNewCard } from "./newcard.js";
 import { mountBoardHead } from "./boardhead.js";
 import { renderCommitNote } from "./commitnote.js";
 import { createBoardMove } from "./boardmove.js";
-import { probeColumnScroll, watchBoardScroll, watchCardSheetOnStand, watchTerminalScroll, watchTopBandOnStand } from "./standreport.js";
-import { watchHeaderLine } from "./standheader.js";
-import { STAND_UPDATE, updatePanelReport, initialState, onProgress, offerOf, UPDATE_BINDING, KNOWN_BINDING, PROGRESS_FUNCTION } from "./update.js";
+import { probeColumnScroll, watchBoardScroll, watchCardSheetOnStand, watchTopBandOnStand } from "./standreport.js";
+import { STAND_UPDATE, initialState, onProgress, offerOf, UPDATE_BINDING, KNOWN_BINDING, PROGRESS_FUNCTION } from "./update.js";
 import { watchControls } from "./standcontrols.js";
-import { watchOverflow } from "./standoverflow.js";
 import { renderDocs } from "./docs.js";
 import { renderSession } from "./session.js";
 import { renderBuildBanner, pageStorage, rememberOpenSession, takeOpenSession } from "./buildcheck.js";
@@ -27,18 +25,16 @@ import { regionsFor, layoutReport } from "./surfaces.js";
 import { wireHostActions } from "./hostactions.js";
 import { routesFor } from "./hostroutes.js";
 import { mountDomainDialogs } from "./domains.js";
-import { applyTheme, currentTheme, initTheme, setConfiguredLook, setConfiguredTheme } from "./theme.js";
+import { currentTheme, initTheme, setConfiguredLook, setConfiguredTheme } from "./theme.js";
 import { refreshTerminalThemes } from "./liveterminal.js";
 import { renderSettings } from "./settings.js";
 import { setConfiguredFontSize, setFontSizeWriter } from "./terminalfont.js";
 import { saveSettings } from "./api.js";
 import { capsuleModel } from "./capsules.js";
 import { createLimitsPopover } from "./limitsmenu.js";
-import { WINDOW_FOLD_EVENT } from "./columnresize.js";
 
-// In the fleetdeck window this page is one of three web views, and mounts only
-// its own part of the panel (surfaces.js). The side surfaces keep the centre
-// column's overlays, hidden, until opening goes through the window.
+// In the fleetdeck window this page is the board, the one web view, and mounts
+// only its own part of the panel (surfaces.js): both side panels are native.
 const host = readHost(window);
 const regions = regionsFor(host);
 // The glass shown is the window's (it knows the macOS and the accessibility
@@ -56,9 +52,7 @@ if (host) {
 }
 const center = regions.has("center");
 const kept = {
-  // The orchestrator surface's update panel is the header's (header.js), drawn
-  // over its terminal: the header stays, hidden, for it (T-226).
-  header: regions.has("header") || regions.has("update"),
+  header: regions.has("header"),
   orchestrator: regions.has("orchestrator"),
   sessions: regions.has("sessions"),
   tabs: center,
@@ -258,20 +252,11 @@ function showSession(short) {
 if (regions.has("sessions")) {
   renderSessions(document.getElementById("sessions"), showSession, routes.openCard, { switchFleet: routes.switchFleet, openDomain: routes.openDomain });
 }
-// In the window the brand, the fleet and the counters are its bar (T-226): the
-// orchestrator surface draws only the update's panel, the others none of it.
-const headerParts = regions.has("header") ? HEADER_PARTS : HEADER_PARTS.filter((part) => regions.has(part));
-let header = null;
-if (headerParts.length > 0) {
-  // A stand's frame with the update control held in a state of Check for
-  // Updates….
-  const standUpdate = STAND_UPDATE[host?.open?.find((name) => Object.hasOwn(STAND_UPDATE, name))] ?? null;
-  // In the orchestrator surface the update control is a panel over the top of
-  // its terminal: the brand row of a narrow column has no room for it.
-  const updateAt = host?.surface === "orchestrator"
-    ? { column: () => document.getElementById("orchestrator"), term: () => document.querySelector("#orchestrator .o-term") }
-    : null;
-  header = renderHeader(document.getElementById("header"), { switchFleet: routes.switchFleet, parts: headerParts, standUpdate, updateAt });
+// In the window the brand, the fleet and the counters are its bar (T-226), and
+// the update's panel is the native orchestrator panel's: the board draws none
+// of the header.
+if (regions.has("header")) {
+  renderHeader(document.getElementById("header"), { switchFleet: routes.switchFleet, parts: HEADER_PARTS });
 } else {
   initTheme();
 }
@@ -394,9 +379,9 @@ let capsulesSent = "";
 // stall began, so it lives as long as the page.
 const barStalls = createStalledTracker();
 // The version on offer, for the bar's update capsule. The press goes to the
-// orchestrator's page, which asks about unsent text in its terminal first and
-// shows the update's progress (cmd/fleetdeck-window, capsuleAction); the board
-// only follows what the window finds.
+// native orchestrator panel, which shows the update's progress
+// (cmd/fleetdeck-window, capsuleAction); the board only follows what the window
+// finds.
 let barUpdate = initialState();
 if (host?.surface === "board" && typeof window[UPDATE_BINDING] === "function") {
   const took = (report) => {
@@ -459,7 +444,6 @@ subscribe(publishCapsules);
 // until that event says the page is up, and by then this is listening.
 if (host) {
   const page = document.documentElement;
-  const column = document.getElementById(host.surface);
   // On a CI stand only: the board's scrolling, in the window's log.
   const boardEl = host.stand && host.surface === "board" ? document.getElementById("board") : null;
   const reportBoardScroll = boardEl ? watchBoardScroll(window, boardEl, (report) => callHost(window, "fleetdeckStandReport", report)) : null;
@@ -470,52 +454,9 @@ if (host) {
   if (boardEl) watchTopBandOnStand(window, document.getElementById("center"), (report) => callHost(window, "fleetdeckStandReport", report));
   // And where a card sheet keeps its document and the author's session (T-091).
   if (boardEl) watchCardSheetOnStand(window, document.getElementById("center"), (report) => callHost(window, "fleetdeckStandReport", report));
-  // And the edges down the orchestrator's terminal, from the orchestrator surface.
-  if (host.stand && host.surface === "orchestrator" && column) watchTerminalScroll(window, column, (report) => callHost(window, "fleetdeckStandReport", report));
-  // And which of the orchestrator surface's boxes do not fit, folded to a strip or not.
-  if (host.stand && host.surface === "orchestrator" && column) watchOverflow(window, column, "orchestrator", (report) => callHost(window, "fleetdeckStandReport", report));
-  // And where its header's row and brand are centred, against the line the
-  // window's buttons are centred on (web/js/standheader.js).
-  const standHeader = host.stand && host.surface === "orchestrator" ? document.getElementById("header") : null;
-  if (standHeader) watchHeaderLine(window, standHeader, (report) => callHost(window, "fleetdeckStandReport", report));
   // And how the capsules the page draws read in the window's material: the
-  // orchestrator island's head and the board's new card form (web/js/standcontrols.js).
-  if (host.stand && (host.surface === "orchestrator" || host.surface === "board")) {
-    watchControls(window, host.surface, (report) => callHost(window, "fleetdeckStandReport", report));
-  }
-  // And what the update panel shows and where it lies, when the stand held it
-  // in a state of Check for Updates… (web/js/update.js, STAND_UPDATE).
-  if (standHeader && host.open?.some((name) => Object.hasOwn(STAND_UPDATE, name))) {
-    let last = "";
-    let queued = false;
-    const measure = () => {
-      queued = false;
-      const report = updatePanelReport(window, document.querySelector(".update-panel"), document.querySelector("#orchestrator .o-term"));
-      const text = JSON.stringify(report);
-      if (text === last) return;
-      last = text;
-      callHost(window, "fleetdeckStandReport", report);
-    };
-    const later = () => {
-      if (queued) return;
-      queued = true;
-      requestAnimationFrame(measure);
-    };
-    window.addEventListener("resize", later);
-    new MutationObserver(later).observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
-    later();
-  }
-  // The window's panel folds with the column: a fold the column makes itself
-  // (its own button) is passed on, and one the window sends is not passed back.
-  let panelFolded = column?.dataset.folded === "1";
-  if (column && host.surface !== "board") {
-    new MutationObserver(() => {
-      const folded = column.dataset.folded === "1";
-      if (folded === panelFolded) return;
-      panelFolded = folded;
-      routes.fold(host.surface, folded);
-    }).observe(column, { attributes: true, attributeFilter: ["data-folded"] });
-  }
+  // board's new card form (web/js/standcontrols.js).
+  if (host.stand) watchControls(window, host.surface, (report) => callHost(window, "fleetdeckStandReport", report));
   // The window's limits capsule opens this menu: the header's table, under
   // the capsule row, kept current with each snapshot while it is open.
   // Its Sources button: the settings' panel section, where the limits are switched on.
@@ -547,8 +488,6 @@ if (host) {
       publishCapsules();
       saveSettings({ "ui.theme": choice }).catch((err) => console.error("fleetdeck: saving the theme failed:", err));
     },
-    pressUpdate: () => header?.pressUpdate(),
-    applyTheme,
     setInsets: (insets) => {
       const names = { top: "top", left: "left", right: "right", contentRight: "content-right" };
       for (const [key, name] of Object.entries(names)) page.style.setProperty(`--host-inset-${name}`, `${insets[key]}px`);
@@ -557,18 +496,6 @@ if (host) {
     setGlass: (glass) => {
       windowGlass = glass;
       showGlass();
-    },
-    setFolded: (folded) => {
-      panelFolded = folded;
-      // The column takes the window's fold as its own (columnresize.js), so its
-      // unfold button works even when the page's storage on this port never
-      // heard of the fold.
-      column.dispatchEvent(new CustomEvent(WINDOW_FOLD_EVENT, { detail: folded }));
-    },
-    focusTerminal: () => document.querySelector("#orchestrator .xterm-helper-textarea")?.focus(),
-    setFullscreen: (on) => {
-      if (on) page.dataset.fullscreen = "1";
-      else delete page.dataset.fullscreen;
     },
   });
 }

@@ -6,7 +6,8 @@
 
 export const HOST_VERSION = 1;
 
-const SURFACES = new Set(["board", "orchestrator"]);
+// The side panels are native: the board is the window's one page.
+const SURFACES = new Set(["board"]);
 const GLASSES = new Set(["glass", "vibrancy", "opaque"]);
 
 export function readHost(win) {

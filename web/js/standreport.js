@@ -10,9 +10,8 @@
 // third is the bars down the board's height: its own, at the sessions glass's
 // edge, and its columns'.
 //
-// The side surfaces say theirs: the sessions list's bar, the edges down the
-// orchestrator's terminal, and the grounds and corners of the boxes the
-// sessions list lies in.
+// The side panels are native and say theirs themselves
+// (macos/Sources/FleetdeckWindowKit/StandProbe.swift, NativeOrchestrator.swift).
 
 import { TOP_BAND_MAX, isGround } from "./topband.js";
 
@@ -90,58 +89,6 @@ function watch(win, target, observed, measure, report) {
   };
   win.addEventListener("resize", later);
   if (typeof win.MutationObserver === "function") new win.MutationObserver(later).observe(target, observed);
-  later();
-  return later;
-}
-
-// How long after a change the terminal is measured again: xterm's own bar fades
-// out over 800 ms (web/vendor/xterm.css), and a report taken while it fades
-// would be the last one the window hears.
-const TERMINAL_SETTLE_MS = 1500;
-
-// terminalScrollReport is what the orchestrator surface's column in win says of
-// the edges its terminal draws down its right side: the native bar under
-// xterm's viewport, which WebKit draws for overflow-y: scroll at all times, and
-// how visible xterm's own bar is. null while the column has no terminal.
-export function terminalScrollReport(win, column) {
-  const viewport = column.querySelector(".xterm-viewport");
-  const bar = column.querySelector(".xterm-scrollable-element > .scrollbar.vertical");
-  if (!viewport || !bar) return null;
-  return {
-    surface: "orchestrator",
-    viewportScrollbarWidth: barWidth(win, viewport),
-    ownBarOpacity: Number(win.getComputedStyle(bar).opacity),
-  };
-}
-
-// watchTerminalScroll reports the terminal's edges once there is a terminal,
-// whenever the column's content or the window's size changes, and again once
-// the last change has settled; only when the report changed.
-export function watchTerminalScroll(win, column, report) {
-  let last = "";
-  let queued = false;
-  let settle = null;
-  const measure = () => {
-    queued = false;
-    const now = terminalScrollReport(win, column);
-    if (!now) return;
-    const text = JSON.stringify(now);
-    if (text === last) return;
-    last = text;
-    report(now);
-  };
-  const later = () => {
-    if (!queued) {
-      queued = true;
-      win.requestAnimationFrame(measure);
-    }
-    // Timed from the last change, not the first: a terminal that goes on
-    // writing keeps its bar in sight, and only its quiet has to be measured.
-    if (settle !== null && typeof win.clearTimeout === "function") win.clearTimeout(settle);
-    settle = win.setTimeout(measure, TERMINAL_SETTLE_MS);
-  };
-  win.addEventListener("resize", later);
-  if (typeof win.MutationObserver === "function") new win.MutationObserver(later).observe(column, { childList: true, subtree: true });
   later();
   return later;
 }

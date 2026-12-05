@@ -17,24 +17,17 @@ const TARGETS = [
   "openLimitSources",
   "cycleTheme",
   "setTheme",
-  "pressUpdate",
-  "applyTheme",
   "setInsets",
   "setGlass",
-  "setFolded",
-  "focusTerminal",
-  "setFullscreen",
   "setTitlebar",
 ];
 
 // The panels are under the window's bar (T-226): no page has the title bar's
 // buttons over it, and none takes a word about them.
 test("no surface takes the title bar any more", () => {
-  for (const surface of ["orchestrator", "board"]) {
-    const { send, calls } = setup(surface);
-    send({ type: "titlebar", inset: 79, center: 18 });
-    assert.deepEqual(calls, [], surface);
-  }
+  const { send, calls } = setup("board");
+  send({ type: "titlebar", inset: 79, center: 18 });
+  assert.deepEqual(calls, []);
 });
 
 function setup(surface) {
@@ -98,9 +91,6 @@ test("the board opens the limits' sources the bar's menu asks for", () => {
   const { send, calls } = setup("board");
   send({ type: "limitSources" });
   assert.deepEqual(calls, [["openLimitSources"]]);
-  const orchestrator = setup("orchestrator");
-  orchestrator.send({ type: "limitSources" });
-  assert.deepEqual(orchestrator.calls, []);
 });
 
 // The bar's theme segments: the board saves the choice, "" for the system's.
@@ -112,37 +102,18 @@ test("the board sets the theme the bar chose", () => {
   assert.deepEqual(calls, [["setTheme", "dark"], ["setTheme", ""]]);
 });
 
-// The bar's update: the orchestrator's page presses its own update, which asks
-// about unsent text in its terminal first.
-test("only the orchestrator surface takes the bar's update press", () => {
-  for (const surface of ["orchestrator", "board"]) {
-    const { send, calls } = setup(surface);
-    send({ type: "update" });
-    assert.deepEqual(calls, surface === "orchestrator" ? [["pressUpdate"]] : [], surface);
-  }
+// The orchestrator's panel is native: the update press, its theme, its fold,
+// its terminal's focus and full screen go to it, never to the board's page.
+test("the board takes none of what the orchestrator page took", () => {
+  const { send, calls } = setup("board");
+  for (const type of ["update", "theme", "folded", "focusTerminal", "fullscreen"]) send({ type, choice: "dark", folded: true, on: true });
+  assert.deepEqual(calls, []);
 });
 
-test("a side surface ignores what only the board handles", () => {
-  const { send, calls } = setup("orchestrator");
-  send({ type: "open", kind: "card", path: "x.md" });
-  send({ type: "setTheme", choice: "dark" });
-  send({ type: "theme", choice: "light" });
-  assert.deepEqual(calls, [["applyTheme", "light"]]);
-});
-
-test("only the orchestrator surface focuses its terminal and follows full screen", () => {
-  const orchestrator = setup("orchestrator");
-  orchestrator.send({ type: "focusTerminal" });
-  orchestrator.send({ type: "fullscreen", on: true });
-  assert.deepEqual(orchestrator.calls, [["focusTerminal"], ["setFullscreen", true]]);
-});
-
-test("a folded or glass message reaches a side surface as a plain value", () => {
-  const { send, calls } = setup("orchestrator");
-  send({ type: "folded", folded: true });
-  send({ type: "folded", folded: "yes" });
+test("a glass message reaches the board as a plain value", () => {
+  const { send, calls } = setup("board");
   send({ type: "glass", glass: "opaque" });
-  assert.deepEqual(calls, [["setFolded", true], ["setFolded", false], ["setGlass", "opaque"]]);
+  assert.deepEqual(calls, [["setGlass", "opaque"]]);
 });
 
 test("an unknown message is skipped", () => {

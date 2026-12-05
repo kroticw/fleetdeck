@@ -21,10 +21,10 @@ test("a side surface does not check the build", () => {
   assert.equal(regionsFor({ surface: "orchestrator", glass: "glass" }).has("build"), false);
 });
 
-// The brand, the fleet and the counters are the window's bar (T-226): the
-// orchestrator surface keeps only the update's panel over its terminal.
-test("the orchestrator surface mounts its column and the update's panel", () => {
-  assert.deepEqual([...regionsFor({ surface: "orchestrator", glass: "glass" })].sort(), ["orchestrator", "update"]);
+// Both side panels are native (cmd/fleetdeck-window): a page told it is one
+// mounts nothing.
+test("no side panel is a page any more", () => {
+  assert.deepEqual([...regionsFor({ surface: "orchestrator", glass: "glass" })], []);
 });
 
 test("only the board reports the panel layout, and only once it knows its fleet", () => {
