@@ -1,0 +1,606 @@
+import AppKit
+import FleetdeckCore
+import SwiftTerm
+
+// A session's live terminal drawn natively: SwiftTerm over
+// GET /api/sessions/{short}/pty, the port of web/js/liveterminal.js (read
+// docs/engineering/live-terminal.md first). One view for every place that
+// shows a session's terminal — the orchestrator's panel, the session sheet,
+// a card's dock — so the places cannot come to disagree.
+//
+// The rules that need no view are FleetdeckCore/LiveTerminalRules.swift. What
+// is not here yet: taking the session's size back from a bigger attacher
+// (followSize and takeSizeBack in the web). bytesSeen and sendResize are its seam.
+//
+// What it has to say — a stream that ended, a key that could not go, that it
+// cannot type, the size after a font step — it draws over the terminal and
+// never beside it: a row that comes and goes resizes the pane, and every pane
+// size is the session's, for everyone watching it. The same words are on its
+// properties for an owner that wants them elsewhere (onStateChange).
+
+@MainActor
+public final class LiveTerminal: NSView, TerminalViewDelegate {
+    // --- what the owner gives ---------------------------------------------------------
+
+    /// The words, in the panel's language.
+    public var strings: Strings { didSet { refreshOverlays() } }
+    /// The colours; re-applied whenever they change.
+    public var palette: TerminalPalette { didSet { applyPalette() } }
+    /// The panel's one size for every terminal (snapshot.terminalFontSize).
+    /// Above 0 it wins over the size remembered for this place; 0 leaves the
+    /// remembered one. Taken as a step is, without onFontStep.
+    public var configuredFontSize = 0 { didSet { adoptConfiguredFontSize() } }
+    /// A step at this terminal, as the value to write to ui.terminal_font_size
+    /// (0 for the default): the owner decides whether to write it, for example
+    /// through TerminalFontWriter.
+    public var onFontStep: ((Int) -> Void)?
+    /// The cards a [[link]] can name (snapshot.cards); no cards, no links.
+    public var cards: [CardHead] = []
+    /// Opens a card by its path, when a wiki link is clicked.
+    public var openCard: ((String) -> Void)?
+    /// Every chunk of the stream, before it is drawn.
+    public var bytesSeen: ((ArraySlice<UInt8>) -> Void)?
+    /// The bridge has attached.
+    public var onReady: (() -> Void)?
+    /// Any of the state below changed.
+    public var onStateChange: (() -> Void)?
+
+    // --- what it says -----------------------------------------------------------------
+
+    /// The stream's own state: why it ended, or that it is being tried again; "" while up.
+    public private(set) var streamError = ""
+    /// What a key or a bridge refusal came to; "" once a key goes through.
+    public private(set) var actionError = ""
+    /// The stream shows the session but cannot type.
+    public private(set) var readOnly = false
+    /// The pane cannot be measured, so the session was given no size from it.
+    public private(set) var unfitted = false
+    /// "13 px · session 76 × 25" for a moment after a font step; "" otherwise.
+    public private(set) var sizeNote = ""
+    public private(set) var fontSize: Int
+
+    /// The one line the bottom overlay shows: the stream's state first.
+    public var notice: String {
+        if !streamError.isEmpty { return streamError }
+        if !actionError.isEmpty { return actionError }
+        if readOnly { return strings["terminal_read_only"] }
+        if unfitted { return strings["terminal_not_fitted"] }
+        return ""
+    }
+
+    // --- inside -----------------------------------------------------------------------
+
+    public let terminal: TerminalView
+    private let endpoints: PanelEndpoints
+    private let short: String
+    private let reconnect: Bool
+    private let fontKey: String?
+
+    private var socket: URLSessionWebSocketTask?
+    /// Set by ready: keys go through only after it.
+    private var attached = false
+    private var writable = false
+    private var gate: ResizeGate?
+    /// Which opening is current: one that finds it moved on opens nothing.
+    private var opening = 0
+    private var failures = 0
+    private var connecting: Task<Void, Never>?
+    private var retry: Task<Void, Never>?
+    private var settle: Task<Void, Never>?
+    private var sizeNoteTimer: Task<Void, Never>?
+    private var sizeNoteDue = false
+    private var sizeNoteAtLimit = false
+    private var heldUntil = ContinuousClock.now
+
+    private let noticeLabel = OverlayLabel()
+    private let sizeLabel = OverlayLabel()
+    private let underline = PassThroughView()
+    private var hovered: (row: Int, link: CellLink, path: String)?
+
+    /// `fontKey` is where this place remembers its type size (UserDefaults),
+    /// one per place as FONT_KEYS; nil remembers nothing. With `reconnect` a
+    /// stream that ends for a reason that can pass is opened again by itself.
+    public init(endpoints: PanelEndpoints, short: String, reconnect: Bool, fontKey: String?,
+                strings: Strings, palette: TerminalPalette) {
+        self.endpoints = endpoints
+        self.short = short
+        self.reconnect = reconnect
+        self.fontKey = fontKey
+        self.strings = strings
+        self.palette = palette
+        fontSize = fontKey.flatMap { TerminalFont.stored(UserDefaults.standard.object(forKey: $0)) } ?? TerminalFont.defaultSize
+        // As xterm was built: \n is a new line, and 2000 rows of scrollback.
+        terminal = TerminalView(frame: .zero, font: LiveTerminal.font(fontSize),
+                                options: TerminalOptions(convertEol: true, scrollback: 2000))
+        super.init(frame: .zero)
+        terminal.autoresizingMask = [.width, .height]
+        terminal.terminalDelegate = self
+        // Plain addresses are no links: the window opens nothing for them.
+        terminal.linkReporting = .none
+        addSubview(terminal)
+        underline.isHidden = true
+        for view in [underline, noticeLabel, sizeLabel] as [NSView] { addSubview(view) }
+        sizeLabel.alignment = .right
+        applyPalette()
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self))
+        liveTerminals += 1
+    }
+
+    deinit { liveTerminals -= 1 }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+    /// Connects. Call it once the view sits in its pane: the session is
+    /// attached at the size the pane gives.
+    public func open() {
+        terminal.frame = bounds
+        openStream()
+    }
+
+    /// Lets go of everything: no socket, task or timer is left.
+    public func stop() {
+        opening += 1
+        for task in [connecting, retry, settle, sizeNoteTimer] { task?.cancel() }
+        connecting = nil
+        retry = nil
+        settle = nil
+        sizeNoteTimer = nil
+        closeSocket()
+    }
+
+    /// Text typed into the session, as a key button does.
+    public func type(_ text: String) { sendBytes(Array(text.utf8)[...]) }
+
+    /// One step of the type: 1 bigger, -1 smaller, 0 back to the default.
+    public func stepFont(_ step: Int) {
+        let next = TerminalFont.next(from: fontSize, step: step)
+        guard next != fontSize else {
+            // While earlier steps still wait to be fitted the note waits for them.
+            if sizeNoteDue { sizeNoteAtLimit = step != 0 } else { showSizeNote(atLimit: step != 0) }
+            return
+        }
+        setFont(next)
+        if let fontKey {
+            if next == TerminalFont.defaultSize { UserDefaults.standard.removeObject(forKey: fontKey) }
+            else { UserDefaults.standard.set(next, forKey: fontKey) }
+        }
+        heldUntil = .now + TerminalFont.stepHold
+        onFontStep?(TerminalFont.configValue(next))
+        sizeNoteDue = true
+        sizeNoteAtLimit = false
+        settleThenFollow()
+    }
+
+    /// Sends the session a size, whatever the pane is: the seam for taking the
+    /// size back. False when there is no attached stream to send it through.
+    @discardableResult
+    public func sendResize(cols: Int, rows: Int) -> Bool {
+        guard attached, let socket else { return false }
+        socket.send(.string(TerminalProtocol.resizeFrame(Geometry(cols: cols, rows: rows)))) { _ in }
+        return true
+    }
+
+    // --- the stream -------------------------------------------------------------------
+
+    private func openStream() {
+        closeSocket()
+        opening += 1
+        let mine = opening
+        connecting?.cancel()
+        connecting = Task { [weak self] in await self?.connect(mine) }
+    }
+
+    private func connect(_ mine: Int) async {
+        let answer = await fetchToken()
+        guard mine == opening else { return }
+        let token: String
+        switch answer {
+        case .token(let value): token = value
+        case .refused(let why):
+            let said = "\(strings["terminal_token_unavailable"]): \(why)"
+            if reconnect { tryAgain(said) } else { setStreamError(said) }
+            return
+        }
+        // The pane's own size, because attaching sets the session's for everyone.
+        let geometry = fitted() ?? Geometry(cols: 80, rows: 24)
+        let task = URLSession.shared.webSocketTask(with: endpoints.pty(short: short, geometry: geometry))
+        task.maximumMessageSize = TerminalProtocol.maxMessageBytes
+        socket = task
+        gate = ResizeGate(attachedAt: geometry)
+        task.resume()
+        do {
+            try await task.send(.string(TerminalProtocol.authFrame(token: token)))
+            while true {
+                let message = try await task.receive()
+                guard socket === task else { return }
+                switch message {
+                case .data(let data):
+                    // Appended, never redrawn: the session's own output, in order.
+                    let bytes = ArraySlice([UInt8](data))
+                    bytesSeen?(bytes)
+                    terminal.feed(byteArray: bytes)
+                case .string(let text):
+                    control(text)
+                @unknown default:
+                    break
+                }
+            }
+        } catch {
+            guard socket === task else { return }
+            let reason = task.closeReason.map { String(decoding: $0, as: UTF8.self) } ?? ""
+            closed(code: task.closeCode.rawValue, reason: reason)
+        }
+    }
+
+    /// Fresh for every socket, never cached: the token lives as long as the
+    /// panel's process.
+    private func fetchToken() async -> TerminalProtocol.TokenAnswer {
+        var request = URLRequest(url: endpoints.terminalToken, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
+        request.timeoutInterval = 10
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            return TerminalProtocol.token(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: data)
+        } catch {
+            return .refused(error.localizedDescription)
+        }
+    }
+
+    private func control(_ text: String) {
+        switch TerminalProtocol.control(text) {
+        case .ready(let canWrite):
+            attached = true
+            writable = canWrite
+            readOnly = !canWrite
+            failures = 0
+            streamError = ""
+            changed()
+            onReady?()
+            // The pane may have moved while the bridge was attaching.
+            tellSession()
+        case .error(let message):
+            actionError = message
+            changed()
+        case .unknown:
+            break
+        }
+    }
+
+    /// The terminal stays as it was: the last thing the session said is often
+    /// what the operator needs while reading why it stopped.
+    private func closed(code: Int, reason: String) {
+        socket = nil
+        attached = false
+        writable = false
+        readOnly = false
+        if reconnect && !TerminalReconnect.isFinal(code) {
+            tryAgain(strings[TerminalReconnect.retriedKey(code)])
+        } else {
+            setStreamError(TerminalProtocol.closeMessage(code: code, reason: reason, strings: strings))
+        }
+    }
+
+    private func tryAgain(_ why: String) {
+        let delay = TerminalReconnect.delay(afterFailures: failures)
+        failures += 1
+        setStreamError("\(why) — \(strings["terminal_reconnecting"])")
+        retry?.cancel()
+        retry = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            retry = nil
+            openStream()
+        }
+    }
+
+    /// Its own close is not a lost connection: the socket is forgotten first.
+    private func closeSocket() {
+        let old = socket
+        socket = nil
+        attached = false
+        writable = false
+        readOnly = false
+        old?.cancel(with: .normalClosure, reason: Data("panel closed".utf8))
+    }
+
+    private func sendBytes(_ bytes: ArraySlice<UInt8>) {
+        guard attached, let socket else {
+            actionError = strings["terminal_not_connected"]
+            changed()
+            return
+        }
+        guard writable else {
+            actionError = strings["terminal_read_only"]
+            changed()
+            return
+        }
+        socket.send(.data(Data(bytes))) { _ in }
+        if !actionError.isEmpty {
+            actionError = ""
+            changed()
+        }
+    }
+
+    // --- the pane ---------------------------------------------------------------------
+
+    /// The size to give the session, or nil when the pane has nothing to measure.
+    private func fitted() -> Geometry? {
+        let size = terminal.terminalDimensions
+        return TerminalSizing.fitted(width: terminal.bounds.width, height: terminal.bounds.height, cols: size.cols, rows: size.rows)
+    }
+
+    /// One resize per settle, never a repeat, never an unmeasured size.
+    private func tellSession() {
+        guard attached, let socket, let geometry = fitted(), let next = gate?.next(geometry) else { return }
+        socket.send(.string(TerminalProtocol.resizeFrame(next))) { _ in }
+    }
+
+    private func settleThenFollow() {
+        settle?.cancel()
+        settle = Task { [weak self] in
+            try? await Task.sleep(for: TerminalSizing.settle)
+            guard !Task.isCancelled, let self else { return }
+            settle = nil
+            followPane()
+        }
+    }
+
+    private func followPane() {
+        let wasUnfitted = unfitted
+        unfitted = fitted() == nil
+        if unfitted != wasUnfitted { changed() }
+        if !unfitted { tellSession() }
+        if sizeNoteDue {
+            sizeNoteDue = false
+            showSizeNote(atLimit: sizeNoteAtLimit)
+        }
+    }
+
+    // --- the type ---------------------------------------------------------------------
+
+    private static func font(_ size: Int) -> NSFont {
+        let points = CGFloat(size)
+        return NSFont(name: "JetBrainsMono-Regular", size: points) ?? NSFont(name: "JetBrains Mono", size: points)
+            ?? NSFont.monospacedSystemFont(ofSize: points, weight: .regular)
+    }
+
+    private func setFont(_ size: Int) {
+        fontSize = size
+        terminal.font = LiveTerminal.font(size)
+        hideLink()
+        changed()
+    }
+
+    private func adoptConfiguredFontSize() {
+        guard configuredFontSize > 0, ContinuousClock.now >= heldUntil else { return }
+        let size = TerminalFont.clamp(Double(configuredFontSize))
+        guard size != fontSize else { return }
+        setFont(size)
+        settleThenFollow()
+    }
+
+    private func showSizeNote(atLimit: Bool) {
+        let size = terminal.terminalDimensions
+        sizeNote = TerminalSizing.sizeNote(fontSize: fontSize, atLimit: atLimit, cols: size.cols, rows: size.rows, strings: strings)
+        changed()
+        sizeNoteTimer?.cancel()
+        sizeNoteTimer = Task { [weak self] in
+            try? await Task.sleep(for: TerminalSizing.sizeNoteShown)
+            guard !Task.isCancelled, let self else { return }
+            sizeNoteTimer = nil
+            sizeNote = ""
+            changed()
+        }
+    }
+
+    /// Cmd with = / + / - / 0, while this terminal has the keys. AppKit offers a
+    /// key equivalent to every view in the window, the terminal's after this.
+    public override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.type == .keyDown, window?.firstResponder === terminal else { return super.performKeyEquivalent(with: event) }
+        let flags = event.modifierFlags
+        guard let step = TerminalFont.step(key: event.charactersIgnoringModifiers ?? "", command: flags.contains(.command),
+                                           control: flags.contains(.control), option: flags.contains(.option)) else {
+            return super.performKeyEquivalent(with: event)
+        }
+        stepFont(step)
+        return true
+    }
+
+    // --- colours ----------------------------------------------------------------------
+
+    private static func color(_ hex: String) -> NSColor {
+        guard let (r, g, b) = TerminalPalette.rgb(hex) else { return .textColor }
+        return NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
+    }
+
+    private func applyPalette() {
+        terminal.nativeBackgroundColor = LiveTerminal.color(palette.background)
+        terminal.nativeForegroundColor = LiveTerminal.color(palette.foreground)
+        terminal.caretColor = LiveTerminal.color(palette.cursor)
+        terminal.selectedTextBackgroundColor = LiveTerminal.color(palette.selection)
+        underline.color = LiveTerminal.color(palette.foreground)
+        refreshOverlays()
+    }
+
+    // --- overlays ---------------------------------------------------------------------
+
+    private func setStreamError(_ text: String) {
+        streamError = text
+        changed()
+    }
+
+    private func changed() {
+        refreshOverlays()
+        onStateChange?()
+    }
+
+    private func refreshOverlays() {
+        let ground = LiveTerminal.color(palette.background).withAlphaComponent(0.92)
+        let ink = LiveTerminal.color(palette.foreground)
+        for (label, text) in [(noticeLabel, notice), (sizeLabel, sizeNote)] {
+            label.stringValue = text
+            label.isHidden = text.isEmpty
+            label.textColor = ink
+            label.backgroundColor = ground
+        }
+        needsLayout = true
+    }
+
+    /// The pane, watched as a ResizeObserver watches it: SwiftTerm says
+    /// nothing when it is folded to no room at all.
+    public override func setFrameSize(_ newSize: NSSize) {
+        let moved = newSize != frame.size
+        super.setFrameSize(newSize)
+        if moved { settleThenFollow() }
+    }
+
+    public override func layout() {
+        super.layout()
+        let inset: CGFloat = 6
+        let width = max(0, bounds.width - inset * 2)
+        noticeLabel.preferredMaxLayoutWidth = width
+        let noticeHeight = min(noticeLabel.fittingSize.height, bounds.height / 2)
+        noticeLabel.frame = NSRect(x: inset, y: inset, width: width, height: noticeHeight)
+        let note = sizeLabel.fittingSize
+        sizeLabel.frame = NSRect(x: max(inset, bounds.width - note.width - inset), y: bounds.height - note.height - inset,
+                                 width: min(note.width, width), height: note.height)
+    }
+
+    // --- wiki links -------------------------------------------------------------------
+
+    /// The cell grid: SwiftTerm draws rows from the top, cells of one size.
+    private func cell() -> CGSize? {
+        let size = terminal.terminalDimensions
+        let whole = terminal.getOptimalFrameSize()
+        guard size.cols > 0, size.rows > 0, whole.width > 0, whole.height > 0 else { return nil }
+        return CGSize(width: whole.width / CGFloat(size.cols), height: whole.height / CGFloat(size.rows))
+    }
+
+    /// The link under a point in this view's coordinates.
+    private func link(at point: NSPoint) -> (row: Int, link: CellLink, path: String)? {
+        guard openCard != nil, !cards.isEmpty, let cell = cell() else { return nil }
+        let local = terminal.convert(point, from: self)
+        let col = Int(local.x / cell.width)
+        let row = Int((terminal.bounds.height - local.y) / cell.height)
+        guard local.x >= 0, local.y >= 0, let snapshot = terminal.terminalContentSnapshot(region: .viewport),
+              row < snapshot.rows.count else { return nil }
+        let cells = snapshot.rows[row].cells.map { TerminalCell(text: $0.text, width: $0.width) }
+        for found in WikiLinks.inRow(cells) where found.start <= col && col < found.end {
+            if let path = WikiLinks.cardPath(for: found.target, in: cards) { return (row, found, path) }
+        }
+        return nil
+    }
+
+    private func hideLink() {
+        hovered = nil
+        underline.isHidden = true
+    }
+
+    public override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        let point = convert(event.locationInWindow, from: nil)
+        guard let found = link(at: point), let cell = cell() else {
+            if hovered != nil {
+                hideLink()
+                NSCursor.iBeam.set()
+            }
+            return
+        }
+        hovered = found
+        let origin = terminal.convert(NSPoint(x: CGFloat(found.link.start) * cell.width,
+                                              y: terminal.bounds.height - CGFloat(found.row + 1) * cell.height + 1), to: self)
+        underline.frame = NSRect(x: origin.x, y: origin.y, width: CGFloat(found.link.end - found.link.start) * cell.width, height: 1)
+        underline.isHidden = false
+        NSCursor.pointingHand.set()
+    }
+
+    public override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        hideLink()
+    }
+
+    /// A press on a link is the link's, not the session's.
+    public override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = superview.map { convert(point, from: $0) } ?? point
+        if bounds.contains(local), link(at: local) != nil { return self }
+        return super.hitTest(point)
+    }
+
+    public override func mouseDown(with event: NSEvent) {
+        guard let found = link(at: convert(event.locationInWindow, from: nil)) else {
+            super.mouseDown(with: event)
+            return
+        }
+        openCard?(found.path)
+    }
+
+    // --- TerminalViewDelegate -----------------------------------------------------------
+
+    public func send(source: TerminalView, data: ArraySlice<UInt8>) { sendBytes(data) }
+
+    public func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
+        hideLink()
+        settleThenFollow()
+    }
+
+    public func scrolled(source: TerminalView, position: Double) { hideLink() }
+    public func setTerminalTitle(source: TerminalView, title: String) {}
+    public func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
+    public func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
+}
+
+/// Debounces the steps taken at any terminal into one write of the panel's
+/// size (PATCH /api/settings {"ui.terminal_font_size": n}), as main.js does.
+@MainActor
+public final class TerminalFontWriter {
+    private let endpoints: PanelEndpoints
+    private var pending: Task<Void, Never>?
+
+    public init(endpoints: PanelEndpoints) { self.endpoints = endpoints }
+
+    /// `value` as onFontStep gives it: 0 for the default.
+    public func write(_ value: Int) {
+        pending?.cancel()
+        let url = endpoints.settings
+        pending = Task {
+            try? await Task.sleep(for: TerminalFont.writeDebounce)
+            guard !Task.isCancelled else { return }
+            if let failure = await SessionsModel.send(url, method: "PATCH", body: ["ui.terminal_font_size": value], timeout: 30) {
+                NSLog("fleetdeck: the terminal size was not saved: %@", failure)
+            }
+        }
+    }
+
+    public func cancel() { pending?.cancel() }
+}
+
+/// A line over the terminal that the pointer goes through.
+private final class OverlayLabel: NSTextField {
+    init() {
+        super.init(frame: .zero)
+        isEditable = false
+        isSelectable = false
+        isBordered = false
+        drawsBackground = true
+        lineBreakMode = .byWordWrapping
+        maximumNumberOfLines = 3
+        font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        isHidden = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// The hovered link's underline.
+private final class PassThroughView: NSView {
+    var color: NSColor = .textColor { didSet { needsDisplay = true } }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) {
+        color.setFill()
+        bounds.fill()
+    }
+}

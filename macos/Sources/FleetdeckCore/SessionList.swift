@@ -336,4 +336,18 @@ public struct PanelEndpoints: Equatable, Sendable {
     public func label(sessionId: String) -> URL { session(sessionId, "label") }
     /// POST, {}: a stopped session back with its history.
     public func resume(short: String) -> URL { session(short, "resume") }
+
+    /// GET, no-store, once per terminal socket.
+    public var terminalToken: URL { URL(string: "\(origin)/api/terminal-token")! }
+    /// PATCH, {"ui.terminal_font_size": n}.
+    public var settings: URL { URL(string: "\(origin)/api/settings")! }
+
+    /// The live terminal's socket: the short id, never the session id, at the
+    /// fitted size. The token goes in the first frame, never in the address.
+    public func pty(short: String, geometry: Geometry) -> URL {
+        var c = URLComponents(url: session(short, "pty"), resolvingAgainstBaseURL: false)!
+        c.scheme = secure ? "wss" : "ws"
+        c.query = "cols=\(geometry.cols)&rows=\(geometry.rows)"
+        return c.url!
+    }
 }

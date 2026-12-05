@@ -196,7 +196,7 @@ final class SessionsModel {
 
     /// send makes one JSON request and answers nil on success, or the error the
     /// panel gave ({"error": ...}), or why there was no answer.
-    nonisolated static func send(_ url: URL, method: String, body: [String: String], timeout: TimeInterval) async -> String? {
+    nonisolated static func send(_ url: URL, method: String, body: [String: any Sendable], timeout: TimeInterval) async -> String? {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.timeoutInterval = timeout

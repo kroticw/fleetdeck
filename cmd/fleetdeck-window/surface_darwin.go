@@ -208,6 +208,9 @@ type surfaceProbe struct {
 	// The native panel's stand reports (fd_test_native_sessions_reports), each
 	// a JSON array: open on glass, folded to its strip, open and opaque.
 	nativeStandOpen, nativeStandFolded, nativeStandOpaque, nativeStandLegacy string
+
+	// The native live terminal, made and taken down in the orchestrator's panel.
+	liveTerminal liveTerminalProbe
 }
 
 func probeSurfacesForTest() surfaceProbe {
@@ -219,6 +222,7 @@ func probeSurfacesForTest() surfaceProbe {
 	// The board moved under the frame is still the web view WebKit reports on:
 	// installing the frame, as the window does, set the delegate on it.
 	out.boardObserved = f.boardObserved()
+	out.liveTerminal = probeLiveTerminalForTest(f.panelContent("orchestrator"))
 	b := newBridge()
 	setSurfaceEvents(func(string, string, string, bool) {}, func(string, string, bool) bool { return false })
 	surfaceEvents.Lock()

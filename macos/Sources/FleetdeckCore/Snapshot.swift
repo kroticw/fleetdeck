@@ -16,10 +16,17 @@ public struct Snapshot: Decodable, Sendable, Equatable {
     public var language: String?
     public var theme: String?
     public var glass: String?
+    /// The terminals' type size (ui.terminal_font_size), 0 for the default.
+    public var terminalFontSize: Int
+    /// The accent preset (empty is indigo) and the terminals' ground ("dark",
+    /// or empty to follow the theme).
+    public var accent: String?
+    public var terminalBackground: String?
 
     enum CodingKeys: String, CodingKey {
         case sessions, cards, starting, domains, orchestratorSession, fleet, fleets
         case daemonError, jobsError, language, theme, glass
+        case terminalFontSize, accent, terminalBackground
     }
 
     public init(from decoder: Decoder) throws {
@@ -37,6 +44,9 @@ public struct Snapshot: Decodable, Sendable, Equatable {
         language = try c.decodeIfPresent(String.self, forKey: .language)
         theme = try c.decodeIfPresent(String.self, forKey: .theme)
         glass = try c.decodeIfPresent(String.self, forKey: .glass)
+        terminalFontSize = try c.decodeIfPresent(Int.self, forKey: .terminalFontSize) ?? 0
+        accent = try c.decodeIfPresent(String.self, forKey: .accent)
+        terminalBackground = try c.decodeIfPresent(String.self, forKey: .terminalBackground)
     }
 
     public static func decode(_ data: Data) throws -> Snapshot {
@@ -48,6 +58,12 @@ public struct CardHead: Decodable, Sendable, Equatable {
     public var path: String?
     public var id: String?
     public var title: String?
+
+    public init(path: String?, id: String?, title: String?) {
+        self.path = path
+        self.id = id
+        self.title = title
+    }
 }
 
 /// A card whose worker is being started (state.Start).
