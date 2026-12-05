@@ -8,9 +8,9 @@ import SwiftTerm
 // shows a session's terminal — the orchestrator's panel, the session sheet,
 // a card's dock — so the places cannot come to disagree.
 //
-// The rules that need no view are FleetdeckCore/LiveTerminalRules.swift. What
-// is not here yet: taking the session's size back from a bigger attacher
-// (followSize and takeSizeBack in the web). bytesSeen and sendResize are its seam.
+// The rules that need no view are FleetdeckCore/LiveTerminalRules.swift, and
+// following the pane and taking the session's size back from a bigger attacher
+// are FleetdeckCore/SizeFollower.swift.
 //
 // What it has to say — a stream that ended, a key that could not go, that it
 // cannot type, the size after a font step — it draws over the terminal and
@@ -38,8 +38,6 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
     public var cards: [CardHead] = []
     /// Opens a card by its path, when a wiki link is clicked.
     public var openCard: ((String) -> Void)?
-    /// Every chunk of the stream, before it is drawn.
-    public var bytesSeen: ((ArraySlice<UInt8>) -> Void)?
     /// The bridge has attached.
     public var onReady: (() -> Void)?
     /// Any of the state below changed.
@@ -54,7 +52,7 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
     /// The stream shows the session but cannot type.
     public private(set) var readOnly = false
     /// The pane cannot be measured, so the session was given no size from it.
-    public private(set) var unfitted = false
+    public var unfitted: Bool { follower.unfitted }
     /// "13 px · session 76 × 25" for a moment after a font step; "" otherwise.
     public private(set) var sizeNote = ""
     public private(set) var fontSize: Int
@@ -80,13 +78,11 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
     /// Set by ready: keys go through only after it.
     private var attached = false
     private var writable = false
-    private var gate: ResizeGate?
     /// Which opening is current: one that finds it moved on opens nothing.
     private var opening = 0
     private var failures = 0
     private var connecting: Task<Void, Never>?
     private var retry: Task<Void, Never>?
-    private var settle: Task<Void, Never>?
     private var sizeNoteTimer: Task<Void, Never>?
     private var sizeNoteDue = false
     private var sizeNoteAtLimit = false
@@ -97,6 +93,31 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
     private var mouseEncoding = MouseEncodingTracker()
     private var wheel = WheelFollower()
     private var wheelMonitor: Any?
+    private var focusWatch: NSKeyValueObservation?
+
+    /// The pane and the session's size: ResizeGate for the pane's own sizes,
+    /// take-backs past it (see SizeFollower).
+    private lazy var follower = SizeFollower(timers: TaskTimers(), host: SizeFollower.Host(
+        fit: { [weak self] in self?.fitted() },
+        screen: { [weak self] in
+            let size = self?.terminal.terminalDimensions
+            return Geometry(cols: size?.cols ?? 1, rows: size?.rows ?? 1)
+        },
+        widest: { [weak self] in
+            // The session's screen, not the viewport: scrolled back, that is history.
+            let screen = self?.terminal.terminalContentSnapshot(region: .history(maximumScrollbackRows: 0))
+            return SizeFollower.widestRow(screen?.rows.map { $0.cells.map { TerminalCell(text: $0.text, width: $0.width) } } ?? [])
+        },
+        send: { [weak self] size in
+            guard let self, attached, let socket else { return }
+            socket.send(.string(TerminalProtocol.resizeFrame(size))) { _ in }
+        },
+        standing: { [weak self] in self?.changed() },
+        settled: { [weak self] in
+            guard let self, sizeNoteDue else { return }
+            sizeNoteDue = false
+            showSizeNote(atLimit: sizeNoteAtLimit)
+        }))
 
     private let noticeLabel = OverlayLabel()
     private let sizeLabel = OverlayLabel()
@@ -148,12 +169,12 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
     /// Lets go of everything: no socket, task or timer is left.
     public func stop() {
         opening += 1
-        for task in [connecting, retry, settle, sizeNoteTimer] { task?.cancel() }
+        for task in [connecting, retry, sizeNoteTimer] { task?.cancel() }
         connecting = nil
         retry = nil
-        settle = nil
         sizeNoteTimer = nil
         closeSocket()
+        follower.stop()
     }
 
     /// Text typed into the session, as a key button does.
@@ -176,16 +197,7 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
         onFontStep?(TerminalFont.configValue(next))
         sizeNoteDue = true
         sizeNoteAtLimit = false
-        settleThenFollow()
-    }
-
-    /// Sends the session a size, whatever the pane is: the seam for taking the
-    /// size back. False when there is no attached stream to send it through.
-    @discardableResult
-    public func sendResize(cols: Int, rows: Int) -> Bool {
-        guard attached, let socket else { return false }
-        socket.send(.string(TerminalProtocol.resizeFrame(Geometry(cols: cols, rows: rows)))) { _ in }
-        return true
+        follower.paneMoved()
     }
 
     // --- the stream -------------------------------------------------------------------
@@ -214,7 +226,7 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
         let task = SocketCloses.session.webSocketTask(with: endpoints.pty(short: short, geometry: geometry))
         task.maximumMessageSize = TerminalProtocol.maxMessageBytes
         socket = task
-        gate = ResizeGate(attachedAt: geometry)
+        follower.connected(at: geometry)
         task.resume()
         do {
             try await task.send(.string(TerminalProtocol.authFrame(token: token)))
@@ -224,10 +236,12 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
                 switch message {
                 case .data(let data):
                     // Appended, never redrawn: the session's own output, in order.
+                    // feed parses before it returns, so the piece is drawn once it is back.
                     let bytes = ArraySlice([UInt8](data))
+                    let piece = follower.arrived()
                     mouseEncoding.feed(bytes)
-                    bytesSeen?(bytes)
                     terminal.feed(byteArray: bytes)
+                    follower.parse(bytes, piece: piece)
                 case .string(let text):
                     control(text)
                 @unknown default:
@@ -270,7 +284,7 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
             changed()
             onReady?()
             // The pane may have moved while the bridge was attaching.
-            tellSession()
+            follower.ready()
         case .error(let message):
             actionError = message
             changed()
@@ -283,6 +297,7 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
     /// what the operator needs while reading why it stopped.
     private func closed(code: Int, reason: String) {
         socket = nil
+        follower.closed()
         attached = false
         writable = false
         readOnly = false
@@ -313,6 +328,7 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
         attached = false
         writable = false
         readOnly = false
+        follower.closed()
         old?.cancel(with: .normalClosure, reason: Data("panel closed".utf8))
     }
 
@@ -342,33 +358,6 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
         return TerminalSizing.fitted(width: terminal.bounds.width, height: terminal.bounds.height, cols: size.cols, rows: size.rows)
     }
 
-    /// One resize per settle, never a repeat, never an unmeasured size.
-    private func tellSession() {
-        guard attached, let socket, let geometry = fitted(), let next = gate?.next(geometry) else { return }
-        socket.send(.string(TerminalProtocol.resizeFrame(next))) { _ in }
-    }
-
-    private func settleThenFollow() {
-        settle?.cancel()
-        settle = Task { [weak self] in
-            try? await Task.sleep(for: TerminalSizing.settle)
-            guard !Task.isCancelled, let self else { return }
-            settle = nil
-            followPane()
-        }
-    }
-
-    private func followPane() {
-        let wasUnfitted = unfitted
-        unfitted = fitted() == nil
-        if unfitted != wasUnfitted { changed() }
-        if !unfitted { tellSession() }
-        if sizeNoteDue {
-            sizeNoteDue = false
-            showSizeNote(atLimit: sizeNoteAtLimit)
-        }
-    }
-
     // --- the type ---------------------------------------------------------------------
 
     private static func font(_ size: Int) -> NSFont {
@@ -389,7 +378,7 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
         let size = TerminalFont.clamp(Double(configuredFontSize))
         guard size != fontSize else { return }
         setFont(size)
-        settleThenFollow()
+        follower.paneMoved()
     }
 
     private func showSizeNote(atLimit: Bool) {
@@ -464,7 +453,7 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
     public override func setFrameSize(_ newSize: NSSize) {
         let moved = newSize != frame.size
         super.setFrameSize(newSize)
-        if moved { settleThenFollow() }
+        if moved { follower.paneMoved() }
     }
 
     public override func layout() {
@@ -554,6 +543,13 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
     /// sends one report per wheel notch however far the notch asks to go.
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        // The terminal taking the focus is a use of it (follower.used), as focusin is in the web.
+        focusWatch = window?.observe(\.firstResponder, options: [.new]) { [weak self] window, _ in
+            MainActor.assumeIsolated {
+                guard let self, window.firstResponder === self.terminal else { return }
+                self.follower.used()
+            }
+        }
         if window == nil {
             if let wheelMonitor { NSEvent.removeMonitor(wheelMonitor) }
             wheelMonitor = nil
@@ -590,17 +586,22 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
                                        pixelX: Int(point.x), pixelY: Int(down),
                                        meta: flags.contains(.option), control: flags.contains(.control),
                                        encoding: mouseEncoding.encoding)
+        if lines != 0 { follower.used() }
         for _ in 0..<abs(lines) { sendBytes(report[...]) }
         return true
     }
 
     // --- TerminalViewDelegate -----------------------------------------------------------
 
-    public func send(source: TerminalView, data: ArraySlice<UInt8>) { sendBytes(data) }
+    /// Typed keys, and what the terminal answers the session: as xterm's onData.
+    public func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        follower.used()
+        sendBytes(data)
+    }
 
     public func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
         hideLink()
-        settleThenFollow()
+        follower.paneMoved()
     }
 
     public func scrolled(source: TerminalView, position: Double) { hideLink() }

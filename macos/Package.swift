@@ -20,6 +20,6 @@ let package = Package(
             name: "FleetdeckSpike",
             dependencies: ["FleetdeckCore", "SwiftTerm"]
         ),
-        .testTarget(name: "FleetdeckCoreTests", dependencies: ["FleetdeckCore"]),
+        .testTarget(name: "FleetdeckCoreTests", dependencies: ["FleetdeckCore", "SwiftTerm"]),
     ]
 )

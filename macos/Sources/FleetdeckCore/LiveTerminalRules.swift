@@ -82,8 +82,6 @@ public enum TerminalFont {
 /// Following the pane: when a size is one to give a session, and what the
 /// note over the terminal says after a font step.
 public enum TerminalSizing {
-    /// A pane must stay still this long before the session is told its size.
-    public static let settle: Duration = .milliseconds(150)
     public static let sizeNoteShown: Duration = .seconds(2)
 
     /// The pane's fit as a size to send, or nil when there is nothing to
