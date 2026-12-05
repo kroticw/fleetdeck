@@ -93,7 +93,7 @@ Geometry is pure Go (geometry.go, controller.go) [Go]. Points, origin top-left:
 - Fleet switch (`fleetdeckSwitchFleet`, capsule `fleet:<name>`, `fleets`, `newFleet`) drops the frame and navigates the board.
 - `fleetdeckPanel({side,folded})` saves widths, relays geometry and insets and tells that surface `folded`.
 - Reload (⌘R, `fleetdeckReload`) reloads the board at the page's last reported href and re-asks all surfaces with tries reset.
-- Only the board checks the build and shows the notice; the orchestrator surface gets the `панель` mark; the native sessions panel loads no page.
+- Only the board checks the build and shows the notice; the native side panels load no page and carry no build mark.
 - Page-load supervision, for the board and each surface (navscreen.go) [Go]: states `loading`, `panel`, `broken`, `leaving`; 3 tries; `navSilentWait` about 5.08 s, `pageLoadingWait` 2.856 s, retry pause 250 ms, process-loss reset 30 s; cancelled navigations are not failures; a word counts only after a commit since the last ask; after 3 tries the "did not load" page; a lost web content process reloads once, a second loss within 30 s shows the "keeps going down" page; every page the panel serves sets the marker (`TestEveryPageThePanelServesSetsTheMarker…`).
 
 ## 7. Bridge (`window.fleetdeckHost`)
