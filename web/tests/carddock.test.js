@@ -14,6 +14,7 @@ import {
   clampDockSize,
   createCardDock,
   effectiveDock,
+  markDockAttached,
   readDockPrefs,
   writeDockPref,
 } from "../js/carddock.js";
@@ -475,4 +476,141 @@ test("folded beside the document, the place is a mark and an unfold button, both
   fireEvent(m.host.querySelector(".card-dock-unfold"), "click");
   assert.equal(m.host.dataset.open, "true");
   assert.equal(m.terms.made.length, 2);
+});
+
+// --- in the window: the terminal is native -----------------------------------
+
+// A place whose terminal is the window's: what it tells the window, a box
+// watcher the test fires, frames run when the test says.
+function mountNative(options = {}) {
+  const told = [];
+  const frames = [];
+  let moved = null;
+  let unwatched = 0;
+  let box = { left: 10, top: 300, width: 600, height: 240 };
+  const m = mount({
+    ...options,
+    extra: {
+      ...options.extra,
+      nativeTerminal: (report) => told.push(report),
+      frame: (fn) => frames.push(fn),
+      watch: (el, fn) => {
+        moved = fn;
+        return () => {
+          unwatched += 1;
+        };
+      },
+      rect: (el) => (el.className === "card-dock-term" ? box : { left: 0, top: 0, right: 1000, bottom: 600, width: 1000, height: 600 }),
+    },
+  });
+  return {
+    ...m,
+    told,
+    frames,
+    flush: () => frames.splice(0).forEach((fn) => fn()),
+    move: (next) => {
+      box = next;
+      moved();
+    },
+    get unwatched() {
+      return unwatched;
+    },
+  };
+}
+
+test("in the window the place keeps the terminal's box and makes no xterm", () => {
+  const m = mountNative({ extra: { expand: true } });
+  m.dock.show({ short: ASK, from: "document" }, snap());
+  assert.equal(m.terms.made.length, 0, "the window draws the terminal");
+  assert.equal(m.host.dataset.native, "true");
+  assert.equal(m.host.querySelector(".card-dock-term").hidden, false, "the box is kept for the native terminal");
+  m.flush();
+  assert.deepEqual(m.told, [{ short: ASK, rect: { x: 10, y: 300, w: 600, h: 240 }, attached: true, folded: false }]);
+});
+
+test("the window is told at most once a frame, and only what changed", () => {
+  const m = mountNative({ extra: { expand: true } });
+  for (let i = 0; i < 5; i += 1) m.dock.show({ short: ASK, from: "document" }, snap());
+  assert.equal(m.frames.length, 1, "one frame asked for, however many redraws");
+  m.flush();
+  m.dock.show({ short: ASK, from: "document" }, snap());
+  m.flush();
+  assert.equal(m.told.length, 1, "the same report is not sent again");
+});
+
+test("the box moving or resizing tells the window where it is now", () => {
+  const m = mountNative({ extra: { expand: true } });
+  m.dock.show({ short: ASK, from: "document" }, snap());
+  m.flush();
+  m.move({ left: 620, top: 120, width: 380, height: 480 });
+  m.flush();
+  assert.deepEqual(m.told.at(-1).rect, { x: 620, y: 120, w: 380, h: 480 });
+});
+
+test("dragging the grip tells the window too", () => {
+  const m = mountNative({ extra: { expand: true } });
+  m.dock.show({ short: ASK, from: "document" }, snap());
+  m.flush();
+  fireEvent(m.grip, "pointerdown", { clientX: 0, clientY: 300, preventDefault() {} });
+  fireDocumentEvent(dom.document, "pointermove", { clientX: 0, clientY: 200 });
+  assert.equal(m.frames.length, 1);
+});
+
+test("folding tells the window to let the terminal go; opening, to attach it again", () => {
+  const m = mountNative({ extra: { expand: true } });
+  m.dock.show({ short: ASK, from: "document" }, snap());
+  m.flush();
+  fireEvent(openButton(m.host), "click");
+  m.flush();
+  assert.equal(m.told.at(-1).attached, false);
+  assert.equal(m.told.at(-1).folded, true);
+  fireEvent(openButton(m.host), "click");
+  m.flush();
+  assert.equal(m.told.at(-1).attached, true);
+  assert.equal(m.told.at(-1).folded, false);
+});
+
+test("a stopped session asks for no terminal: the resume note is the page's", () => {
+  const m = mountNative({ extra: { expand: true } });
+  m.dock.show({ short: "5e55a0ff", from: "document" }, snap());
+  m.flush();
+  assert.equal(m.told.at(-1).attached, false);
+  assert.equal(m.host.querySelector(".card-dock-stopped").hidden, false);
+});
+
+test("the place gone tells the window null, once, and stops watching the box", () => {
+  const m = mountNative({ extra: { expand: true } });
+  m.dock.show({ short: ASK, from: "document" }, snap());
+  m.flush();
+  m.dock.dispose();
+  m.flush();
+  assert.equal(m.told.at(-1), null);
+  assert.equal(m.told.filter((r) => r === null).length, 1);
+  assert.equal(m.unwatched, 1);
+});
+
+test("a place that never had an author tells the window nothing", () => {
+  const m = mountNative();
+  m.dock.dispose();
+  m.flush();
+  assert.deepEqual(m.told, []);
+});
+
+test("the window's word that the native terminal attached is said on the place", () => {
+  const m = mountNative({ extra: { expand: true } });
+  m.dock.show({ short: ASK, from: "document" }, snap());
+  m.host.className = "card-dock";
+  markDockAttached(dom.document.body, WORK);
+  assert.notEqual(m.host.dataset.attached, "true", "another session's word is not this place's");
+  markDockAttached(dom.document.body, ASK);
+  assert.equal(m.host.dataset.attached, "true");
+  fireEvent(openButton(m.host), "click");
+  assert.equal(m.host.dataset.attached, "false", "folded, it is let go");
+});
+
+test("in a browser tab the place makes its own xterm and tells nobody", () => {
+  const m = mount({ extra: { expand: true } });
+  m.dock.show({ short: ASK, from: "document" }, snap());
+  assert.equal(m.terms.made.length, 1);
+  assert.equal(m.host.dataset.native, undefined);
 });

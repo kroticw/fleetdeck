@@ -23,11 +23,11 @@ func surfaceName(kind string, gen int) string {
 }
 
 // parseSurfaceName is the kind and generation name carries, ok false for a
-// name that is no side surface's nor the session sheet's (sheetSurface, whose
-// generation counts its sheets).
+// name that is no side surface's nor the session sheet's or the dock's
+// (sheetSurface, dockSurface, whose generations count their own).
 func parseSurfaceName(name string) (kind string, gen int, ok bool) {
 	kind, digits, found := strings.Cut(name, "@")
-	if !found || (!slices.Contains(sideSurfaces, kind) && kind != sheetSurface) {
+	if !found || (!slices.Contains(sideSurfaces, kind) && kind != sheetSurface && kind != dockSurface) {
 		return "", 0, false
 	}
 	gen, err := strconv.Atoi(digits)

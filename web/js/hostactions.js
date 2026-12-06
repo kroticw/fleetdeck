@@ -8,7 +8,7 @@
 import { onHostMessage } from "./host.js";
 
 const ACCEPTS = {
-  board: new Set(["open", "limits", "limitSources", "setTheme", "insets", "glass"]),
+  board: new Set(["open", "limits", "limitSources", "setTheme", "insets", "glass", "dockAttached"]),
 };
 
 // The theme the window's bar may set: ui.theme's own values, "" the system's.
@@ -42,6 +42,11 @@ export function wireHostActions(win, host, targets) {
         return;
       case "glass":
         targets.setGlass(message.glass);
+        return;
+      // The native terminal over a card's session place has attached
+      // (web/js/carddock.js markDockAttached).
+      case "dockAttached":
+        if (typeof message.short === "string") targets.dockAttached?.(message.short);
         return;
     }
   });

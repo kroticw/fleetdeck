@@ -4,6 +4,7 @@ package main
 #cgo LDFLAGS: -framework Cocoa -framework WebKit -framework SwiftUI
 #include <stdlib.h>
 #include "frame_darwin.h"
+#include "nativedock_darwin.h"
 #include "nativeorchestrator_darwin.h"
 #include "nativesessions_darwin.h"
 #include "nativesheet_darwin.h"
@@ -123,11 +124,39 @@ func newNativeSheet(container unsafe.Pointer, gen int, short, theme string, onSt
 	return &surface{p: p, kind: sheetSurface, gen: gen, native: true}
 }
 
+// newNativeDock makes the native terminal of a card's docked session short in
+// container (the frame's dock view), named as surface dockSurface of
+// generation gen; the keys go back to board when it is taken down holding
+// them. It loads and attaches nothing: load and attachDock do.
+func newNativeDock(container, board unsafe.Pointer, gen int, short, theme string, onStand bool) *surface {
+	name := C.CString(surfaceName(dockSurface, gen))
+	cShort := C.CString(short)
+	cTheme := C.CString(theme)
+	defer func() {
+		C.free(unsafe.Pointer(name))
+		C.free(unsafe.Pointer(cShort))
+		C.free(unsafe.Pointer(cTheme))
+	}()
+	p := C.fd_native_dock_create(container, board, name, cShort, cTheme, cBool(onStand))
+	return &surface{p: p, kind: dockSurface, gen: gen, native: true}
+}
+
+// attachDock attaches the dock's terminal, or lets it go; any other surface
+// has no such thing.
+func (s *surface) attachDock(attached bool) {
+	if s.native && s.kind == dockSurface {
+		C.fd_native_dock_attach(s.p, cBool(attached))
+	}
+}
+
 func (s *surface) load(url string) {
 	s.url = url
 	cURL := C.CString(url)
 	defer C.free(unsafe.Pointer(cURL))
 	switch {
+	case s.native && s.kind == dockSurface:
+		C.fd_native_dock_load(s.p, cURL)
+		return
 	case s.native && s.kind == sheetSurface:
 		C.fd_native_sheet_load(s.p, cURL)
 		return
@@ -174,12 +203,18 @@ func (s *surface) send(message map[string]any) {
 	case sheetSurface:
 		C.fd_native_sheet_receive(s.p, cText)
 		return
+	case dockSurface:
+		C.fd_native_dock_receive(s.p, cText)
+		return
 	}
 	C.fd_native_sessions_receive(s.p, cText)
 }
 
 func (s *surface) focus() {
 	switch {
+	case s.native && s.kind == dockSurface:
+		C.fd_native_dock_focus(s.p)
+		return
 	case s.native && s.kind == sheetSurface:
 		C.fd_native_sheet_focus(s.p)
 		return
@@ -199,6 +234,8 @@ func (s *surface) close() {
 		s.calls.close()
 	}
 	switch {
+	case s.native && s.kind == dockSurface:
+		C.fd_native_dock_destroy(s.p)
 	case s.native && s.kind == sheetSurface:
 		C.fd_native_sheet_destroy(s.p)
 	case s.native && s.kind == "orchestrator":
@@ -282,6 +319,8 @@ type surfaceProbe struct {
 	orchestrator orchestratorProbe
 	// The native session sheet, made and taken down in the frame's sheet view.
 	sheet sheetProbe
+	// A card's docked native terminal, made and taken down in the frame's dock view.
+	dock dockProbe
 }
 
 func probeSurfacesForTest() surfaceProbe {
@@ -301,6 +340,7 @@ func probeSurfacesForTest() surfaceProbe {
 	surfaceEvents.Unlock()
 	out.orchestrator = probeNativeOrchestratorForTest(f)
 	out.sheet = probeNativeSheetForTest(f)
+	out.dock = probeNativeDockForTest(f)
 
 	const page = "http://127.0.0.1:7777/?fleet=work"
 	s := newSurface(f.board(), f.panelContent("sessions"), "board", 1, page, glassModeGlass, b)

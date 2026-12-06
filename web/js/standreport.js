@@ -216,7 +216,11 @@ export function cardSheetReport(win) {
     stage: stage ? rectOf(stage) : null,
     pane: pane ? rectOf(pane) : null,
     dock: shown ? rectOf(shown) : null,
-    terminal: term ? { open: shown.dataset.open === "true", attached: shown.dataset.attached === "true", screen: screenOf(term), ...rectOf(term) } : null,
+    // native: in the window the terminal is drawn natively over this box, and
+    // the window reports its frame (scripts/standcheck holds the two together).
+    terminal: term
+      ? { open: shown.dataset.open === "true", attached: shown.dataset.attached === "true", native: shown.dataset.native === "true", screen: screenOf(term), ...rectOf(term) }
+      : null,
     place: stage?.dataset.dock ?? null,
     chosen: stage?.dataset.chosen ?? null,
     // The open tab, and whose session is docked and where the sheet learnt who

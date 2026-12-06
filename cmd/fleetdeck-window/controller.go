@@ -64,7 +64,39 @@ type (
 	}
 	// closeSheet is the native session sheet taken down.
 	closeSheet struct{}
+	// openDock is the native terminal of a card's docked session made on
+	// Short, named as surface dockSurface of generation Gen, in the theme
+	// Theme; it attaches nothing until placeDock says so. It replaces any dock
+	// made before.
+	openDock struct {
+		Short, URL, Theme string
+		Gen               int
+	}
+	// placeDock lays the dock's terminal over Rect, the box the board's page
+	// keeps for it, in the board page's CSS px from its top left; Attached
+	// false lets the terminal go and hides it.
+	placeDock struct {
+		Rect     rect
+		Attached bool
+	}
+	// closeDock is the dock's native terminal taken down.
+	closeDock struct{}
 )
+
+// dockSurface is the native terminal over a card's docked session (web/js/
+// carddock.js nativeTerminal) among the surfaces: like the session sheet it
+// has no page, and comes and goes on the board page's word.
+const dockSurface = "dock"
+
+// dockReport is the board page's word on a card's docked terminal: whose it
+// is, the box kept for it, and whether it should be attached and whether the
+// place is folded.
+type dockReport struct {
+	Short    string `json:"short"`
+	Rect     rect   `json:"rect"`
+	Attached bool   `json:"attached"`
+	Folded   bool   `json:"folded"`
+}
 
 // sheetSurface is the native session sheet's kind among the surfaces: it is
 // no side surface, has no page to watch, and comes and goes on its own.
@@ -118,6 +150,11 @@ type controller struct {
 	// The sheet is the window's, so a reload of the board's page keeps it.
 	sheet    string
 	sheetGen int
+	// dock is the session whose native terminal lies over a card's dock, ""
+	// with none; dockGen counts the docks made. The dock is the board page's:
+	// a reload of the page takes it down.
+	dock    string
+	dockGen int
 }
 
 // newController frames the panel at panelURL. The window may be opened on a
@@ -182,6 +219,7 @@ func (c *controller) takeDown() {
 	c.framed = false
 	c.loads = map[string]*pageWatch{}
 	c.sheet = ""
+	c.dock = ""
 }
 
 // layout is the board's report of what page it is (spec 8).
@@ -197,8 +235,10 @@ func (c *controller) layout(version int, mode, fleet string) []effect {
 	}
 	if c.framed && fleet == c.fleet {
 		// The same page loaded again: a new document, which needs its insets
-		// and glass again. The surfaces are still there.
-		return append(c.boardInsets(), c.glassMessage("board")...)
+		// and glass again. The surfaces are still there; a dock over the old
+		// document's card is not.
+		out := append(c.dockGone(), c.boardInsets()...)
+		return append(out, c.glassMessage("board")...)
 	}
 	var out []effect
 	if c.framed {
@@ -262,8 +302,9 @@ func (c *controller) surfaceNavigated(surface string, e navEvent) []effect {
 // made between them.
 func (c *controller) current(name string) (string, bool) {
 	kind, gen, ok := parseSurfaceName(name)
-	// The sheet has no page: nothing of a page's load or navigation is its.
-	if !ok || kind == sheetSurface {
+	// The sheet and the dock have no page: nothing of a page's load or
+	// navigation is theirs.
+	if !ok || kind == sheetSurface || kind == dockSurface {
 		return "", false
 	}
 	c.mu.Lock()
@@ -387,6 +428,50 @@ func (c *controller) sheetGone() []effect {
 	return []effect{closeSheet{}}
 }
 
+// dockTerminal is the board page's word on a card's docked terminal, nil when
+// the place is gone: the native terminal is made for its session, laid over
+// the box the page keeps for it, attached while the page says so, and taken
+// down with the place. Nothing while the frame is down.
+func (c *controller) dockTerminal(r *dockReport) []effect {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.framed {
+		return nil
+	}
+	if r == nil || r.Short == "" {
+		return c.dockGone()
+	}
+	var out []effect
+	if r.Short != c.dock {
+		c.dock = r.Short
+		c.dockGen++
+		out = append(out, openDock{Short: r.Short, URL: c.pageURL(c.fleet), Theme: c.themeChoice, Gen: c.dockGen})
+	}
+	shown := r.Attached && !r.Folded && r.Rect.W > 0 && r.Rect.H > 0
+	return append(out, placeDock{Rect: r.Rect, Attached: shown})
+}
+
+// dockAttached is the dock's native terminal saying it has attached to short:
+// the board's page is told, and says so on the place, as an xterm's ready did.
+func (c *controller) dockAttached(short string) []effect {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if short == "" || short != c.dock {
+		return nil
+	}
+	return c.to("board", map[string]any{"type": "dockAttached", "short": short})
+}
+
+// dockGone takes the dock's native terminal down, if there is one. The caller
+// holds c.mu.
+func (c *controller) dockGone() []effect {
+	if c.dock == "" {
+		return nil
+	}
+	c.dock = ""
+	return []effect{closeDock{}}
+}
+
 func (c *controller) switchFleet(name string) []effect {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -471,6 +556,9 @@ func (c *controller) theme(choice string) []effect {
 	}
 	if c.framed && c.sheet != "" {
 		out = append(out, sendTo{Surface: sheetSurface, Message: map[string]any{"type": "theme", "choice": choice}})
+	}
+	if c.framed && c.dock != "" {
+		out = append(out, sendTo{Surface: dockSurface, Message: map[string]any{"type": "theme", "choice": choice}})
 	}
 	return out
 }
@@ -673,11 +761,12 @@ func (c *controller) reload() []effect {
 	return append([]effect{reloadBoard{}}, c.surfacesAskedAgain()...)
 }
 
-// reloadSurfaces is the board's page reloading: the surfaces go with it.
+// reloadSurfaces is the board's page reloading: the surfaces go with it, and
+// the dock over the old page's card goes.
 func (c *controller) reloadSurfaces() []effect {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.surfacesAskedAgain()
+	return append(c.dockGone(), c.surfacesAskedAgain()...)
 }
 
 func (c *controller) surfacesAskedAgain() []effect {

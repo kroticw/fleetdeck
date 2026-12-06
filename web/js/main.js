@@ -4,6 +4,7 @@ import { renderHeader, HEADER_PARTS, limitsOf, limitsMenuOf, createStalledTracke
 import { renderBoard } from "./board.js";
 import { renderOrchestrator } from "./orchestrator.js";
 import { createCardPanel, cardPathForLink } from "./card.js";
+import { markDockAttached } from "./carddock.js";
 import { createReader } from "./reader.js";
 import { createReviewPanel } from "./review.js";
 import { createSections } from "./sections.js";
@@ -115,6 +116,9 @@ const sessionPanel = document.getElementById("session-panel");
 // each says when it opens (announceSheet): the window's own session sheet lies
 // over the board, and goes for it.
 const noOverlay = { open() {}, close() {} };
+// In the window a card's and a review's docked terminal is the window's own,
+// drawn natively over the place the dock keeps for it (web/js/carddock.js).
+const dockTerminal = host ? (report) => callHost(window, "fleetdeckDockTerminal", report) : undefined;
 const cardPanel = announceSheet(window, host, center
   ? createCardPanel(document.getElementById("card-panel"), {
       onOpenSession: (short) => showSession(short),
@@ -131,6 +135,7 @@ const cardPanel = announceSheet(window, host, center
       // to the orchestrator's own terminal (web/js/carddock.js): through the
       // window in the fleetdeck window, in the page in a browser tab.
       toOrchestrator: () => routes.openOrchestrator(),
+      nativeTerminal: dockTerminal,
       // A [[link]] in the author's terminal opens a card the way a link in any
       // session's terminal does. Read when a card opens, not now: the links
       // are defined further down.
@@ -159,6 +164,7 @@ const reviewPanel = announceSheet(window, host, center
         cardPanel.open(path, how);
       },
       toOrchestrator: () => routes.openOrchestrator(),
+      nativeTerminal: dockTerminal,
       get links() {
         return terminalLinks;
       },
@@ -477,6 +483,7 @@ if (host) {
     },
     openSession: showSession,
     openDomain,
+    dockAttached: (short) => markDockAttached(document, short),
     toggleLimits: (at) => limitsPopover?.toggle(at),
     // "Sources…" in the bar's limits menu: the settings the limits come from.
     openLimitSources,

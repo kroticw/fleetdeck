@@ -20,6 +20,7 @@ const TARGETS = [
   "setInsets",
   "setGlass",
   "setTitlebar",
+  "dockAttached",
 ];
 
 // The panels are under the window's bar (T-226): no page has the title bar's
@@ -120,4 +121,13 @@ test("an unknown message is skipped", () => {
   const { send, calls } = setup("board");
   send({ type: "teleport" });
   assert.deepEqual(calls, []);
+});
+
+// The native terminal over a card's session place has attached: the board says
+// so on the place (web/js/carddock.js markDockAttached).
+test("the board hears that a dock's native terminal attached", () => {
+  const { send, calls } = setup("board");
+  send({ type: "dockAttached", short: "ab12cd34" });
+  send({ type: "dockAttached" });
+  assert.deepEqual(calls, [["dockAttached", "ab12cd34"]]);
 });

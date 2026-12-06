@@ -296,7 +296,10 @@ fi
 # the tab opens, later than the sheet itself: the frame is taken once the board
 # says it has attached, and a moment after, for its first screen to be drawn.
 # A frame taken before showed an empty terminal (run 36341858143); the gate
-# (scripts/standcheck) holds the terminal to having attached either way.
+# (scripts/standcheck) holds the terminal to having attached either way. In the
+# window the terminal is native: the window tells the board when it has
+# attached, and reports its frame ("the dock surface reports its dock
+# terminal"), which the gate holds to the box the board keeps for it.
 # Folded beside the document (carddoc-rail) there is no terminal: the frame is
 # taken once the sheet has read the document's author, whose mark the strip
 # shows.

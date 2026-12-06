@@ -465,6 +465,109 @@ func TestTheSheetsNameIsNoPagesSurface(t *testing.T) {
 	}
 }
 
+// A card's docked terminal: made natively on the board page's word, laid over
+// the box the page keeps for it and attached while the page says so, and taken
+// down when the page says the place is gone.
+func TestTheDockFollowsTheBoardPagesWord(t *testing.T) {
+	c := loadedFrame()
+	c.theme("dark")
+	box := rect{X: 420, Y: 360, W: 600, H: 280}
+	got := c.dockTerminal(&dockReport{Short: "ab12cd34", Rect: box, Attached: true})
+	want := []effect{
+		openDock{Short: "ab12cd34", URL: "http://127.0.0.1:7777/?fleet=work", Theme: "dark", Gen: 1},
+		placeDock{Rect: box, Attached: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("first report: %#v", got)
+	}
+	// The box moved: laid over it again, the same terminal.
+	moved := rect{X: 700, Y: 120, W: 380, H: 500}
+	if got := c.dockTerminal(&dockReport{Short: "ab12cd34", Rect: moved, Attached: true}); !reflect.DeepEqual(got, []effect{placeDock{Rect: moved, Attached: true}}) {
+		t.Fatalf("moved: %#v", got)
+	}
+	// Folded, or not to be attached, or with no box: let go and hidden.
+	for _, r := range []dockReport{
+		{Short: "ab12cd34", Rect: moved, Attached: true, Folded: true},
+		{Short: "ab12cd34", Rect: moved},
+		{Short: "ab12cd34", Rect: rect{X: 700, Y: 120}, Attached: true},
+	} {
+		if got := c.dockTerminal(&r); !reflect.DeepEqual(got, []effect{placeDock{Rect: r.Rect, Attached: false}}) {
+			t.Fatalf("%+v: %#v, want it let go", r, got)
+		}
+	}
+	// Another session's place: a new dock of its own generation.
+	if got := c.dockTerminal(&dockReport{Short: "codex:ef56", Rect: box, Attached: true}); len(got) != 2 || got[0].(openDock).Gen != 2 {
+		t.Fatalf("another session: %#v", got)
+	}
+	if got := c.dockTerminal(nil); !reflect.DeepEqual(got, []effect{closeDock{}}) {
+		t.Fatalf("gone: %#v", got)
+	}
+	if got := c.dockTerminal(nil); len(got) != 0 {
+		t.Fatalf("gone twice: %#v, want nothing", got)
+	}
+	if got := started().dockTerminal(&dockReport{Short: "ab12cd34", Rect: box, Attached: true}); len(got) != 0 {
+		t.Fatalf("with the frame down: %#v, want nothing", got)
+	}
+}
+
+// The dock's terminal attached: the board's page is told, for its place; a
+// word from a dock taken down is nobody's.
+func TestTheDockSaysItAttachedToTheBoard(t *testing.T) {
+	c := loadedFrame()
+	if got := c.dockAttached("ab12cd34"); len(got) != 0 {
+		t.Fatalf("no dock: %#v, want nothing", got)
+	}
+	c.dockTerminal(&dockReport{Short: "ab12cd34", Rect: rect{W: 10, H: 10}, Attached: true})
+	want := []effect{sendTo{Surface: "board", Message: map[string]any{"type": "dockAttached", "short": "ab12cd34"}}}
+	if got := c.dockAttached("ab12cd34"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("effects = %#v", got)
+	}
+	if got := c.dockAttached("other"); len(got) != 0 {
+		t.Fatalf("another session's word: %#v, want nothing", got)
+	}
+}
+
+// The dock is the board page's: the page loaded again or reloading takes it
+// down, a fleet switch takes it down with the frame, and the theme reaches it
+// while it is there.
+func TestTheDockGoesWithTheBoardsPage(t *testing.T) {
+	c := loadedFrame()
+	report := &dockReport{Short: "ab12cd34", Rect: rect{W: 10, H: 10}, Attached: true}
+	c.dockTerminal(report)
+	if got := c.theme("light"); !reflect.DeepEqual(got[len(got)-1], sendTo{Surface: dockSurface, Message: map[string]any{"type": "theme", "choice": "light"}}) {
+		t.Fatalf("theme effects = %#v, want the dock told last", got)
+	}
+	if got := c.layout(1, "panel", "work"); len(got) == 0 || !reflect.DeepEqual(got[0], closeDock{}) {
+		t.Fatalf("the page loaded again: %#v, want the dock closed first", got)
+	}
+	c.dockTerminal(report)
+	if got := c.reloadSurfaces(); len(got) == 0 || !reflect.DeepEqual(got[0], closeDock{}) {
+		t.Fatalf("the page reloading: %#v, want the dock closed first", got)
+	}
+	c.dockTerminal(report)
+	c.switchFleet("home")
+	if c.dock != "" {
+		t.Fatalf("after a fleet switch the dock is still %q", c.dock)
+	}
+	for _, e := range c.theme("dark") {
+		if s, ok := e.(sendTo); ok && s.Surface == dockSurface {
+			t.Fatalf("a closed dock was told the theme: %#v", e)
+		}
+	}
+}
+
+// The dock has no page: a page's word under its name is nobody's.
+func TestTheDocksNameIsNoPagesSurface(t *testing.T) {
+	c := loadedFrame()
+	name := surfaceName(dockSurface, 1)
+	if kind, gen, ok := parseSurfaceName(name); !ok || kind != dockSurface || gen != 1 {
+		t.Fatalf("parseSurfaceName(%q) = %q %d %v", name, kind, gen, ok)
+	}
+	if _, ok := c.current(name); ok {
+		t.Fatal("the dock's name was taken as a surface shown now")
+	}
+}
+
 // A domain's window is drawn by the board over the whole window, whichever
 // panel asked for it; its name rides in path.
 func TestOpeningADomainFromASideSurfaceGoesToTheBoardAndFocusesIt(t *testing.T) {

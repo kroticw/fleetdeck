@@ -291,9 +291,23 @@ test("a card sheet reports its document, its session, where the session is and w
   );
   assert.deepEqual(report.stage, { x: 400, y: 120, w: 820, h: 560 });
   assert.deepEqual(report.pane, { x: 400, y: 120, w: 450.3, h: 560 });
-  assert.deepEqual(report.terminal, { open: true, attached: false, screen: null, x: 858, y: 160, w: 362, h: 480 });
+  assert.deepEqual(report.terminal, { open: true, attached: false, native: false, screen: null, x: 858, y: 160, w: 362, h: 480 });
   assert.equal(report.place, "right");
   assert.equal(report.chosen, "right");
+});
+
+// In the window the docked terminal is native: the page keeps its box and says
+// so, and the window reports the native frame for the gate to hold to it.
+test("a card sheet in the window says its docked terminal is native", () => {
+  const report = cardSheetReport(
+    fakeCardSheetWindow({
+      stage: box(0, 0, 900, 500),
+      pane: box(0, 0, 500, 500),
+      dock: box(508, 0, 392, 500, { dataset: { open: "true", attached: "true", native: "true", short: "5e55a002", from: "document" } }),
+      term: box(508, 40, 392, 400),
+    }),
+  );
+  assert.deepEqual(report.terminal, { open: true, attached: true, native: true, screen: null, x: 508, y: 40, w: 392, h: 400 });
 });
 
 // Which tab is open and whose session is docked, and where the sheet learnt who

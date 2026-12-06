@@ -82,6 +82,9 @@ func (n *standNatives) showToolbar(bool)       {}
 
 func (n *standNatives) openSheet(string, string, string, int) {}
 func (n *standNatives) closeSheet()                           {}
+func (n *standNatives) openDock(string, string, string, int)  {}
+func (n *standNatives) placeDock(rect, bool)                  {}
+func (n *standNatives) closeDock()                            {}
 
 // standFrame is what is on the screen: the window's width as laid out, the
 // panels' widths and inner edges, the row's width and minimum, its capsules,

@@ -32,6 +32,13 @@ type natives interface {
 	// takes it down. One sheet at a time: a new one replaces the last.
 	openSheet(short, url, theme string, gen int)
 	closeSheet()
+	// openDock makes the native terminal of a card's docked session short,
+	// named dockSurface of generation gen, reading the panel at url, in place
+	// of any made before; placeDock lays it over rect, the board page's box
+	// for it, attached and shown or let go and hidden; closeDock takes it down.
+	openDock(short, url, theme string, gen int)
+	placeDock(r rect, attached bool)
+	closeDock()
 }
 
 // runEffects carries effects out in the order the controller gave them.
@@ -78,6 +85,12 @@ func runEffects(n natives, effects []effect) {
 			n.openSheet(e.Short, e.URL, e.Theme, e.Gen)
 		case closeSheet:
 			n.closeSheet()
+		case openDock:
+			n.openDock(e.Short, e.URL, e.Theme, e.Gen)
+		case placeDock:
+			n.placeDock(e.Rect, e.Attached)
+		case closeDock:
+			n.closeDock()
 		}
 	}
 }

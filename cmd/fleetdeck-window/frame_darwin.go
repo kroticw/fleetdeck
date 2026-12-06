@@ -39,6 +39,13 @@ func (f *frame) layout(g geometry) {
 func (f *frame) sheet() unsafe.Pointer { return C.fd_frame_sheet(f.p) }
 func (f *frame) showSheet(shown bool)  { C.fd_frame_show_sheet(f.p, cBool(shown)) }
 
+// dock is the view a card's docked native terminal goes into; placeDock lays
+// it over r, a box in the board page's CSS px, and shows it, or hides it.
+func (f *frame) dock() unsafe.Pointer { return C.fd_frame_dock(f.p) }
+func (f *frame) placeDock(r rect, shown bool) {
+	C.fd_frame_place_dock(f.p, fdRect(r), cBool(shown))
+}
+
 func cBool(b bool) C.int {
 	if b {
 		return 1
@@ -281,6 +288,11 @@ type bandProbe struct {
 	sheetFrame                                       rect
 	sheetBand, sheetCapsule, sheetPanel, sheetItself bool
 	sheetScrimTakesTheBoard, boardBackAfterTheSheet  bool
+	// A card's docked native terminal over the board: the root's subview
+	// order (board, dock, scrim, band), where it lies, and where clicks land.
+	dockOrder                                [4]int
+	dockFrame                                rect
+	dockItself, dockBand, boardBackAfterDock bool
 	// Counts of drag, zoom, fill, minimize.
 	press       [4]int
 	doubleClick map[string][4]int
@@ -371,6 +383,21 @@ func probeBandForTest(g geometry) bandProbe {
 	out.sheetScrimTakesTheBoard = within(boardX, g.Sheet.Y-20, C.fd_test_scrim(f.p))
 	f.showSheet(false)
 	out.boardBackAfterTheSheet = within(boardX, g.Sheet.Y-20, f.board())
+
+	// A card's docked terminal laid over its box on the board, up into the
+	// band: a press on it is the terminal's and never the board's, and the band
+	// keeps its own. Hidden, the board has its clicks back.
+	dockBox := rect{X: boardX - 100, Y: 10, W: 300, H: 200}
+	f.placeDock(dockBox, true)
+	dockView := C.fd_test_add_subview(f.dock(), fdRect(rect{W: dockBox.W, H: dockBox.H}))
+	for i, v := range []unsafe.Pointer{f.board(), f.dock(), C.fd_test_scrim(f.p), band} {
+		out.dockOrder[i] = int(C.fd_test_subview_index(root, v))
+	}
+	out.dockFrame = rectOf(C.fd_test_frame_of(f.dock()))
+	out.dockItself = within(boardX, 120, dockView)
+	out.dockBand = fromWindow(boardX, 30, band)
+	f.placeDock(rect{}, false)
+	out.boardBackAfterDock = within(boardX, 120, f.board())
 
 	f.setDragBand(20)
 	out.boardBelowAShortBand = within(boardX, 30, f.board())
