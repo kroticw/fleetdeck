@@ -77,6 +77,7 @@ public struct Strings: Sendable {
         "open_card": ("card", "карточка"),
         "open_card_hint": ("Open this session's card", "Открыть карточку этой сессии"),
         "rename_hint": ("double-click or Enter to rename", "двойной клик или Enter — переименовать"),
+        "edit_label": ("edit the name", "изменить имя"),
         "stopped_badge": ("Stopped", "Остановлена"),
         "gone_badge": ("Gone", "Не поднять"),
         "last_state": ("last state", "последнее состояние"),
