@@ -20,6 +20,14 @@ public struct Strings: Sendable {
         return russian ? (pair.ru ?? pair.en) : pair.en
     }
 
+    /// The sentence for a code the panel was sent, under "<prefix>_<code>", or
+    /// "" when there is no code or no sentence for it, so the caller falls back
+    /// to the words that came with the code (reasonText).
+    public func reason(_ prefix: String, code: String?) -> String {
+        guard let code, !code.isEmpty, Strings.table["\(prefix)_\(code)"] != nil else { return "" }
+        return self["\(prefix)_\(code)"]
+    }
+
     static let table: [String: (en: String, ru: String?)] = [
         "context": ("context", "контекст"),
         "estimated": ("Estimated from transcript — no reporter installed", "Оценено по транскрипту — репортер не установлен"),
@@ -94,6 +102,49 @@ public struct Strings: Sendable {
         "card_no_number_hint": ("this card has no number: it was created without the board's new_card.py script", "у этой карточки нет номера: её завели не через new_card.py"),
         "card_no_number": ("no number", "без номера"),
         "card_number_hint": ("the card's own number — this is the one to say out loud", "номер самой карточки — вслух называют его"),
+        // The card sheet (web/js/card.js, cardtabs.js, doccards.js, docauthor.js).
+        "card_close": ("close", "закрыть"),
+        "card_waiting": ("waiting for the first snapshot", "ждём первый снимок"),
+        "card_gone": ("card is gone", "карточка исчезла"),
+        "card_parse_error": ("this card does not parse, so its fields cannot be edited here", "карточка не разбирается, править её поля отсюда нельзя"),
+        "card_not_committed": ("the change is in the card file and did not reach the git history", "правка лежит в файле карточки и не попала в историю git"),
+        "card_write_refused": ("the change was refused and nothing was written", "правка отклонена, ничего не записано"),
+        "card_refused_session_required": ("the card has no session, and without one only the stage new is accepted. To start a session, drag the card into the active column on the board.",
+                                          "у карточки нет сессии, а без неё принимается только стадия new. Чтобы поднять сессию, перетащите карточку в колонку active на доске."),
+        "card_refused_done_holds_progress_100": ("at the stage done progress stays 100. Change the stage first, then progress.",
+                                                 "на стадии done progress остаётся 100. Сначала смените стадию, потом progress."),
+        "card_refused_repo_outside_home": ("repo is a folder from the home directory, e.g. src/fleetdeck, or empty to work in ~ itself.",
+                                           "repo — это папка от домашнего каталога, например src/fleetdeck, или пусто, чтобы работать в самом ~."),
+        "card_refused_repo_not_a_directory": ("there is no such folder in the home directory. Give a folder from ~, e.g. src/fleetdeck, or leave repo empty to work in ~ itself.",
+                                              "такой папки в домашнем каталоге нет. Укажите папку от ~, например src/fleetdeck, или оставьте repo пустым, чтобы работать в самом ~."),
+        "card_field_stage": ("Stage", "Стадия"),
+        "card_field_progress": ("Progress", "Прогресс"),
+        "card_field_repo": ("Repository", "Репозиторий"),
+        "card_repo_home": ("~ (home directory)", "~ (домашний каталог)"),
+        "backlinks": ("linked from", "ссылаются сюда"),
+        "card_docs": ("documents", "документы"),
+        "card_doc_missing": ("opens nothing: no card or document has this name, or two documents share it",
+                             "не открывается: нет ни карточки, ни документа с таким именем, или документов с ним несколько"),
+        "card_tab_card": ("Card", "Карточка"),
+        "card_tabs_more": ("{n} more", "ещё {n}"),
+        "card_doc_author": ("written by {short}", "написала {short}"),
+        "card_doc_author_from_document": ("from the document", "из документа"),
+        "card_doc_author_from_card": ("from the card", "из карточки"),
+        "card_doc_loading": ("Loading the document…", "Документ загружается…"),
+        "card_doc_failed": ("the document could not be read", "документ не прочитан"),
+        "author_state_orchestrator": ("written by the orchestrator", "написал оркестратор"),
+        "author_state_unknown": ("its session is not known to the panel", "панель не знает его сессию"),
+        "author_state_dead": ("its session is gone", "его сессии больше нет"),
+        "author_state_stopped": ("its session is stopped", "его сессия остановлена"),
+        "author_state_stalled": ("its session is stalled", "его сессия встала"),
+        "author_state_waiting": ("its session is waiting for an answer", "его сессия ждёт ответа"),
+        "author_state_working": ("its session is working", "его сессия работает"),
+        "doc_cards": ("cards", "карточки"),
+        "dock_state_stopped": ("stopped", "остановлена"),
+        "session_dead": ("session is dead", "сессия мертва"),
+        "session_stopped": ("session is stopped", "сессия остановлена"),
+        "docs_reveal": ("Show in Finder", "Показать в Finder"),
+        "review_open": ("review", "ревью"),
         // The live terminal (LiveTerminal.swift, after web/js/liveterminal.js).
         "terminal_not_connected": ("the terminal is not connected yet", "терминал ещё не подключён"),
         "terminal_read_only": ("this terminal only shows the session: the control key is unavailable, so typing is off", "этот терминал только показывает сессию: ключа управления нет, поэтому набор выключен"),

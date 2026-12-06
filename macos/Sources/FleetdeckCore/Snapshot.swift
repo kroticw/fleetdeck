@@ -1,11 +1,32 @@
 import Foundation
 
-/// The part of the panel's snapshot (internal/state.Snapshot, pushed on /ws) the
-/// client shows. Fields it does not model are ignored.
+/// The panel's snapshot (internal/state.Snapshot, pushed on /ws) as the client
+/// shows it. Fields it does not model are ignored, and any field may be absent:
+/// Go omits the empty ones and marshals a slice it never filled as null.
 public struct Snapshot: Decodable, Sendable, Equatable {
     public var sessions: [Session]
-    /// Card heads only (`/ws?cards=heads`): the list names a card, never reads it.
-    public var cards: [CardHead]
+    /// Whole cards, or heads only (`/ws?cards=heads`): then body and links are empty.
+    public var cards: [Card]
+    /// The cards whose session is dead, and whose session is stopped (paths).
+    public var orphanCards: [String]
+    public var stoppedCards: [String]
+    public var boardError: String?
+    /// The board's commit queue; absent when everything is committed.
+    public var boardCommits: CommitState?
+    public var canStartWork: Bool
+    public var codexEnabled: Bool
+    public var defaultExecutor: String?
+    /// Moves when a document under the documentation roots appears, goes or changes.
+    public var docsRevision: String?
+    public var limits: Limits?
+    public var limitsSource: String?
+    public var limitsLabels: [String: String]
+    public var codexLimits: Limits?
+    public var usageError: String?
+    public var usageErrorKind: String?
+    public var build: Build?
+    /// When the panel took it, as Go marshals a time.Time (parseGoTime).
+    public var at: String?
     public var starting: [Start]
     public var domains: [Domain]
     public var orchestratorSession: String?
@@ -30,6 +51,8 @@ public struct Snapshot: Decodable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case sessions, cards, starting, domains, orchestratorSession, fleet, fleets
+        case orphanCards, stoppedCards, boardError, boardCommits, canStartWork, codexEnabled, defaultExecutor
+        case docsRevision, limits, limitsSource, limitsLabels, codexLimits, usageError, usageErrorKind, build, at
         case daemonError, jobsError, language, theme, glass
         case terminalFontSize, accent, terminalBackground
         case orchestratorBriefPath, orchestratorBriefMissing, orchestratorBriefForeign
@@ -39,7 +62,23 @@ public struct Snapshot: Decodable, Sendable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         // Go marshals an empty slice it never filled as null.
         sessions = try c.decodeIfPresent([Session].self, forKey: .sessions) ?? []
-        cards = try c.decodeIfPresent([CardHead].self, forKey: .cards) ?? []
+        cards = try c.decodeIfPresent([Card].self, forKey: .cards) ?? []
+        orphanCards = try c.decodeIfPresent([String].self, forKey: .orphanCards) ?? []
+        stoppedCards = try c.decodeIfPresent([String].self, forKey: .stoppedCards) ?? []
+        boardError = try c.decodeIfPresent(String.self, forKey: .boardError)
+        boardCommits = try c.decodeIfPresent(CommitState.self, forKey: .boardCommits)
+        canStartWork = try c.decodeIfPresent(Bool.self, forKey: .canStartWork) ?? false
+        codexEnabled = try c.decodeIfPresent(Bool.self, forKey: .codexEnabled) ?? false
+        defaultExecutor = try c.decodeIfPresent(String.self, forKey: .defaultExecutor)
+        docsRevision = try c.decodeIfPresent(String.self, forKey: .docsRevision)
+        limits = try c.decodeIfPresent(Limits.self, forKey: .limits)
+        limitsSource = try c.decodeIfPresent(String.self, forKey: .limitsSource)
+        limitsLabels = try c.decodeIfPresent([String: String].self, forKey: .limitsLabels) ?? [:]
+        codexLimits = try c.decodeIfPresent(Limits.self, forKey: .codexLimits)
+        usageError = try c.decodeIfPresent(String.self, forKey: .usageError)
+        usageErrorKind = try c.decodeIfPresent(String.self, forKey: .usageErrorKind)
+        build = try c.decodeIfPresent(Build.self, forKey: .build)
+        at = try c.decodeIfPresent(String.self, forKey: .at)
         starting = try c.decodeIfPresent([Start].self, forKey: .starting) ?? []
         domains = try c.decodeIfPresent([Domain].self, forKey: .domains) ?? []
         orchestratorSession = try c.decodeIfPresent(String.self, forKey: .orchestratorSession)
@@ -63,22 +102,104 @@ public struct Snapshot: Decodable, Sendable, Equatable {
     }
 }
 
-public struct CardHead: Decodable, Sendable, Equatable {
+/// One card as internal/board.Card marshals it. A head (`cards=heads`) has no
+/// body and no links, and both read empty.
+public struct Card: Decodable, Sendable, Equatable {
     public var path: String?
     public var id: String?
-    public var title: String?
-    /// The short id of the session working it, and where it stands: what
-    /// tells the session sheet a session's history may have changed.
-    public var session: String?
+    public var zone: String?
     public var stage: String?
+    public var progress: Int
+    /// The short id of the session working it.
+    public var session: String?
+    public var executor: String?
+    public var repo: String?
+    public var worktree: String?
+    public var created: String?
+    public var title: String?
+    public var body: String
+    /// The note names its [[links]] point at, in the order the body has them.
+    public var links: [String]
+    /// Set when the frontmatter does not parse: the fields are not editable then.
+    public var parseError: String?
 
-    public init(path: String?, id: String?, title: String?, session: String? = nil, stage: String? = nil) {
+    public init(path: String?, id: String?, title: String?, session: String? = nil, stage: String? = nil,
+                zone: String? = nil, progress: Int = 0, executor: String? = nil, repo: String? = nil,
+                worktree: String? = nil, created: String? = nil, body: String = "", links: [String] = [],
+                parseError: String? = nil) {
         self.path = path
         self.id = id
         self.title = title
         self.session = session
         self.stage = stage
+        self.zone = zone
+        self.progress = progress
+        self.executor = executor
+        self.repo = repo
+        self.worktree = worktree
+        self.created = created
+        self.body = body
+        self.links = links
+        self.parseError = parseError
     }
+
+    enum CodingKeys: String, CodingKey {
+        case path, id, zone, stage, progress, session, executor, repo, worktree, created, title, body, links, parseError
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        path = try c.decodeIfPresent(String.self, forKey: .path)
+        id = try c.decodeIfPresent(String.self, forKey: .id)
+        zone = try c.decodeIfPresent(String.self, forKey: .zone)
+        stage = try c.decodeIfPresent(String.self, forKey: .stage)
+        progress = try c.decodeIfPresent(Int.self, forKey: .progress) ?? 0
+        session = try c.decodeIfPresent(String.self, forKey: .session)
+        executor = try c.decodeIfPresent(String.self, forKey: .executor)
+        repo = try c.decodeIfPresent(String.self, forKey: .repo)
+        worktree = try c.decodeIfPresent(String.self, forKey: .worktree)
+        created = try c.decodeIfPresent(String.self, forKey: .created)
+        title = try c.decodeIfPresent(String.self, forKey: .title)
+        body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
+        links = try c.decodeIfPresent([String].self, forKey: .links) ?? []
+        parseError = try c.decodeIfPresent(String.self, forKey: .parseError)
+    }
+}
+
+/// What the session list and the live terminal called a card before the
+/// snapshot carried whole ones.
+public typealias CardHead = Card
+
+/// The board's commit queue (board.CommitState).
+public struct CommitState: Decodable, Sendable, Equatable {
+    public var queued: Int?
+    public var failed: Int?
+    public var error: String?
+}
+
+/// The account's usage windows (usage.Limits), times as Go marshals them.
+public struct Limits: Decodable, Sendable, Equatable {
+    public struct Window: Decodable, Sendable, Equatable {
+        public var utilization: Double?
+        public var resetsAt: String?
+    }
+
+    public var fiveHour: Window?
+    public var sevenDay: Window?
+    public var fetchedAt: String?
+    public var spendLimit: Window?
+}
+
+/// What the panel was built from (buildinfo.Fingerprint).
+public struct Build: Decodable, Sendable, Equatable {
+    public var web: String?
+    public var version: String?
+    public var executable: String?
+    public var revision: String?
+    public var modified: Bool?
+    public var commitTime: String?
+    public var builtAt: String?
+    public var owner: Int?
 }
 
 /// A card whose worker is being started (state.Start).
