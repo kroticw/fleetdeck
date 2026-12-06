@@ -151,7 +151,7 @@ public struct PanelClient: Sendable {
         guard (200..<300).contains(status) else { throw refusal(data, status) }
     }
 
-    private func exchange(_ url: URL, method: String, body: [String: String]?,
+    func exchange(_ url: URL, method: String, body: [String: Any]?,
                           timeout: TimeInterval = 30) async throws(Refusal) -> (Data, Int) {
         var request = URLRequest(url: url)
         request.httpMethod = method
@@ -171,7 +171,7 @@ public struct PanelClient: Sendable {
 
     /// The server's error text when it sent one, its status otherwise, and the
     /// rule's code when there is one (refusal, messageFor).
-    private func refusal(_ data: Data, _ status: Int) -> Refusal {
+    func refusal(_ data: Data, _ status: Int) -> Refusal {
         let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         let error = (object?["error"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let code = (object?["code"] as? String).flatMap { $0.isEmpty ? nil : $0 }
