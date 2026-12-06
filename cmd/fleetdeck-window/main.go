@@ -334,7 +334,7 @@ func main() {
 					log.Printf("fleetdeck-window: the notice about the panel at %s is taken down: %s", *url, describeEvent(e))
 				}
 				// The board's page repaints the notice (noticeScript).
-				glass.view().Eval("window." + noticeRepaintFunction + " && window." + noticeRepaintFunction + "()")
+				glass.w.Eval("window." + noticeRepaintFunction + " && window." + noticeRepaintFunction + "()")
 			}
 			show(scr.on(e))
 		})
@@ -425,7 +425,7 @@ func main() {
 	// After the bindings, so the script finds them; before the first
 	// navigation, so it runs in the first page too. The host object tells the
 	// board's page it is the board of the glass window (web/js/host.js).
-	w.Init(hostScript("board", glass.mode, nil))
+	w.Init(hostScript(glass.mode))
 	// Every page the board shows tells the window the empty band at its top,
 	// which the window is dragged by (web/js/topband.js).
 	w.Init(topBandScript())
@@ -518,7 +518,7 @@ func main() {
 			if watch := watchOf(); watch != nil {
 				source = watch.heard(source)
 			}
-			runUpdate(glass.view(), glass.tellUpdate, *url, canonical, source, kept)
+			runUpdate(glass.w, glass.tellUpdate, *url, canonical, source, kept)
 		}()
 	}
 	if err := w.Bind(updateBindingName, update); err != nil {

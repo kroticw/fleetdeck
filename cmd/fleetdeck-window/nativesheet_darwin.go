@@ -4,7 +4,7 @@ package main
 #include <stdlib.h>
 #include "liveterminal_darwin.h"
 #include "nativesheet_darwin.h"
-#include "surface_darwin.h"
+#include "testhelpers_darwin.h"
 */
 import "C"
 

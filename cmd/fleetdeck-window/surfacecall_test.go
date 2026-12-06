@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestASurfaceCallCarriesItsPromiseBindingAndArgument(t *testing.T) {
+func TestASurfaceCallCarriesItsIDBindingAndArgument(t *testing.T) {
 	call, err := parseSurfaceCall(`{"id":7,"name":"fleetdeckOpen","args":{"kind":"card","path":"a.md"}}`)
 	if err != nil {
 		t.Fatal(err)
@@ -26,32 +26,6 @@ func TestAMessageThatIsNotACallIsRefused(t *testing.T) {
 	}
 }
 
-func TestTheReplySettlesThePromiseWithTheAnswerOrTheError(t *testing.T) {
-	if got := replyScript(4, map[string]string{"ok": "yes"}, nil); got != `window.fleetdeckHost&&window.fleetdeckHost._reply(4,true,{"ok":"yes"})` {
-		t.Fatalf("answer = %s", got)
-	}
-	if got := replyScript(5, nil, errors.New(`no "such" binding`)); got != `window.fleetdeckHost&&window.fleetdeckHost._reply(5,false,"no \"such\" binding")` {
-		t.Fatalf("error = %s", got)
-	}
-}
-
-func TestASurfaceCallIsAnsweredForTheSurfaceThatMadeIt(t *testing.T) {
-	b := newBridge()
-	b.handle("fleetdeckOpen", func(surface string, args json.RawMessage) (any, error) {
-		return surface + " " + string(args), nil
-	})
-	got := answerSurfaceCall(b, "sessions", `{"id":2,"name":"fleetdeckOpen","args":"x"}`)
-	if got != `window.fleetdeckHost&&window.fleetdeckHost._reply(2,true,"sessions \"x\"")` {
-		t.Fatalf("reply = %s", got)
-	}
-	if got := answerSurfaceCall(b, "sessions", `{"id":3,"name":"fleetdeckTeleport","args":null}`); got != `window.fleetdeckHost&&window.fleetdeckHost._reply(3,false,"unknown binding: fleetdeckTeleport")` {
-		t.Fatalf("unknown = %s", got)
-	}
-	if got := answerSurfaceCall(b, "sessions", `hello`); got != "" {
-		t.Fatalf("not a call = %q, want nothing", got)
-	}
-}
-
 func TestAMessageForThePageIsHandedToItsHost(t *testing.T) {
 	got := receiveScript(map[string]any{"type": "folded", "folded": true})
 	want := `window.fleetdeckHost&&window.fleetdeckHost.receive({"folded":true,"type":"folded"})`
@@ -64,9 +38,8 @@ func TestAMessageForThePageIsHandedToItsHost(t *testing.T) {
 	}
 }
 
-// A native panel has no promise to settle: a call with an answer is answered
-// with a reply message naming the call, and one with nothing to say is not
-// answered at all.
+// A call with an answer is answered with a reply message naming the call, and
+// one with nothing to say is not answered at all.
 func TestANativePanelIsRepliedToOnlyWhenThereIsAnAnswer(t *testing.T) {
 	b := newBridge()
 	b.handle("known", func(string, json.RawMessage) (any, error) { return report{Step: "available", Detail: "v1"}, nil })

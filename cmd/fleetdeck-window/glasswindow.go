@@ -108,14 +108,14 @@ func newGlassWindow(w WebView, panelURL string, askBoard func(), putUp func(page
 		return nil, nil
 	})
 	// The orchestrator panel's wizard button: the address goes where a link to
-	// it from a surface's page went (navigationDecision), the panel's other
-	// pages into the board with the frame taken down.
+	// it went (navigationDecision), the panel's other pages into the board with
+	// the frame taken down.
 	g.bridge.handle(navigateBindingName, func(surface string, args json.RawMessage) (any, error) {
 		var target string
 		if err := json.Unmarshal(args, &target); err != nil {
 			return nil, err
 		}
-		_, effects := g.ctl.navigateFrom(surface, target, true)
+		_, effects := g.ctl.navigateFrom(surface, target)
 		g.later(effects)
 		return nil, nil
 	})
@@ -179,12 +179,11 @@ func newGlassWindow(w WebView, panelURL string, askBoard func(), putUp func(page
 	})
 
 	handleStandReports(g.bridge, hostOnStand, log.Printf)
-	setSurfaceEvents(g.surfaceMessage, g.surfaceNavigation)
+	setSurfaceEvents(g.surfaceMessage)
 	setCapsuleEvents(func(action string) { g.run(g.ctl.capsuleAction(action)) })
 	setWindowEvents(g.windowChanged)
 	setMenuReload(func() { g.run(g.ctl.reload()) })
 	setResizeEvents(g.resize)
-	observeSurfaceNavigation(g.surfaceNavigated)
 	observeWindow(w.Window())
 	return g
 }
@@ -250,42 +249,22 @@ func (g *glassWindow) surfaceMessage(surface, message, origin string, mainFrame 
 	}
 }
 
-// answerCalls is what a surface's queue does with each call: answers it, and
-// settles its promise in that same web view, if it is still the one shown.
+// answerCalls is what a surface's queue does with each call: answers it, under
+// the surface's name so a binding tells its generation (pageLoaded), and sends
+// the answer back as a message if the surface is still the one shown. A call
+// with nothing to say goes unanswered.
 func (g *glassWindow) answerCalls(kind string, s *surface) func(message string) {
 	return func(message string) {
-		// A native panel has no page to settle a promise in: an answer goes
-		// back to it as a message, and a call with none goes unanswered.
-		if s.native {
-			reply := answerNativeCall(g.bridge, surfaceName(kind, s.gen), message)
-			if reply == nil {
-				return
-			}
-			g.w.Dispatch(func() {
-				if replyGoesTo(g.surfaces, kind, s) {
-					s.send(reply)
-				}
-			})
-			return
-		}
-		// Under the surface's name, so a binding tells its generation
-		// (pageLoaded).
-		reply := answerSurfaceCall(g.bridge, surfaceName(kind, s.gen), message)
-		if reply == "" {
+		reply := answerNativeCall(g.bridge, surfaceName(kind, s.gen), message)
+		if reply == nil {
 			return
 		}
 		g.w.Dispatch(func() {
 			if replyGoesTo(g.surfaces, kind, s) {
-				s.eval(reply)
+				s.send(reply)
 			}
 		})
 	}
-}
-
-func (g *glassWindow) surfaceNavigation(surface, target string, mainFrame bool) bool {
-	allow, effects := g.ctl.navigateFrom(surface, target, mainFrame)
-	g.later(effects)
-	return allow
 }
 
 // pageLoaded is a side surface's page saying where its load is. A word from a
@@ -357,13 +336,6 @@ func (g *glassWindow) reportFrame() {
 // both sides.
 func surfacePageSays(surface, state string) string {
 	return fmt.Sprintf("the %s surface's page says %q", surface, state)
-}
-
-// surfaceNavigated is WebKit's word about a surface's navigation, from inside
-// its delegate: carried out later, since it may take that web view down.
-func (g *glassWindow) surfaceNavigated(name string, e navEvent) {
-	log.Printf("fleetdeck-window: the %s surface's navigation %s", surfaceKind(name), e)
-	g.later(g.ctl.surfaceNavigatedFrom(name, e))
 }
 
 func (g *glassWindow) windowChanged(kind string) {
@@ -622,26 +594,11 @@ func drawCapsuleRow(f *frame, model json.RawMessage, mode glassMode, ctl *contro
 // native panel, where the update button lives.
 func (g *glassWindow) tellUpdate(r report) {
 	g.w.Dispatch(func() {
-		g.view().Eval(reportScript(r))
+		g.w.Eval(reportScript(r))
 		for _, s := range g.surfaces {
-			if s.native && s.kind == "orchestrator" {
+			if s.kind == "orchestrator" {
 				s.send(map[string]any{"type": "updateProgress", "step": r.Step, "reason": r.Reason, "detail": r.Detail})
 			}
 		}
 	})
 }
-
-// broadcast is the board's web view with Eval reaching the surfaces' pages too.
-type broadcast struct {
-	WebView
-	g *glassWindow
-}
-
-func (b broadcast) Eval(js string) {
-	b.WebView.Eval(js)
-	for _, s := range b.g.surfaces {
-		s.eval(js)
-	}
-}
-
-func (g *glassWindow) view() WebView { return broadcast{WebView: g.w, g: g} }

@@ -8,8 +8,7 @@
 // when webView is not a WKWebView. Board.swift sets no navigation delegate of
 // its own, but setting one changes what WebKit does by itself: a page whose web
 // content process went away is no longer reloaded, and the window asks for it
-// again (navscreen.go). The side surfaces' delegates report the same way, as
-// the surface they serve (macos/Sources/FleetdeckWindowKit/Surface.swift).
+// again (navscreen.go).
 int fleetdeck_observe_navigation(void *webView);
 
 #endif

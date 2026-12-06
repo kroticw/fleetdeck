@@ -13,27 +13,19 @@ private enum NavigationKind: Int32 {
     case started = 1, committed, finished, failedProvisional, failed, processGone
 }
 
-/// Reports every navigation of the web view it is set on, as the web view it is
-/// named for; the board's carries no name. Setting a navigation delegate changes
+/// Reports every navigation of the web view it is set on (the board's). Setting a navigation delegate changes
 /// what WebKit does by itself: a page whose web content process went away is no
 /// longer reloaded, and the window asks for it again (navscreen.go).
 @MainActor
 class NavigationReporter: NSObject, WKNavigationDelegate {
-    let name: String
-
-    init(name: String) { self.name = name }
-
     private func report(_ kind: NavigationKind, _ webView: WKWebView, _ navigation: WKNavigation?, _ error: Error?) {
         let href = webView.url?.absoluteString ?? ""
         let id = navigation.map { UInt(bitPattern: Unmanaged.passUnretained($0).toOpaque()) } ?? 0
         let nserror = error as NSError?
-        name.withCString { name in
-            href.withCString { href in
-                (nserror?.domain ?? "").withCString { domain in
-                    fleetdeckNavigationEvent(UnsafeMutablePointer(mutating: name), kind.rawValue, id,
-                                             UnsafeMutablePointer(mutating: href), nserror?.code ?? 0,
-                                             UnsafeMutablePointer(mutating: domain), webProcess(webView))
-                }
+        href.withCString { href in
+            (nserror?.domain ?? "").withCString { domain in
+                fleetdeckNavigationEvent(kind.rawValue, id, UnsafeMutablePointer(mutating: href), nserror?.code ?? 0,
+                                         UnsafeMutablePointer(mutating: domain), webProcess(webView))
             }
         }
     }
@@ -87,7 +79,7 @@ public func observeNavigation(_ view: UnsafeMutableRawPointer?) -> Int32 {
         guard let webView = Unmanaged<AnyObject>.fromOpaque(pointer).takeUnretainedValue() as? WKWebView else {
             return 0
         }
-        let reporter = NavigationReporter(name: "")
+        let reporter = NavigationReporter()
         webView.navigationDelegate = reporter
         boardReporter = reporter
         return 1

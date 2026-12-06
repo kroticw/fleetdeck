@@ -241,7 +241,6 @@ const routes = routesFor(window, host, {
   },
   openSession,
   switchFleet: (name) => switchFleet(name, { storage }),
-  fold: () => {},
   // In a browser tab the orchestrator's terminal is a column of this page:
   // going to it is putting the keyboard in it.
   openOrchestrator: () => document.querySelector("#orchestrator .xterm-helper-textarea")?.focus(),

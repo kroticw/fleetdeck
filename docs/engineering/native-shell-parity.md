@@ -84,17 +84,17 @@ Geometry is pure Go (geometry.go, controller.go) [Go]. Points, origin top-left:
 ## 6. Side surfaces
 
 - The frame exists only while the board reports `fleetdeckLayout({version:1, mode:"panel", fleet})`; any other report, a page of the window's own or a failed load takes it down (controller.go). [Go]
-- One web surface, `orchestrator` (the sessions panel is native, `NativeSessions.swift`; the web sessions column remains only for a browser tab), on `<panelBase>?fleet=<fleet>`; transparent `WKWebView`s sharing the board's process pool and data store, with `fullScreenEnabled`, `javaScriptCanAccessClipboard` and `DOMPasteAllowed` on (paste into the terminal fails without them); user scripts at document start, main frame only; a message handler named `fleetdeck`. [platform]
+- Both side panels are native (`NativeOrchestrator.swift`, `NativeSessions.swift`) and load no page; the web columns remain only for a browser tab. Their terminals are SwiftTerm (`LiveTerminal.swift`); xterm.js runs only in a browser tab. A panel posts its calls through `fleetdeckSurfaceMessage`.
 - Surfaces are named `<kind>@<generation>`; a word from another generation is ignored; calls are accepted only from the main frame of the panel's own origin.
-- Nothing is sent to a surface before its page says `panel`; then theme, glass, folded and, for the orchestrator, fullscreen, in that order.
-- Teardown: stop loading, clear delegates, remove the handler and user scripts, remove the view; never inside the surface's own delegate callback (`TestSurfacesCreatedAndDestroyedManyTimesLeaveNothingBehind`).
-- Navigation from a surface: same page — allow; same origin, other page — open in the board; http(s) elsewhere — system browser; other schemes — nowhere (navigation.go). [Go]
-- `fleetdeckOpen` of a card, doc, domain or session opens it in the board and focuses the board; `orchestrator` focuses the orchestrator surface and sends `focusTerminal`.
+- Nothing is sent to a surface before its page says `panel`; then theme, glass and folded, in that order.
+- Teardown: a panel is destroyed by the window, never inside a call of its own (`TestTheNativeSessionsPanelLeavesNothingBehind`).
+- Navigation from the orchestrator panel (`fleetdeckNavigate`): same page — allow; same origin, other page — open in the board; http(s) elsewhere — system browser; other schemes — nowhere (navigation.go). [Go]
+- `fleetdeckOpen` of a card, doc, domain or session opens it in the board and focuses the board; `orchestrator` focuses the orchestrator panel and sends `focusTerminal`.
 - Fleet switch (`fleetdeckSwitchFleet`, capsule `fleet:<name>`, `fleets`, `newFleet`) drops the frame and navigates the board.
 - `fleetdeckPanel({side,folded})` saves widths, relays geometry and insets and tells that surface `folded`.
 - Reload (⌘R, `fleetdeckReload`) reloads the board at the page's last reported href and re-asks all surfaces with tries reset.
 - Only the board checks the build and shows the notice; the native side panels load no page and carry no build mark.
-- Page-load supervision, for the board and each surface (navscreen.go) [Go]: states `loading`, `panel`, `broken`, `leaving`; 3 tries; `navSilentWait` about 5.08 s, `pageLoadingWait` 2.856 s, retry pause 250 ms, process-loss reset 30 s; cancelled navigations are not failures; a word counts only after a commit since the last ask; after 3 tries the "did not load" page; a lost web content process reloads once, a second loss within 30 s shows the "keeps going down" page; every page the panel serves sets the marker (`TestEveryPageThePanelServesSetsTheMarker…`).
+- Page-load supervision, for the board (with WebKit's navigation events) and each native panel (its own word only) (navscreen.go) [Go]: states `loading`, `panel`, `broken`, `leaving`; 3 tries; `navSilentWait` about 5.08 s, `pageLoadingWait` 2.856 s, retry pause 250 ms, process-loss reset 30 s; cancelled navigations are not failures; a word counts only after a commit since the last ask; after 3 tries the "did not load" page; a lost web content process reloads once, a second loss within 30 s shows the "keeps going down" page; every page the panel serves sets the marker (`TestEveryPageThePanelServesSetsTheMarker…`).
 
 ## 7. Bridge (`window.fleetdeckHost`)
 

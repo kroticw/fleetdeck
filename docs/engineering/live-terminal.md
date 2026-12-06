@@ -2,7 +2,7 @@
 
 These are facts about the live terminal and the layers around it. Each one was established while the live terminal was being built (September 2026, Claude Code 2.1.263, xterm.js 6.0.0, webview_go). They are the facts that cost a day to find and that nothing else in the repository records. Each says how it was established: **measured** (observed on a live system), **read** (in a binary or in code), or **decided** (a choice, with its reason).
 
-Read this before changing `web/js/liveterminal.js`, `internal/server/pty.go` or the window, and before building a test stand. The daemon's own wire protocol is in [`docs/protocol/daemon-control-socket.md`](../protocol/daemon-control-socket.md). This page is about what our side does around it.
+The terminals in the macOS window are native (SwiftTerm, `LiveTerminal.swift`); xterm.js, and the xterm facts below, hold for a browser tab only. Read this before changing `web/js/liveterminal.js`, `internal/server/pty.go` or the window, and before building a test stand. The daemon's own wire protocol is in [`docs/protocol/daemon-control-socket.md`](../protocol/daemon-control-socket.md). This page is about what our side does around it.
 
 ## 1. The path a byte takes
 
@@ -125,9 +125,9 @@ The remaining rules:
   - a control: a plain `a` must arrive in xterm as input.
 
   One thing such a probe cannot see: when the page declines a key, WebKit re-sends it to `NSApp`, and a probe whose window is never key sees nothing of that path.
-- **Decided: on macOS 26 the window holds three web views** (`docs/engineering/window-and-panel.md`, "The glass frame"): the board from webview_go, and the orchestrator and sessions surfaces the window makes itself. The surfaces share the board's process pool and data store, so the font sizes and the theme in `localStorage` are one. They are given the preferences webview_go gives the board (`javaScriptCanAccessClipboard`, `DOMPasteAllowed`, `fullScreenEnabled`); without them paste into the orchestrator's terminal fails.
-- **Decided: each web view has its own terminal socket.** The orchestrator's terminal lives in its surface; a session opened from the sessions surface opens as a sheet in the board, with the board's socket. The pinned orchestrator session is never opened as a sheet as well: opening it focuses its panel. Two attaches to one session would fight over its size (section 2).
-- **Read, not measured:** a key the page declines in a surface goes the same way as in the board, through that surface's web view to `NSApp` and the menu. Nobody has pressed a key in a surface yet.
+- **Decided: on macOS 26 the window holds one web view** (`docs/engineering/window-and-panel.md`, "The glass frame"): the board from webview_go. The orchestrator and sessions panels, the session sheet and a card's docked terminal are native views with SwiftTerm terminals, not xterm.
+- **Decided: each terminal has its own socket.** The orchestrator's terminal is the native panel's; a session opened from the sessions panel opens as the native sheet over the board; a card's docked session is the native dock. The pinned orchestrator session is never opened as a sheet as well: opening it focuses its panel. Two attaches to one session would fight over its size (section 2).
+- **Read, not measured:** keys in a native terminal go through AppKit's responder chain and the menu, not through a page; the board's web view is the only one a declined key is re-sent from.
 
 ## 8. The panel under the window
 

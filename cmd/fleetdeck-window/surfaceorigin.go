@@ -14,10 +14,9 @@ func originOf(rawURL string) string {
 	return u.Scheme + "://" + u.Host
 }
 
-// acceptSurfaceMessage says whether a binding call from a surface's web view
-// is taken: only from the main frame of a page on the panel's own origin. A
-// frame the page embeds, or a document of another origin loaded in it, calling
-// the window's bindings is not the panel's page.
+// acceptSurfaceMessage says whether a binding call from a panel is taken: only
+// from the main frame, on the panel's own origin (the one it is posted under,
+// PanelFeed.swift).
 func acceptSurfaceMessage(panelURL, origin string, mainFrame bool) bool {
 	want := originOf(panelURL)
 	return mainFrame && want != "" && origin == want

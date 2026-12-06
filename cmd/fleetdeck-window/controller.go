@@ -272,23 +272,7 @@ func (c *controller) pageLoaded(surface, state string) []effect {
 	}
 	out = append(out, c.glassMessage(surface)...)
 	out = append(out, c.to(surface, map[string]any{"type": "folded", "folded": c.folded(surface)})...)
-	if surface == "orchestrator" {
-		out = append(out, c.to(surface, map[string]any{"type": "fullscreen", "on": c.fullscreen})...)
-	}
 	return out
-}
-
-// surfaceNavigated is WebKit's word about a side surface's navigation, taken
-// as it is for the board's (navscreen.go).
-func (c *controller) surfaceNavigated(surface string, e navEvent) []effect {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	w := c.loads[surface]
-	if !c.framed || w == nil {
-		return nil
-	}
-	v, waited := w.navSays(e, c.now())
-	return c.follow(surface, v, waited)
 }
 
 // current is the kind of the side surface name names, and whether it is one of
@@ -312,16 +296,6 @@ func (c *controller) current(name string) (string, bool) {
 	return kind, c.framed && gen == c.generation
 }
 
-// surfaceNavigatedFrom is surfaceNavigated for the surface named name, and
-// nothing for a surface not shown now.
-func (c *controller) surfaceNavigatedFrom(name string, e navEvent) []effect {
-	kind, ok := c.current(name)
-	if !ok {
-		return nil
-	}
-	return c.surfaceNavigated(kind, e)
-}
-
 // pageLoadedFrom is pageLoaded for the surface named name, and nothing for a
 // surface not shown now.
 func (c *controller) pageLoadedFrom(name, state string) []effect {
@@ -334,11 +308,11 @@ func (c *controller) pageLoadedFrom(name, state string) []effect {
 
 // navigateFrom is navigate for the surface named name. A surface not shown now
 // goes nowhere and does nothing: it is being taken down.
-func (c *controller) navigateFrom(name, target string, mainFrame bool) (allow bool, effects []effect) {
+func (c *controller) navigateFrom(name, target string) (allow bool, effects []effect) {
 	if _, ok := c.current(name); !ok {
 		return false, nil
 	}
-	return c.navigate(target, mainFrame)
+	return c.navigate(target)
 }
 
 // tick is time going by for the side surfaces' pages asked for.
@@ -704,11 +678,7 @@ func (c *controller) resized(width, height float64, fullscreen bool) []effect {
 	if !changed {
 		return out
 	}
-	out = append(out, c.dragBand(), showToolbar{Visible: !fullscreen})
-	if c.framed {
-		out = append(out, c.to("orchestrator", map[string]any{"type": "fullscreen", "on": fullscreen})...)
-	}
-	return out
+	return append(out, c.dragBand(), showToolbar{Visible: !fullscreen})
 }
 
 // topBand is the board page's word on how far down from its top nothing is
@@ -781,16 +751,11 @@ func (c *controller) surfacesAskedAgain() []effect {
 	return out
 }
 
-// navigate is a side surface's web view about to go to target (spec 6.7).
-// allow is the answer its navigation delegate gives at once. The policy is for
-// the page itself -- its main frame, or a new window: a frame the page embeds
-// navigates as the page's own content does.
-func (c *controller) navigate(target string, mainFrame bool) (allow bool, effects []effect) {
+// navigate is a side surface going to target (spec 6.7): allow says whether
+// it is the surface's own page, anything else is carried out as effects.
+func (c *controller) navigate(target string) (allow bool, effects []effect) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !mainFrame {
-		return true, nil
-	}
 	if !c.framed {
 		return false, nil
 	}

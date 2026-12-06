@@ -9,9 +9,8 @@
 void fleetdeckMenuReload(void);
 void fleetdeckMenuCheckForUpdates(void);
 void fleetdeckWindowChanged(char *kind);
-void fleetdeckNavigationEvent(char *webView, int kind, uintptr_t id, char *href, long code, char *domain, int pid);
+void fleetdeckNavigationEvent(int kind, uintptr_t id, char *href, long code, char *domain, int pid);
 void fleetdeckSurfaceMessage(char *surface, char *message, char *origin, int mainFrame);
-int fleetdeckSurfaceNavigation(char *surface, char *target, int mainFrame);
 void fleetdeckResize(char *side, int phase, double x);
 void fleetdeckCapsulePressed(char *action);
 void fleetdeckBoardMessage(char *message);

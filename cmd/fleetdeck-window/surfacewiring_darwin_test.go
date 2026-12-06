@@ -49,13 +49,13 @@ func callsWith(body ast.Node, fun string, at int, arg string) bool {
 }
 
 // The window hands every word from a side surface to the controller under the
-// surface's name, where its generation is checked: surfaceNavigatedFrom,
-// pageLoadedFrom and navigateFrom. The kind-only methods take any word as the
+// surface's name, where its generation is checked: pageLoadedFrom and
+// navigateFrom. The kind-only methods take any word as the
 // surface's shown now, so glasswindow.go does not call them.
 func TestTheWindowHandsSurfaceWordsToTheControllerByName(t *testing.T) {
 	file := parsed(t, "glasswindow.go")
-	byName := map[string]bool{"g.ctl.surfaceNavigatedFrom": false, "g.ctl.pageLoadedFrom": false, "g.ctl.navigateFrom": false}
-	kindOnly := map[string]bool{"g.ctl.surfaceNavigated": true, "g.ctl.pageLoaded": true, "g.ctl.navigate": true}
+	byName := map[string]bool{"g.ctl.pageLoadedFrom": false, "g.ctl.navigateFrom": false}
+	kindOnly := map[string]bool{"g.ctl.pageLoaded": true, "g.ctl.navigate": true}
 	ast.Inspect(file, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
@@ -93,10 +93,9 @@ func TestTheWindowKeepsASurfacesGenerationFromItsMakingToItsCalls(t *testing.T) 
 		return true
 	})
 	answers := funcBody(t, window, "answerCalls")
-	if !callsWith(answers, "answerSurfaceCall", 1, "surfaceName(kind, s.gen)") || !callsWith(answers, "answerNativeCall", 1, "surfaceName(kind, s.gen)") {
+	if !callsWith(answers, "answerNativeCall", 1, "surfaceName(kind, s.gen)") {
 		t.Error("answerCalls does not answer under the surface's name with its generation: its page's load report would not tell its generation")
 	}
-	// Both side panels are native now; the web surface is kept to its tests.
 	create := funcBody(t, window, "createSurface")
 	if !callsWith(create, "newNativeSessions", 1, "gen") || !callsWith(create, "newNativeOrchestrator", 1, "gen") {
 		t.Error("createSurface does not make the panels of the generation it is given")
@@ -104,7 +103,6 @@ func TestTheWindowKeepsASurfacesGenerationFromItsMakingToItsCalls(t *testing.T) 
 
 	file := parsed(t, "surface_darwin.go")
 	for maker, name := range map[string]string{
-		"newSurface":            "surfaceName(kind, gen)",
 		"newNativeSessions":     `surfaceName("sessions", gen)`,
 		"newNativeOrchestrator": `surfaceName("orchestrator", gen)`,
 	} {

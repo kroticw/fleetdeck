@@ -6010,12 +6010,12 @@ body.is-resizing {
 
 /* --- the fleetdeck window: E layout ---
  *
- * In the fleetdeck window this page is one of two web views (web/js/surfaces.js):
- * the board fills the window, and the orchestrator column is a web view of its
- * own inside a glass panel the window lays over it; the sessions panel is native. The window
- * sends the room its panels and capsules take as --host-inset-*, and whether
- * there is glass under a web view as data-glass. Content sits on glass as opaque
- * islands; a card, a session or a document opens as a sheet over the board.
+ * In the fleetdeck window this page is the one web view (web/js/surfaces.js):
+ * the board fills the window, and both side panels are native views in glass
+ * the window lays over it. The window sends the room its panels and capsules
+ * take as --host-inset-*, and whether there is glass under the web view as
+ * data-glass. Content sits on glass as opaque islands; a card, a session or a
+ * document opens as a sheet over the board.
  *
  * Every rule is under :root[data-surface] or :root[data-glass], which only the
  * window sets: a browser tab keeps the three columns exactly as they were. */

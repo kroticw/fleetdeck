@@ -510,7 +510,7 @@ private final class NativeOrchestratorPanel {
         }
     }
 
-    /// One of the window's messages: theme, glass, folded, fullscreen,
+    /// One of the window's messages: theme, glass, folded,
     /// focusTerminal, update, updateProgress, reply.
     func receive(_ json: String) {
         guard let message = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] else { return }
@@ -537,7 +537,6 @@ private final class NativeOrchestratorPanel {
         case "reply":
             model.replied(id: message["id"] as? Int ?? 0, ok: message["ok"] as? Bool == true, value: message["value"])
         default:
-            // fullscreen: the page laid its head out for it; nothing native moves.
             break
         }
     }

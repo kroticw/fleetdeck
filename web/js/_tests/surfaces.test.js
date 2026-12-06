@@ -14,13 +14,6 @@ test("the board surface mounts the centre column and checks the build", () => {
   assert.deepEqual([...regionsFor({ surface: "board", glass: "glass" })].sort(), ["build", "center"]);
 });
 
-// A side surface told the build changed must not reload on its own or count a
-// reload attempt in its storage: the board's reload is the window's, which
-// reloads all three, and the ceiling on attempts lives in the board's storage.
-test("a side surface does not check the build", () => {
-  assert.equal(regionsFor({ surface: "orchestrator", glass: "glass" }).has("build"), false);
-});
-
 // Both side panels are native (cmd/fleetdeck-window): a page told it is one
 // mounts nothing.
 test("no side panel is a page any more", () => {

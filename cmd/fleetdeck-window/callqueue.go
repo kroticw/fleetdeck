@@ -4,8 +4,8 @@ package main
 
 import "sync"
 
-// callQueue answers one surface web view's binding calls one at a time, in the
-// order its page made them. Each call used to be answered on a goroutine of its
+// callQueue answers one native panel's binding calls one at a time, in the
+// order it made them. Each call used to be answered on a goroutine of its
 // own, so a fold and an unfold sent back to back could be saved in either
 // order. A call waits on the one before it; nothing waits on the main thread,
 // which only pushes.

@@ -5,7 +5,7 @@ package main
 #include "frame_darwin.h"
 #include "liveterminal_darwin.h"
 #include "nativedock_darwin.h"
-#include "surface_darwin.h"
+#include "testhelpers_darwin.h"
 */
 import "C"
 

@@ -5,7 +5,7 @@ package main
 #include <stdlib.h>
 #include "capsules_darwin.h"
 #include "frame_darwin.h"
-#include "surface_darwin.h"
+#include "testhelpers_darwin.h"
 */
 import "C"
 

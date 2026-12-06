@@ -8,16 +8,15 @@ import (
 	"strings"
 )
 
-// A side surface's web view is named for its kind and its generation,
-// "sessions@3". The name is set on the web view's navigation delegate and its
-// message handler (surface_darwin.c) and comes back with every word from it: a
-// navigation event, a navigation to decide, a page's call. After a fleet switch
+// A native panel is named for its kind and its generation, "sessions@3". The
+// name is set on the panel when it is made (surface_darwin.go) and comes back
+// with every word from it: its calls. After a fleet switch
 // the surfaces taken down are still heard from until the effects that take
 // them down are carried out, and a word routed by kind alone was taken as the
 // new surface's: a stale failure asked for the page shown now again, and enough
 // of them took the frame down. The generation tells the two apart.
 
-// surfaceName is the name of kind's web view of generation gen.
+// surfaceName is the name of kind's panel of generation gen.
 func surfaceName(kind string, gen int) string {
 	return kind + "@" + strconv.Itoa(gen)
 }
