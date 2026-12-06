@@ -134,22 +134,3 @@ import Testing
         #expect(FindMatches.count(total: 0, current: 0, query: "", t) == "")
     }
 }
-
-// --- a table's columns -------------------------------------------------------------------------
-
-@Suite struct MarkdownTableTests {
-    @Test func eachColumnHasOneStopByItsAlignment() {
-        let laid = MarkdownTable.stops(widths: [40, 60, 20], alignments: [.none, .center, .right], gap: 16)
-        let want: [MarkdownTable.Stop] = [
-            .init(location: 8, alignment: .none),
-            .init(location: 94, alignment: .center),
-            .init(location: 160, alignment: .right),
-        ]
-        #expect(laid.stops == want)
-        #expect(laid.width == 168)
-    }
-
-    @Test func aColumnWithNoAlignmentGivenIsLeft() {
-        #expect(MarkdownTable.stops(widths: [10, 10], alignments: [.left], gap: 4).stops.map(\.alignment) == [.left, .none])
-    }
-}

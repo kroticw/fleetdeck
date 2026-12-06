@@ -4,7 +4,7 @@ import Foundation
 // apart from AppKit so the tests reach it: where the author's session docks
 // and how big it is (web/js/carddock.js), which tabs fit (cardtabs.js), what a
 // link in a body opens (card.js onLinkClick, reader.js onClick), the find bar's
-// matches (findbar.js matchOffsets), a table's tab stops, and a stand's
+// matches (findbar.js matchOffsets), and a stand's
 // carddoc-* opening (web/js/main.js).
 
 // --- the dock -----------------------------------------------------------------------
@@ -171,35 +171,5 @@ public enum FindMatches {
         if total == 0 { return query.isEmpty ? "" : "0" }
         return strings["find_count"].replacingOccurrences(of: "{n}", with: String(current + 1))
             .replacingOccurrences(of: "{total}", with: String(total))
-    }
-}
-
-// --- tables --------------------------------------------------------------------------
-
-public enum MarkdownTable {
-    public struct Stop: Equatable, Sendable {
-        public var location: Double
-        public var alignment: MarkdownAlignment
-    }
-
-    /// A table drawn as rows of tab-separated cells: each row starts with a
-    /// tab, and each column has one stop, at its start for left (and none),
-    /// its middle for center, its end for right. Columns are as wide as their
-    /// widest cell, gap apart, half a gap in from the left edge; width is the
-    /// whole table's.
-    public static func stops(widths: [Double], alignments: [MarkdownAlignment], gap: Double) -> (stops: [Stop], width: Double) {
-        var stops: [Stop] = []
-        var start = gap / 2
-        for (i, w) in widths.enumerated() {
-            let alignment = i < alignments.count ? alignments[i] : .none
-            let location = switch alignment {
-            case .center: start + w / 2
-            case .right: start + w
-            default: start
-            }
-            stops.append(Stop(location: location, alignment: alignment))
-            start += w + gap
-        }
-        return (stops, start - gap / 2)
     }
 }

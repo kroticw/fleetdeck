@@ -44,17 +44,22 @@ enum Design {
 
     private static let hasJetBrainsMono = NSFont(name: "JetBrains Mono", size: 12) != nil
 
+    /// --font-mono as AppKit's, for text TextKit draws.
+    static func monoFont(_ size: CGFloat) -> NSFont {
+        NSFont(name: "JetBrains Mono", size: size) ?? .monospacedSystemFont(ofSize: size, weight: .regular)
+    }
+
     // --- colours -------------------------------------------------------------------------
 
     static let bg = pair(0xececf1, 0x0b0c10)
     static let surface = pair(0xffffff, 0x111216)
     static let surfaceRaised = pair(0xffffff, 0x18191e)
-    static let surfaceHover = pair(0xf1f1f4, 0x1f2126)
+    static let surfaceHover = Color(nsColor: Ink.surfaceHover)
     static let border = pair(0xe4e4e9, 0x222429)
-    static let borderStrong = pair(0xd0d0d7, 0x30333a)
-    static let text = pair(0x15161a, 0xf0f1f3)
-    static let textMuted = pair(0x4a4d55, 0xaaaeb6)
-    static let textFaint = pair(0x60636b, 0x8d929b)
+    static let borderStrong = Color(nsColor: Ink.borderStrong)
+    static let text = Color(nsColor: Ink.text)
+    static let textMuted = Color(nsColor: Ink.textMuted)
+    static let textFaint = Color(nsColor: Ink.textFaint)
     static let danger = pair(0xc81e1e, 0xf87171)
     static let attn = pair(0xb45309, 0xf5b03c)
     static let ok = pair(0x15803d, 0x4ade80)
@@ -66,7 +71,7 @@ enum Design {
     static let field = pair(0xffffff, 0xffffff, alpha: (0.80, 0.05))
     static let track = pair(0x14161c, 0xffffff, alpha: (0.10, 0.10))
     static let neutralSoft = pair(0x14161c, 0xffffff, alpha: (0.06, 0.07))
-    static let codeBg = pair(0x14161c, 0x000000, alpha: (0.045, 0.32))
+    static let codeBg = Color(nsColor: Ink.codeBg)
     static let glassControl = pair(0xffffff, 0xffffff, alpha: (0.66, 0.08))
     static let glassControlHover = pair(0xffffff, 0xffffff, alpha: (0.86, 0.14))
     static let glassControlEdge = pair(0x14161c, 0xffffff, alpha: (0.10, 0.10))
@@ -82,12 +87,27 @@ enum Design {
 
     static let soft: (light: Double, dark: Double) = (0.10, 0.15)
 
+    /// The tokens TextKit draws with too (a body's Markdown), as AppKit's
+    /// colours; the SwiftUI ones above are made from these.
+    enum Ink {
+        static let surfaceHover = dynamic(0xf1f1f4, 0x1f2126)
+        static let borderStrong = dynamic(0xd0d0d7, 0x30333a)
+        static let text = dynamic(0x15161a, 0xf0f1f3)
+        static let textMuted = dynamic(0x4a4d55, 0xaaaeb6)
+        static let textFaint = dynamic(0x60636b, 0x8d929b)
+        static let codeBg = dynamic(0x14161c, 0x000000, alpha: (0.045, 0.32))
+    }
+
     /// A colour with a light and a dark value, resolved in the appearance it is
     /// drawn in.
     static func pair(_ light: UInt32, _ dark: UInt32, alpha: (light: Double, dark: Double) = (1, 1)) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
+        Color(nsColor: dynamic(light, dark, alpha: alpha))
+    }
+
+    static func dynamic(_ light: UInt32, _ dark: UInt32, alpha: (light: Double, dark: Double) = (1, 1)) -> NSColor {
+        NSColor(name: nil) { appearance in
             appearance.isDark ? rgb(dark, alpha.dark) : rgb(light, alpha.light)
-        })
+        }
     }
 
     static func rgb(_ hex: UInt32, _ alpha: Double = 1) -> NSColor {
@@ -113,7 +133,9 @@ struct Accent: Equatable {
     }
 
     /// --accent.
-    var color: Color { Design.pair(hex.light, hex.dark) }
+    var color: Color { Color(nsColor: ns) }
+    /// --accent as AppKit's, for links TextKit draws.
+    var ns: NSColor { Design.dynamic(hex.light, hex.dark) }
     /// --accent-soft.
     var soft: Color { mix(Design.soft.light, Design.soft.dark) }
     /// --accent-strong: 84% toward black in light, 82% toward white in dark.
@@ -350,5 +372,124 @@ struct Chevron: View {
             .rotationEffect(.degrees(open ? 90 : 0))
             .frame(width: 10)
             .accessibilityHidden(true)
+    }
+}
+
+/// A capsule button of words (.btn with .btn-sm or .btn-md): glass with a rim,
+/// or the accent when it is the primary or the chosen one (.btn-primary,
+/// aria-pressed).
+struct CapsuleButtonStyle: ButtonStyle {
+    var height: CGFloat = Design.buttonSm
+    var primary = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        CapsuleLabel(configuration: configuration, height: height, primary: primary)
+    }
+
+    private struct CapsuleLabel: View {
+        let configuration: Configuration
+        let height: CGFloat
+        let primary: Bool
+        @Environment(\.isEnabled) private var enabled
+        @Environment(\.accent) private var accent
+        @State private var hover = false
+
+        var body: some View {
+            let fill = primary ? (hover && enabled ? accent.strong : accent.color)
+                : (hover && enabled ? Design.glassControlHover : Design.glassControl)
+            let shape = RoundedRectangle(cornerRadius: height / 2)
+            configuration.label
+                .font(Design.ui(Design.fsXs, primary ? .semibold : .regular))
+                .foregroundStyle(primary ? Design.surface : Design.text)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, height > Design.buttonSm ? 12 : Design.gap)
+                .frame(minWidth: height)
+                .frame(height: height)
+                .background(shape.fill(fill))
+                .overlay(shape.strokeBorder(primary ? accent.strong : Design.glassControlEdge, lineWidth: 1))
+                .contentShape(shape)
+                .scaleEffect(configuration.isPressed ? 0.97 : 1)
+                .opacity(enabled ? 1 : 0.45)
+                .onHover { hover = $0 }
+        }
+    }
+}
+
+/// A link out drawn as a chip (.card-doc, .card-backlink, .doc-card): quiet,
+/// and the accent's under the pointer.
+struct ChipButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        ChipLabel(configuration: configuration)
+    }
+
+    private struct ChipLabel: View {
+        let configuration: Configuration
+        @Environment(\.accent) private var accent
+        @State private var hover = false
+
+        var body: some View {
+            configuration.label
+                .font(Design.ui(Design.fsXs, .medium))
+                .foregroundStyle(hover ? accent.color : Design.text)
+                .lineLimit(1)
+                .padding(.horizontal, 9)
+                .frame(height: 24)
+                .background(Capsule().fill(hover ? accent.soft : Design.neutralSoft))
+                .contentShape(Capsule())
+                .opacity(configuration.isPressed ? 0.8 : 1)
+                .onHover { hover = $0 }
+        }
+    }
+}
+
+/// Views in rows that wrap, as a flex-wrap box lays them (.card-docs,
+/// .card-meta): each row as tall as its tallest, its items centred on it.
+struct Flow: Layout {
+    var spacing: CGFloat = 6
+    var rowSpacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = self.rows(subviews, width: proposal.width ?? .infinity)
+        let width = rows.map { $0.width }.max() ?? 0
+        let height = rows.reduce(0) { $0 + $1.height } + rowSpacing * CGFloat(max(rows.count - 1, 0))
+        return CGSize(width: proposal.width ?? width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in rows(subviews, width: bounds.width) {
+            var x = bounds.minX
+            for (index, size) in row.items {
+                subviews[index].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += row.height + rowSpacing
+        }
+    }
+
+    private struct Row {
+        var items: [(Int, CGSize)] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func rows(_ subviews: Subviews, width: CGFloat) -> [Row] {
+        var rows: [Row] = []
+        var row = Row()
+        for (index, view) in subviews.enumerated() {
+            // An item wider than the row is held to it, and clips its own words.
+            var size = view.sizeThatFits(.unspecified)
+            size.width = min(size.width, width)
+            if !row.items.isEmpty, row.width + spacing + size.width > width {
+                rows.append(row)
+                row = Row()
+            }
+            row.width += (row.items.isEmpty ? 0 : spacing) + size.width
+            row.height = max(row.height, size.height)
+            row.items.append((index, size))
+        }
+        if !row.items.isEmpty { rows.append(row) }
+        return rows
     }
 }

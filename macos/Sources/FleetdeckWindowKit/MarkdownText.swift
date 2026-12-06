@@ -4,13 +4,12 @@ import SwiftUI
 
 // A card's or a document's body drawn natively from the block tree
 // Markdown.parse makes (FleetdeckCore/Markdown.swift), in place of the HTML
-// web/js/markdown.js wrote: selectable text views, a table in a box of its own
-// that scrolls sideways, wiki links that open what they name, a card's
-// attached pictures and files, and the find bar's matches drawn over it.
-//
-// Prose between two tables is one text view, so a selection runs across its
-// paragraphs; a table is a text view of its own, its columns tab stops
-// (MarkdownTable), wide as its widest cells and never wrapped.
+// web/js/markdown.js wrote, in the page's reading type (.card-body,
+// .card-doc-body, .md-table, .md-img): one selectable text view, its code
+// blocks on a ground and its tables in a grid whose cells wrap (TextKit 1
+// text blocks), wiki links that open what they name in the accent, a card's
+// attached pictures and files that open the attachment, and the find bar's
+// matches drawn over it.
 
 /// Where a wiki link in a body goes: a URL of a scheme of the sheet's own,
 /// which the body hands back on a click.
@@ -43,91 +42,132 @@ enum BodyLink: Equatable {
     }
 }
 
-/// One piece of a body: prose, or a table as wide as width.
-enum BodySegment: Equatable {
-    case prose(NSAttributedString)
-    case table(NSAttributedString, width: CGFloat)
-
-    var text: NSAttributedString {
-        switch self {
-        case .prose(let s), .table(let s, _): s
-        }
+/// The reading type of a body: its size and line, its paragraphs' gap, and
+/// each heading level's size, weight and the room around it.
+struct MarkdownStyle: Equatable {
+    struct Heading: Equatable {
+        var size: CGFloat
+        var weight: NSFont.Weight
+        var before: CGFloat
+        var after: CGFloat
     }
+
+    var size: CGFloat
+    /// TextKit's multiple of the font's own line, which is about 1.2 of its size.
+    var line: CGFloat
+    var gap: CGFloat
+    var headings: [Int: Heading]
+
+    /// .card-body: the page's 16 px text with the browser's headings, a body's
+    /// "#" being an h2.
+    static let card = MarkdownStyle(size: 15, line: 1.22, gap: 12, headings: [
+        2: Heading(size: 23, weight: .bold, before: 14, after: 10),
+        3: Heading(size: 18, weight: .bold, before: 14, after: 8),
+        4: Heading(size: 15, weight: .bold, before: 12, after: 6),
+        5: Heading(size: 13, weight: .bold, before: 10, after: 6),
+    ])
+
+    /// .card-doc-body, .reader-body: 14 px on a 1.65 line, firm quiet heads.
+    static let doc = MarkdownStyle(size: 14, line: 1.38, gap: 12, headings: [
+        2: Heading(size: 15, weight: .semibold, before: 18, after: 8),
+        3: Heading(size: 15, weight: .semibold, before: 18, after: 8),
+        4: Heading(size: 14, weight: .semibold, before: 14, after: 6),
+        5: Heading(size: 12.5, weight: .semibold, before: 12, after: 6),
+    ])
 }
 
 @MainActor
 enum MarkdownRenderer {
-    static let size: CGFloat = 13
-    /// The widest a picture is drawn: wider ones are scaled down to it.
+    /// The widest and tallest a picture is drawn (.md-img's max-height 24rem):
+    /// larger ones are scaled down to fit.
     static let imageWidth: CGFloat = 560
-    private static let tableGap: CGFloat = 20
+    static let imageHeight: CGFloat = 384
+    /// A list's indent (ul's 40 px) and the marker's right edge before it.
+    private static let indent: CGFloat = 36
+    private static let markerEnd: CGFloat = 26
 
-    /// The body's pieces, pictures drawn from images by their URL (one not
-    /// loaded yet is its alt text until it is).
-    static func segments(_ blocks: [MarkdownBlock], images: [String: NSImage]) -> [BodySegment] {
-        var out: [BodySegment] = []
-        let prose = NSMutableAttributedString()
-        func flush() {
-            guard prose.length > 0 else { return }
-            if prose.string.hasSuffix("\n") { prose.deleteCharacters(in: NSRange(location: prose.length - 1, length: 1)) }
-            out.append(.prose(NSAttributedString(attributedString: prose)))
-            prose.setAttributedString(NSAttributedString())
-        }
+    /// The body as one text, pictures drawn from images by their URL (one
+    /// not loaded yet is its alt text until it is).
+    static func render(_ blocks: [MarkdownBlock], images: [String: NSImage], style: MarkdownStyle) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        let font = NSFont.systemFont(ofSize: style.size)
         for block in blocks {
             switch block {
             case .heading(let level, let items):
-                let sizes: [Int: CGFloat] = [2: 19, 3: 16, 4: 14]
-                let font = NSFont.systemFont(ofSize: sizes[level] ?? size, weight: .semibold)
-                prose.append(paragraph(items, font: font, images: images, before: 6, after: 4))
+                let h = style.headings[level] ?? MarkdownStyle.Heading(size: style.size, weight: .bold, before: 10, after: 6)
+                let para = paragraphStyle(style)
+                para.paragraphSpacingBefore = out.length == 0 ? 0 : h.before
+                para.paragraphSpacing = h.after
+                para.lineHeightMultiple = 1.1
+                out.append(line(items, font: .systemFont(ofSize: h.size, weight: h.weight), images: images, style: para))
             case .paragraph(let items):
-                prose.append(paragraph(items, font: .systemFont(ofSize: size), images: images, before: 0, after: 8))
+                let para = paragraphStyle(style)
+                para.paragraphSpacing = style.gap
+                out.append(line(items, font: font, images: images, style: para))
             case .list(let ordered, let start, let items):
                 for (i, item) in items.enumerated() {
+                    let para = paragraphStyle(style)
+                    para.tabStops = [NSTextTab(textAlignment: .right, location: markerEnd), NSTextTab(textAlignment: .left, location: indent)]
+                    para.headIndent = indent
+                    para.paragraphSpacing = i == items.count - 1 ? style.gap : 2
                     let marker = ordered ? "\((start ?? 1) + i)." : "•"
-                    let style = NSMutableParagraphStyle()
-                    style.tabStops = [NSTextTab(textAlignment: .left, location: 24)]
-                    style.headIndent = 24
-                    style.paragraphSpacing = i == items.count - 1 ? 8 : 3
-                    let line = NSMutableAttributedString(string: marker + "\t", attributes: [.font: NSFont.systemFont(ofSize: size), .foregroundColor: NSColor.secondaryLabelColor])
-                    line.append(inline(item, font: .systemFont(ofSize: size), images: images))
-                    line.append(NSAttributedString(string: "\n"))
-                    line.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: line.length))
-                    prose.append(line)
+                    let row = NSMutableAttributedString(string: "\t\(marker)\t", attributes: [
+                        .font: font, .foregroundColor: ordered ? Design.Ink.textMuted : Design.Ink.textFaint,
+                    ])
+                    row.append(inline(item, font: font, images: images))
+                    row.append(NSAttributedString(string: "\n", attributes: [.font: font]))
+                    row.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: row.length))
+                    out.append(row)
                 }
             case .code(let text):
-                let style = NSMutableParagraphStyle()
-                style.headIndent = 10
-                style.firstLineHeadIndent = 10
-                style.paragraphSpacing = 8
-                prose.append(NSAttributedString(string: text + "\n", attributes: [
-                    .font: NSFont.monospacedSystemFont(ofSize: size - 1, weight: .regular),
-                    .foregroundColor: NSColor.labelColor,
-                    .backgroundColor: NSColor.quaternarySystemFill,
-                    .paragraphStyle: style,
+                // pre: the page's surface-hover ground, 8 px inside it, the width of the text.
+                let ground = NSTextBlock()
+                ground.backgroundColor = Design.Ink.surfaceHover
+                ground.setValue(100, type: .percentageValueType, for: .width)
+                ground.setWidth(Design.gap, type: .absoluteValueType, for: .padding)
+                let para = NSMutableParagraphStyle()
+                para.textBlocks = [ground]
+                para.lineHeightMultiple = 1.15
+                out.append(NSAttributedString(string: text + "\n", attributes: [
+                    .font: Design.monoFont(round(style.size * 0.87)), .foregroundColor: Design.Ink.text, .paragraphStyle: para,
                 ]))
+                out.append(spacer(style.gap))
             case .table(let header, let alignments, let rows):
-                flush()
-                out.append(table(header: header, alignments: alignments, rows: rows, images: images))
+                out.append(table(header: header, alignments: alignments, rows: rows, images: images, style: style))
+                out.append(spacer(style.gap))
             }
         }
-        flush()
+        // The last block's own newline would leave an empty line under the body.
+        if out.string.hasSuffix("\n") { out.deleteCharacters(in: NSRange(location: out.length - 1, length: 1)) }
         return out
     }
 
-    private static func paragraph(_ items: [MarkdownInline], font: NSFont, images: [String: NSImage],
-                                  before: CGFloat, after: CGFloat) -> NSAttributedString {
+    /// An empty line height high: the room under a code block or a table,
+    /// whose own margins TextKit does not keep.
+    private static func spacer(_ height: CGFloat) -> NSAttributedString {
+        let para = NSMutableParagraphStyle()
+        para.minimumLineHeight = height
+        para.maximumLineHeight = height
+        return NSAttributedString(string: "\n", attributes: [.font: NSFont.systemFont(ofSize: 1), .paragraphStyle: para])
+    }
+
+    private static func paragraphStyle(_ style: MarkdownStyle) -> NSMutableParagraphStyle {
+        let para = NSMutableParagraphStyle()
+        para.lineHeightMultiple = style.line
+        return para
+    }
+
+    private static func line(_ items: [MarkdownInline], font: NSFont, images: [String: NSImage],
+                             style: NSParagraphStyle) -> NSAttributedString {
         let line = inline(items, font: font, images: images)
         line.append(NSAttributedString(string: "\n", attributes: [.font: font]))
-        let style = NSMutableParagraphStyle()
-        style.paragraphSpacingBefore = before
-        style.paragraphSpacing = after
         line.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: line.length))
         return line
     }
 
     static func inline(_ items: [MarkdownInline], font: NSFont, images: [String: NSImage]) -> NSMutableAttributedString {
         let out = NSMutableAttributedString()
-        let plain: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
+        let plain: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: Design.Ink.text]
         func linked(_ label: [MarkdownInline], _ extra: [NSAttributedString.Key: Any]) {
             let part = inline(label, font: font, images: images)
             part.addAttributes(extra, range: NSRange(location: 0, length: part.length))
@@ -139,8 +179,8 @@ enum MarkdownRenderer {
                 out.append(NSAttributedString(string: text, attributes: plain))
             case .code(let text):
                 out.append(NSAttributedString(string: text, attributes: [
-                    .font: NSFont.monospacedSystemFont(ofSize: font.pointSize - 1, weight: .regular),
-                    .foregroundColor: NSColor.labelColor, .backgroundColor: NSColor.quaternarySystemFill,
+                    .font: Design.monoFont(round(font.pointSize * 0.87)),
+                    .foregroundColor: Design.Ink.text, .backgroundColor: Design.Ink.codeBg,
                 ]))
             case .bold(let inner):
                 out.append(inline(inner, font: NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask), images: images))
@@ -149,9 +189,9 @@ enum MarkdownRenderer {
             case .docLink(let target, let label):
                 linked(label, [.link: BodyLink.doc(target).url])
             case .missingLink(let label, let title):
-                // Not a link: nothing to open, and the pointer says why.
+                // .wikilink-missing: not a link, nothing to open, and the pointer says why.
                 var extra: [NSAttributedString.Key: Any] = [
-                    .foregroundColor: NSColor.secondaryLabelColor,
+                    .foregroundColor: Design.Ink.textFaint, .underlineColor: Design.Ink.textFaint,
                     .underlineStyle: NSUnderlineStyle.single.union(.patternDot).rawValue,
                 ]
                 if let title { extra[.toolTip] = title }
@@ -159,16 +199,19 @@ enum MarkdownRenderer {
             case .image(let url, let alt):
                 guard let image = images[url] else {
                     out.append(NSAttributedString(string: alt.isEmpty ? "🖼" : "🖼 \(alt)", attributes: [
-                        .font: font, .foregroundColor: NSColor.secondaryLabelColor,
+                        .font: font, .foregroundColor: Design.Ink.textMuted,
                     ]))
                     continue
                 }
                 let attachment = NSTextAttachment()
                 attachment.image = image
-                let scale = min(1, imageWidth / max(image.size.width, 1))
+                let scale = min(1, imageWidth / max(image.size.width, 1), imageHeight / max(image.size.height, 1))
                 attachment.bounds = CGRect(x: 0, y: 0, width: image.size.width * scale, height: image.size.height * scale)
                 let picture = NSMutableAttributedString(attachment: attachment)
-                if !alt.isEmpty { picture.addAttribute(.toolTip, value: alt, range: NSRange(location: 0, length: picture.length)) }
+                let range = NSRange(location: 0, length: picture.length)
+                // A press on the picture opens the attachment, as the page's full-size view did.
+                if let target = URL(string: url) { picture.addAttribute(.link, value: target, range: range) }
+                if !alt.isEmpty { picture.addAttribute(.toolTip, value: alt, range: range) }
                 out.append(picture)
             case .file(let url, let label):
                 var extra = plain
@@ -179,60 +222,75 @@ enum MarkdownRenderer {
         return out
     }
 
-    /// A table: a header row in bold and a row per line, each a tab before
-    /// every cell, the columns' stops where their alignment puts them.
+    /// .md-table: a grid of ruled cells 2 by 8 px inside, the header row
+    /// bold on its own ground; each cell a text block, so a long cell wraps
+    /// in its column rather than pushing the table past the body.
     private static func table(header: [[MarkdownInline]], alignments: [MarkdownAlignment], rows: [[[MarkdownInline]]],
-                              images: [String: NSImage]) -> BodySegment {
-        let font = NSFont.systemFont(ofSize: size)
-        let bold = NSFont.systemFont(ofSize: size, weight: .semibold)
-        let cells: [[NSAttributedString]] = [header.map { inline($0, font: bold, images: images) }]
-            + rows.map { $0.map { inline($0, font: font, images: images) } }
-        let columns = cells.map(\.count).max() ?? 0
-        var widths = [Double](repeating: 0, count: columns)
-        for row in cells {
-            for (i, cell) in row.enumerated() { widths[i] = max(widths[i], Double(ceil(cell.size().width))) }
+                              images: [String: NSImage], style: MarkdownStyle) -> NSAttributedString {
+        let font = NSFont.systemFont(ofSize: style.size - 1)
+        let bold = NSFont.systemFont(ofSize: style.size - 1, weight: .semibold)
+        let lines = [header] + rows
+        let columns = lines.map(\.count).max() ?? 0
+        let texts = lines.enumerated().map { r, line in
+            (0..<columns).map { c in c < line.count ? inline(line[c], font: r == 0 ? bold : font, images: images) : NSMutableAttributedString() }
         }
-        let laid = MarkdownTable.stops(widths: widths, alignments: alignments, gap: Double(tableGap))
-        let style = NSMutableParagraphStyle()
-        style.tabStops = laid.stops.map { stop in
-            let alignment: NSTextAlignment = switch stop.alignment {
-            case .center: .center
-            case .right: .right
-            default: .left
-            }
-            return NSTextTab(textAlignment: alignment, location: CGFloat(stop.location))
-        }
-        style.paragraphSpacing = 4
-        style.lineBreakMode = .byClipping
+        // Each column as wide as its widest cell, a long one held to a share it
+        // wraps in; the table as wide as its columns, never wider than the body.
+        let pad: CGFloat = 24
+        let natural = (0..<columns).map { c in min(320, texts.map { ceil($0[c].size().width) }.max() ?? 0) + pad }
+        let total = max(natural.reduce(0, +), 1)
+        let grid = NSTextTable()
+        grid.numberOfColumns = columns
+        grid.collapsesBorders = true
+        grid.hidesEmptyCells = false
+        grid.setValue(total, type: .absoluteValueType, for: .width)
+        grid.setValue(100, type: .percentageValueType, for: .maximumWidth)
         let out = NSMutableAttributedString()
-        for (r, row) in cells.enumerated() {
-            for cell in row {
-                out.append(NSAttributedString(string: "\t", attributes: [.font: font]))
-                out.append(cell)
+        for r in lines.indices {
+            for c in 0..<columns {
+                let cell = NSTextTableBlock(table: grid, startingRow: r, rowSpan: 1, startingColumn: c, columnSpan: 1)
+                cell.setValue(natural[c] / total * 100, type: .percentageValueType, for: .width)
+                cell.setBorderColor(Design.Ink.borderStrong)
+                cell.setWidth(1, type: .absoluteValueType, for: .border)
+                cell.setWidth(8, type: .absoluteValueType, for: .padding, edge: .minX)
+                cell.setWidth(8, type: .absoluteValueType, for: .padding, edge: .maxX)
+                cell.setWidth(3, type: .absoluteValueType, for: .padding, edge: .minY)
+                cell.setWidth(3, type: .absoluteValueType, for: .padding, edge: .maxY)
+                if r == 0 { cell.backgroundColor = Design.Ink.surfaceHover }
+                let para = NSMutableParagraphStyle()
+                para.textBlocks = [cell]
+                para.lineHeightMultiple = 1.1
+                para.alignment = switch c < alignments.count ? alignments[c] : .none {
+                case .center: .center
+                case .right: .right
+                default: .natural
+                }
+                let text = texts[r][c]
+                text.append(NSAttributedString(string: "\n", attributes: [.font: font]))
+                text.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: text.length))
+                out.append(text)
             }
-            if r < cells.count - 1 { out.append(NSAttributedString(string: "\n", attributes: [.font: font])) }
         }
-        out.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: out.length))
-        return .table(out, width: CGFloat(laid.width))
+        return out
     }
 }
 
 // --- the view ---------------------------------------------------------------------------------
 
 /// A text view of the body: read-only, selectable, laid out by TextKit 1 so
-/// the find bar can draw its matches as temporary attributes.
+/// its tables and code grounds draw, and the find bar can draw its matches as
+/// temporary attributes.
 final class BodyTextView: NSTextView {
-    convenience init(_ text: NSAttributedString) {
+    convenience init() {
         self.init(usingTextLayoutManager: false)
         isEditable = false
         isSelectable = true
         drawsBackground = false
         textContainerInset = .zero
         textContainer?.lineFragmentPadding = 0
+        textContainer?.widthTracksTextView = true
         isVerticallyResizable = false
         isHorizontallyResizable = false
-        linkTextAttributes = [.foregroundColor: NSColor.linkColor, .cursor: NSCursor.pointingHand]
-        textStorage?.setAttributedString(text)
     }
 
     /// The height of the text laid out width wide.
@@ -249,82 +307,50 @@ final class MarkdownBodyView: NSView, NSTextViewDelegate {
     override var isFlipped: Bool { true }
 
     var onLink: ((URL) -> Void)?
-    private var shown: [BodySegment] = []
-    /// The top-level pieces, a text view or a table's scroll view, and every text view.
-    private var pieces: [NSView] = []
-    private(set) var texts: [BodyTextView] = []
-    private var matches: [(view: BodyTextView, range: NSRange)] = []
+    /// The widest the text runs (the reader's 80ch), nil for all the room there is.
+    var maxWidth: CGFloat?
+    let text = BodyTextView()
+    private var shown = NSAttributedString()
+    private var matches: [NSRange] = []
     private var searched = ""
-    private static let spacing: CGFloat = 10
 
-    /// Draws segments, unless they are what is drawn already: a body drawn
-    /// again loses the operator's selection and place.
-    func show(_ segments: [BodySegment]) {
-        guard segments != shown else { return }
-        shown = segments
-        pieces.forEach { $0.removeFromSuperview() }
-        pieces = []
-        texts = []
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        text.delegate = self
+        addSubview(text)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Links in the accent, underlined, as the page's .wikilink.
+    func setAccent(_ accent: NSColor) {
+        text.linkTextAttributes = [.foregroundColor: accent, .underlineStyle: NSUnderlineStyle.single.rawValue,
+                                   .cursor: NSCursor.pointingHand]
+    }
+
+    /// Draws body, unless it is what is drawn already: a body drawn again
+    /// loses the operator's selection and place.
+    func show(_ body: NSAttributedString) {
+        guard !body.isEqual(to: shown) else { return }
+        shown = body
+        text.textStorage?.setAttributedString(body)
         matches = []
-        for segment in segments {
-            let text = BodyTextView(segment.text)
-            text.delegate = self
-            texts.append(text)
-            switch segment {
-            case .prose:
-                text.textContainer?.widthTracksTextView = true
-                pieces.append(text)
-            case .table(_, let width):
-                let box = NSScrollView()
-                box.hasHorizontalScroller = true
-                box.hasVerticalScroller = false
-                box.autohidesScrollers = true
-                box.drawsBackground = false
-                box.verticalScrollElasticity = .none
-                box.wantsLayer = true
-                box.layer?.cornerRadius = 6
-                box.layer?.borderWidth = 1
-                box.layer?.borderColor = NSColor.separatorColor.cgColor
-                text.textContainerInset = NSSize(width: 0, height: 6)
-                text.textContainer?.widthTracksTextView = false
-                let height = text.height(for: width) + 12
-                text.frame = NSRect(x: 0, y: 0, width: width, height: height)
-                box.documentView = text
-                pieces.append(box)
-            }
-        }
-        pieces.forEach(addSubview)
         needsLayout = true
         if !searched.isEmpty { _ = search(searched) }
     }
 
     /// Everything drawn, as text: what a stand reports of a document's body.
-    var plainText: String { texts.map(\.string).joined(separator: "\n") }
+    var plainText: String { text.string }
 
-    func height(for width: CGFloat) -> CGFloat { place(width: width, apply: false) }
+    private func room(_ width: CGFloat) -> CGFloat { min(width, maxWidth ?? width) }
+
+    func height(for width: CGFloat) -> CGFloat { text.height(for: room(width)) }
 
     override func layout() {
         super.layout()
-        _ = place(width: bounds.width, apply: true)
-    }
-
-    @discardableResult
-    private func place(width: CGFloat, apply: Bool) -> CGFloat {
-        var y: CGFloat = 0
-        for piece in pieces {
-            let height: CGFloat
-            if let text = piece as? BodyTextView {
-                height = text.height(for: width)
-            } else if let box = piece as? NSScrollView, let text = box.documentView as? BodyTextView {
-                let legacy = NSScroller.preferredScrollerStyle == .legacy && text.frame.width > width
-                height = text.frame.height + (legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0) + 2
-            } else {
-                height = 0
-            }
-            if apply { piece.frame = NSRect(x: 0, y: y, width: width, height: height) }
-            y += height + MarkdownBodyView.spacing
-        }
-        return max(0, y - MarkdownBodyView.spacing)
+        let width = room(bounds.width)
+        text.frame = NSRect(x: 0, y: 0, width: width, height: text.height(for: width))
     }
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
@@ -333,40 +359,39 @@ final class MarkdownBodyView: NSView, NSTextViewDelegate {
         return true
     }
 
+    /// A picture pressed: the attachment it shows opens.
+    func textView(_ textView: NSTextView, clickedOn cell: any NSTextAttachmentCellProtocol, in cellFrame: NSRect, at charIndex: Int) {
+        guard let url = textView.textStorage?.attribute(.link, at: charIndex, effectiveRange: nil) as? URL else { return }
+        onLink?(url)
+    }
+
     // --- find ---------------------------------------------------------------------------------
 
     /// Marks every match of query and answers how many there are.
     func search(_ query: String) -> Int {
         clearFind()
         searched = query
-        for text in texts {
-            for range in FindMatches.ranges(in: text.string, query) {
-                text.layoutManager?.addTemporaryAttribute(.backgroundColor, value: NSColor.findHighlightColor.withAlphaComponent(0.45),
-                                                          forCharacterRange: range)
-                matches.append((text, range))
-            }
+        matches = FindMatches.ranges(in: text.string, query)
+        for range in matches {
+            text.layoutManager?.addTemporaryAttribute(.backgroundColor, value: NSColor.findHighlightColor.withAlphaComponent(0.45),
+                                                      forCharacterRange: range)
         }
         return matches.count
     }
 
     /// The index-th match is the current one, and in view.
     func reveal(_ index: Int) {
-        for (i, match) in matches.enumerated() {
+        for (i, range) in matches.enumerated() {
             let colour = i == index ? NSColor.findHighlightColor : NSColor.findHighlightColor.withAlphaComponent(0.45)
-            match.view.layoutManager?.addTemporaryAttribute(.backgroundColor, value: colour, forCharacterRange: match.range)
+            text.layoutManager?.addTemporaryAttribute(.backgroundColor, value: colour, forCharacterRange: range)
         }
         guard matches.indices.contains(index) else { return }
-        let match = matches[index]
-        // A table's own box first, then the body around it.
-        match.view.scrollRangeToVisible(match.range)
-        if let box = match.view.enclosingScrollView, box.superview === self { box.scrollToVisible(box.bounds) }
+        text.scrollRangeToVisible(matches[index])
     }
 
     func clearFind() {
         searched = ""
-        for text in texts {
-            text.layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: (text.string as NSString).length))
-        }
+        text.layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: (text.string as NSString).length))
         matches = []
     }
 }
@@ -374,14 +399,15 @@ final class MarkdownBodyView: NSView, NSTextViewDelegate {
 /// A body that does not scroll by itself: the card's, in the card tab's
 /// scrolling pane, as tall as its text at the width it is given.
 struct MarkdownFlow: NSViewRepresentable {
-    let segments: [BodySegment]
+    let text: NSAttributedString
     let onLink: (URL) -> Void
 
     func makeNSView(context: Context) -> MarkdownBodyView { MarkdownBodyView() }
 
     func updateNSView(_ view: MarkdownBodyView, context: Context) {
         view.onLink = onLink
-        view.show(segments)
+        view.setAccent(context.environment.accent.ns)
+        view.show(text)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: MarkdownBodyView, context: Context) -> CGSize? {
@@ -401,15 +427,15 @@ struct FindRequest: Equatable {
 /// A body that scrolls: a document's, under its head, with the find bar's
 /// matches drawn over it. found hears how many matches there are.
 struct MarkdownScroll: NSViewRepresentable {
-    let segments: [BodySegment]
+    let text: NSAttributedString
     let find: FindRequest
+    var maxWidth: CGFloat?
     let onLink: (URL) -> Void
     let found: (Int) -> Void
-    var body: ((MarkdownBodyView) -> Void)?
 
     final class Coordinator {
         var asked = FindRequest()
-        var segments: [BodySegment] = []
+        var text = NSAttributedString()
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -418,12 +444,13 @@ struct MarkdownScroll: NSViewRepresentable {
 
     func updateNSView(_ view: BodyScrollView, context: Context) {
         view.body.onLink = onLink
-        view.body.show(segments)
+        view.body.maxWidth = maxWidth
+        view.body.setAccent(context.environment.accent.ns)
+        view.body.show(text)
         view.fit()
-        body?(view.body)
         let was = context.coordinator
         let query = find.open ? find.query : ""
-        if query != (was.asked.open ? was.asked.query : "") || segments != was.segments {
+        if query != (was.asked.open ? was.asked.query : "") || !text.isEqual(to: was.text) {
             let total = query.isEmpty ? 0 : view.body.search(query)
             if query.isEmpty { view.body.clearFind() }
             let found = self.found
@@ -433,7 +460,7 @@ struct MarkdownScroll: NSViewRepresentable {
             view.body.reveal(find.current)
         }
         was.asked = find
-        was.segments = segments
+        was.text = text
     }
 }
 

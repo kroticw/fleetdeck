@@ -94,7 +94,7 @@ final class CardSheetModel {
     @ObservationIgnored var stageWidth: Double = 0
     /// Where the sheet's parts are, in its own coordinates, for a stand.
     @ObservationIgnored var boxes: [String: CGRect] = [:]
-    @ObservationIgnored private var memo: [String: (key: String, segments: [BodySegment])] = [:]
+    @ObservationIgnored private var memo: [String: (key: String, body: NSAttributedString)] = [:]
 
     init(kind: Kind, name: String, path: String, doc: String, theme: String, standOpen: String) {
         self.kind = kind
@@ -353,19 +353,20 @@ final class CardSheetModel {
 
     // --- the bodies, drawn -------------------------------------------------------------------
 
-    /// A body's pieces, drawn again only when what goes into them changed.
-    func segments(_ slot: String, text: String, attachments: Bool, missing: Bool) -> [BodySegment] {
+    /// A body drawn, drawn again only when what goes into it changed: the
+    /// card's in the card's type, a document's in the reading type.
+    func rendered(_ slot: String, text: String, attachments: Bool, missing: Bool) -> NSAttributedString {
         let known = Set(cards.map(\.noteName))
         let docs = self.docs
         let key = [text, known.sorted().joined(separator: "\n"), docs?.map(\.path).joined(separator: "\n") ?? "-",
                    String(images.count), strings.russian ? "ru" : "en", String(missing && docs != nil)].joined(separator: "\u{1}")
-        if let made = memo[slot], made.key == key { return made.segments }
+        if let made = memo[slot], made.key == key { return made.body }
         let endpoints = self.endpoints
         let blocks = Markdown.parse(text, cards: known, docs: { docForLink(docs, $0) != nil },
                                     missingTitle: missing && docs != nil ? strings["card_doc_missing"] : nil,
                                     attachment: attachments ? { endpoints?.attachment($0)?.absoluteString } : nil)
         loadImages(blocks)
-        let made = MarkdownRenderer.segments(blocks, images: images)
+        let made = MarkdownRenderer.render(blocks, images: images, style: attachments ? .card : .doc)
         memo[slot] = (key, made)
         return made
     }
@@ -552,6 +553,9 @@ final class CardSheetModel {
 
 
 // --- drawing ------------------------------------------------------------------------------------
+//
+// In the page's design (web/app.css, #card-panel and what is in it), with the
+// shared tokens of Design.swift.
 
 /// The space every part of the sheet is measured in, for a stand.
 private let sheetSpace = "card-sheet"
@@ -568,7 +572,7 @@ struct CardSheetRoot: View {
     let model: CardSheetModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Design.gap) {
             if model.kind == .reader {
                 ReaderView(model: model)
             } else {
@@ -577,22 +581,36 @@ struct CardSheetRoot: View {
                 Stage(model: model)
             }
         }
-        .padding(14)
+        .padding(Design.gapLg)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(Design.surfaceRaised)
+        .foregroundStyle(Design.text)
+        .environment(\.accent, Accent(preset: model.snapshot?.accent))
         .coordinateSpace(.named(sheetSpace))
     }
 }
 
-private struct CloseButton: View {
+/// A round icon button of the sheet's head (.btn .btn-icon .btn-md).
+private struct HeadButton: View {
+    let glyph: String
+    var symbol = false
     let words: String
-    let close: () -> Void
+    let action: () -> Void
 
     var body: some View {
-        Button(action: close) { Image(systemName: "xmark").frame(width: 24, height: 24) }
-            .buttonStyle(.borderless)
+        Button(action: action) { symbol ? AnyView(Image(systemName: glyph).font(Design.ui(Design.fsSm))) : AnyView(Text(glyph)) }
+            .buttonStyle(RoundIconButtonStyle(size: Design.button, foreground: Design.textMuted))
             .help(words)
             .accessibilityLabel(words)
+    }
+}
+
+/// The sheet's title (.card-title): the page's 17 px, bold.
+private struct Title: View {
+    let text: String
+
+    var body: some View {
+        Text(text).font(Design.ui(Design.fsMd, .bold)).lineLimit(1).truncationMode(.tail)
     }
 }
 
@@ -602,23 +620,41 @@ private struct CardHead: View {
     var body: some View {
         let t = model.strings
         let card = model.card
-        HStack(spacing: 8) {
-            Text(card?.displayTitle ?? WikiLinks.noteName(model.current))
-                .font(.title3.weight(.semibold)).lineLimit(1).truncationMode(.tail)
-            Spacer(minLength: 8)
+        HStack(spacing: Design.gap) {
+            Title(text: card?.displayTitle ?? WikiLinks.noteName(model.current))
+            Spacer(minLength: Design.gap)
             if let card, !(card.session ?? "").isEmpty, !(card.id ?? "").isEmpty {
-                Button { model.openReview() } label: { Image(systemName: "checklist").frame(width: 24, height: 24) }
-                    .buttonStyle(.borderless)
-                    .help(t["review_open"])
-                    .accessibilityLabel(t["review_open"])
+                HeadButton(glyph: "checklist", symbol: true, words: t["review_open"]) { model.openReview() }
             }
-            CloseButton(words: t["card_close"]) { model.close() }
+            HeadButton(glyph: "✕", words: t["card_close"]) { model.close() }
         }
     }
 }
 
-/// The card's tab and one per document, each with its author's dot; the
-/// tabs that do not fit are counted on a menu listing every tab.
+/// The dot of a document's author (.card-tab-dot, .card-dock-dot): a hollow
+/// ring for a session that is gone or not known.
+private struct StateDot: View {
+    let state: AuthorState
+    @Environment(\.accent) private var accent
+
+    var body: some View {
+        Group {
+            switch state {
+            case .dead, .unknown: Circle().strokeBorder(Design.textFaint, lineWidth: 1.5)
+            case .waiting: Circle().fill(Design.attn)
+            case .stalled: Circle().fill(Design.danger)
+            case .working: Circle().fill(Design.ok)
+            case .orchestrator: Circle().fill(accent.color)
+            case .stopped: Circle().fill(Design.textFaint)
+            }
+        }
+        .frame(width: 8, height: 8)
+    }
+}
+
+/// The card's tab and one per document, each with its author's dot, as
+/// words over a rule with the open one underlined in the accent (.card-tabs);
+/// the tabs that do not fit are counted on a menu listing every tab.
 private struct TabsRow: View {
     let model: CardSheetModel
     @State private var ends: [String: CGFloat] = [:]
@@ -628,10 +664,10 @@ private struct TabsRow: View {
         let t = model.strings
         let tabs = model.tabs
         let hidden = CardTab.hidden(ends: tabs.map { Double(ends[$0.key] ?? 0) }, row: Double(row))
-        HStack(spacing: 6) {
+        HStack(spacing: 0) {
             ScrollViewReader { scroller in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 2) {
                         ForEach(tabs, id: \.key) { tab in
                             TabButton(model: model, tab: tab)
                                 .id(tab.key)
@@ -644,48 +680,50 @@ private struct TabsRow: View {
                 .onChange(of: model.active) { _, key in withAnimation { scroller.scrollTo(key) } }
             }
             if hidden > 0 {
-                Menu(CardTab.moreLabel(hidden, t)) {
+                Menu {
                     ForEach(tabs, id: \.key) { tab in Button(tab.label(t)) { model.pick(tab.key) } }
+                } label: {
+                    Text(CardTab.moreLabel(hidden, t)).font(Design.ui(Design.fsXs)).foregroundStyle(Design.textMuted)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
                 }
-                .menuStyle(.borderlessButton)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
                 .fixedSize()
             }
         }
-        .frame(height: 28)
+        .overlay(alignment: .bottom) { Rectangle().fill(Design.border).frame(height: 1) }
     }
 }
 
 private struct TabButton: View {
     let model: CardSheetModel
     let tab: CardTab
+    @Environment(\.accent) private var accent
 
     var body: some View {
         let t = model.strings
         let selected = tab.key == model.active
         let state = tab.doc.flatMap { DocAuthor.of($0, card: model.card) }.map { AuthorState.of($0.short, in: model.snapshot) }
+        let label = tab.label(t)
         Button { model.pick(tab.key) } label: {
-            HStack(spacing: 5) {
-                if let state { Circle().fill(dotColour(state)).frame(width: 7, height: 7) }
-                Text(tab.label(t)).lineLimit(1)
+            HStack(spacing: 6) {
+                if let state { StateDot(state: state) }
+                // shortcut: cut by characters, not by the page's 26ch; a ScrollView
+                // proposes no width, so a frame cannot truncate here.
+                Text(label.count > 26 ? label.prefix(25) + "…" : label).lineLimit(1)
             }
+            .font(Design.ui(Design.fsSm, selected ? .semibold : .regular))
+            .foregroundStyle(selected ? Design.text : Design.textMuted)
             .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(Capsule().fill(selected ? Color.accentColor.opacity(0.18) : Color.clear))
+            .padding(.vertical, 6)
+            .overlay(alignment: .bottom) { Rectangle().fill(selected ? accent.color : .clear).frame(height: 2) }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(tab.doc?.displayTitle ?? "")
-        .accessibilityLabel(state.map { "\(tab.label(t)) — \(t[$0.wordKey])" } ?? tab.label(t))
+        .accessibilityLabel(state.map { "\(label) — \(t[$0.wordKey])" } ?? label)
         .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
-private func dotColour(_ state: AuthorState) -> Color {
-    switch state {
-    case .waiting: .orange
-    case .stalled: .red
-    case .working: .green
-    case .orchestrator: .accentColor
-    case .stopped, .dead, .unknown: .secondary
     }
 }
 
@@ -708,6 +746,7 @@ private struct Stage: View {
                         if model.dockOpen { Grip(model: model, place: .bottom) }
                         Dock(model: model, place: .bottom)
                             .frame(height: model.dockOpen ? geo.size.height * size : nil)
+                            .padding(.top, model.dockOpen ? 0 : Design.gap)
                     }
                 } else {
                     HStack(spacing: 0) {
@@ -715,6 +754,7 @@ private struct Stage: View {
                         if model.dockOpen { Grip(model: model, place: .right) }
                         Dock(model: model, place: .right)
                             .frame(width: model.dockOpen ? width * size : CGFloat(CardDock.railWidth))
+                            .padding(.leading, model.dockOpen ? 0 : Design.gap)
                     }
                 }
             }
@@ -728,15 +768,15 @@ private struct Stage: View {
     }
 }
 
+/// The grip between the document and the session (.card-dock-grip): 8 px of
+/// nothing to drag.
 private struct Grip: View {
     let model: CardSheetModel
     let place: DockPlace
 
     var body: some View {
-        Rectangle()
-            .fill(Color.secondary.opacity(0.25))
-            .frame(width: place == .right ? 4 : nil, height: place == .bottom ? 4 : nil)
-            .padding(place == .right ? .horizontal : .vertical, 2)
+        Color.clear
+            .frame(width: place == .right ? 8 : nil, height: place == .bottom ? 8 : nil)
             .contentShape(Rectangle())
             .onHover { inside in (inside ? (place == .right ? NSCursor.columnResize : NSCursor.rowResize) : NSCursor.arrow).set() }
             .gesture(DragGesture(coordinateSpace: .named(sheetSpace))
@@ -770,33 +810,60 @@ private struct Pane: View {
 
 private enum Field: Hashable { case stage, progress, repo }
 
+/// The ground of a field's control (.card-field select, input): 34 high,
+/// filled and rimmed, rounded 11.
+private struct FieldGround: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 12)
+            .frame(height: 34)
+            .background(RoundedRectangle(cornerRadius: 11).fill(Design.field))
+            .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Design.border, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 11))
+    }
+}
+
+/// The dot before a stage's value, in the board's column colour.
+private func stageColour(_ stage: String, _ accent: Accent) -> Color {
+    switch stage {
+    case "active": accent.color
+    case "review": Design.attn
+    case "blocked": Design.danger
+    case "done": Design.ok
+    default: Design.textFaint
+    }
+}
+
 private struct CardPane: View {
     let model: CardSheetModel
     @FocusState private var focus: Field?
+    @Environment(\.accent) private var accent
 
     var body: some View {
         let t = model.strings
         ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 0) {
                 if model.snapshot == nil {
-                    Text(t["card_waiting"]).foregroundStyle(.secondary)
+                    Text(t["card_waiting"]).foregroundStyle(Design.textMuted)
                 } else if let card = model.card {
                     if let error = card.parseError {
                         // A card that does not parse refuses every write: no controls.
-                        Text("\(t["card_parse_error"]): \(error)").foregroundStyle(.red).textSelection(.enabled)
+                        Text("\(t["card_parse_error"]): \(error)").font(Design.ui(Design.fsSm)).foregroundStyle(Design.danger)
+                            .textSelection(.enabled).padding(.bottom, 14)
                     } else {
-                        fields(t)
+                        fields(t).padding(.top, Design.gap).padding(.bottom, 14)
                     }
-                    MetaRow(model: model, card: card)
+                    MetaRow(model: model, card: card).padding(.bottom, 14)
                     DocumentsList(model: model, card: card)
                     outcomes(t)
                     cardText(t)
                     Backlinks(model: model)
                 } else {
-                    Text(t["card_gone"]).foregroundStyle(.secondary)
+                    Text(t["card_gone"]).foregroundStyle(Design.textMuted)
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.trailing, Design.gap)
+            .padding(.bottom, Design.gapLg)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .onChange(of: model.focusField) { _, field in
@@ -812,30 +879,53 @@ private struct CardPane: View {
         }
     }
 
-    @ViewBuilder
-    private func fields(_ t: Strings) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 14) {
-            choice(t["card_field_stage"], "stage", CardSheet.stages, .stage)
-            choice(t["card_field_progress"], "progress", CardSheet.progress, .progress)
-            LabeledContent(t["card_field_repo"]) {
-                TextField(t["card_repo_home"], text: Binding(get: { model.repoDraft ?? model.shown("repo") },
-                                                              set: { model.repoDraft = $0 }))
-                    .textFieldStyle(.roundedBorder)
-                    .frame(minWidth: 140)
-                    .focused($focus, equals: .repo)
-                    .onSubmit { model.commitRepo() }
-            }
+    /// A field is its caption above its control, as in the new-card dialog.
+    private func field(_ name: String, @ViewBuilder _ control: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            SectionLabel(text: name)
+            control()
         }
     }
 
-    private func choice(_ label: String, _ field: String, _ values: [String], _ id: Field) -> some View {
-        let shown = model.shown(field)
-        return Picker(label, selection: Binding(get: { shown }, set: { if $0 != shown { model.write(field, $0) } })) {
-            ForEach(CardSheet.choices(values, current: shown), id: \.value) { choice in
-                Text(choice.value).tag(choice.value).disabled(!choice.enabled)
+    @ViewBuilder
+    private func fields(_ t: Strings) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            field(t["card_field_stage"]) { choice("stage", CardSheet.stages, .stage) }.frame(width: 150)
+            field(t["card_field_progress"]) { choice("progress", CardSheet.progress, .progress) }.frame(width: 150)
+            field(t["card_field_repo"]) {
+                TextField(t["card_repo_home"], text: Binding(get: { model.repoDraft ?? model.shown("repo") },
+                                                              set: { model.repoDraft = $0 }))
+                    .textFieldStyle(.plain)
+                    .font(Design.mono(12.5))
+                    .modifier(FieldGround())
+                    .focused($focus, equals: .repo)
+                    .onSubmit { model.commitRepo() }
             }
+            .frame(minWidth: 200, maxWidth: .infinity)
         }
-        .fixedSize()
+    }
+
+    /// A select drawn as the page's: the value, the stage's dot before it,
+    /// the menu of choices on a press.
+    private func choice(_ field: String, _ values: [String], _ id: Field) -> some View {
+        let shown = model.shown(field)
+        return Menu {
+            ForEach(CardSheet.choices(values, current: shown), id: \.value) { choice in
+                Button(choice.value) { if choice.value != shown { model.write(field, choice.value) } }
+                    .disabled(!choice.enabled)
+            }
+        } label: {
+            HStack(spacing: 8) {
+                if field == "stage" { Circle().fill(stageColour(shown, accent)).frame(width: 7, height: 7) }
+                Text(shown).font(Design.ui(Design.fsSm)).foregroundStyle(Design.text).lineLimit(1)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Design.textMuted)
+            }
+            .modifier(FieldGround())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .focused($focus, equals: id)
     }
 
@@ -844,8 +934,9 @@ private struct CardPane: View {
         ForEach(["stage", "progress", "repo"], id: \.self) { field in
             if let outcome = model.outcomes[field] {
                 ForEach(Array(outcome.lines(field: field, t).enumerated()), id: \.offset) { _, line in
-                    Text(line.text).font(.callout).foregroundStyle(line.error ? Color.red : Color.orange)
+                    Text(line.text).font(Design.ui(Design.fsSm)).foregroundStyle(line.error ? Design.danger : Design.attn)
                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                        .padding(.bottom, Design.gap)
                 }
             }
         }
@@ -855,60 +946,67 @@ private struct CardPane: View {
     private func cardText(_ t: Strings) -> some View {
         switch model.cardBody {
         case .loading:
-            Text(t["card_doc_loading"]).foregroundStyle(.secondary)
+            Text(t["card_doc_loading"]).foregroundStyle(Design.textMuted)
         case .failed(let why):
-            Text("\(t["card_doc_failed"]): \(why)").foregroundStyle(.red)
+            Text("\(t["card_doc_failed"]): \(why)").font(Design.ui(Design.fsSm)).foregroundStyle(Design.danger)
         case .text(let text):
-            MarkdownFlow(segments: model.segments("card", text: text, attachments: true, missing: true)) { model.follow($0) }
+            MarkdownFlow(text: model.rendered("card", text: text, attachments: true, missing: true)) { model.follow($0) }
+                .padding(.top, Design.gap)
         }
     }
 }
 
+/// The row under the fields (.card-meta): the card's number, its session's
+/// chip, and how that session is.
 private struct MetaRow: View {
     let model: CardSheetModel
     let card: Card
+    @Environment(\.accent) private var accent
 
     var body: some View {
         let t = model.strings
         let standing = model.standing
         let session = card.session ?? ""
-        HStack(spacing: 8) {
+        Flow(spacing: 6) {
             if card.parseError == nil {
                 let number = CardSheet.number(card, t)
-                Text(number.text)
-                    .font(.callout.monospacedDigit().weight(number.numbered ? .semibold : .regular))
-                    .foregroundStyle(number.numbered ? .primary : .secondary)
-                    .padding(.horizontal, 6).padding(.vertical, 1)
-                    .background(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.secondary.opacity(0.4)))
-                    .help(number.hint)
+                if number.numbered {
+                    Text(number.text).font(Design.mono(Design.fsXs)).foregroundStyle(Design.text)
+                        .padding(.horizontal, 9).frame(height: 24)
+                        .background(Capsule().fill(Design.neutralSoft))
+                        .help(number.hint)
+                } else {
+                    Text(number.text).font(Design.ui(Design.fsSm)).italic().foregroundStyle(Design.textFaint).help(number.hint)
+                }
             }
             if !session.isEmpty {
                 if CardSheet.canJump(card, orphan: standing.orphan, stopped: standing.stopped) {
-                    Button(session) { model.openSession(session) }.buttonStyle(.link).font(.callout.monospaced())
+                    Button { model.openSession(session) } label: {
+                        HStack(spacing: 4) {
+                            Text(session).font(Design.mono(Design.fsXs))
+                            Text("↗").font(Design.ui(Design.fsXs))
+                        }
+                    }
+                    .buttonStyle(ChipButtonStyle())
                 } else {
-                    Text(session).font(.callout.monospaced()).foregroundStyle(.secondary)
+                    Text(session).font(Design.mono(Design.fsXs)).frame(height: 24)
                 }
             }
-            if standing.orphan { Text(t["session_dead"]).font(.callout).foregroundStyle(.red) }
-            if standing.stopped { Text(t["session_stopped"]).font(.callout).foregroundStyle(.secondary) }
+            if standing.orphan { Badge(text: t["session_dead"], dot: true) }
+            if standing.stopped { Badge(text: t["session_stopped"], dot: true) }
             if !session.isEmpty, !standing.orphan, !standing.stopped, let live = LiveState.of(session, in: model.snapshot) {
-                Text(t[live.wordKey]).font(.caption)
-                    .padding(.horizontal, 7).padding(.vertical, 1)
-                    .background(Capsule().fill(liveColour(live).opacity(0.16)))
-                    .foregroundStyle(liveColour(live))
+                switch live {
+                case .working: Badge(text: t[live.wordKey], fill: accent.soft, foreground: accent.color, dot: true)
+                case .waiting: Badge(text: t[live.wordKey], fill: Design.attnSoft, foreground: Design.attn, dot: true)
+                case .stalled: Badge(text: t[live.wordKey], dot: true)
+                }
             }
-        }
-    }
-
-    private func liveColour(_ state: LiveState) -> Color {
-        switch state {
-        case .waiting: .orange
-        case .stalled: .red
-        case .working: .green
         }
     }
 }
 
+/// The card's documents (.card-docs): a caption and a chip each, the links
+/// that open nothing as words with why, ruled off from the body.
 private struct DocumentsList: View {
     let model: CardSheetModel
     let card: Card
@@ -918,39 +1016,45 @@ private struct DocumentsList: View {
         let documents = documentsOf(card, cards: model.cards, docs: model.docs)
         let broken = brokenLinksOf(card, cards: model.cards, docs: model.docs)
         if !documents.isEmpty || !broken.isEmpty {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(t["card_docs"]).font(.subheadline.weight(.semibold))
+            Flow(spacing: 6) {
+                SectionLabel(text: t["card_docs"]).padding(.trailing, 4)
                 ForEach(documents, id: \.path) { doc in
-                    Button(doc.displayTitle) { model.pick(doc.path) }.buttonStyle(.link)
+                    Button(doc.displayTitle) { model.pick(doc.path) }.buttonStyle(ChipButtonStyle())
                 }
-                // A link that opens nothing is listed as text, with why.
                 ForEach(broken, id: \.self) { name in
-                    Text("\(name) — \(t["card_doc_missing"])").foregroundStyle(.secondary)
+                    (Text(name).foregroundStyle(Design.textFaint) + Text(" — \(t["card_doc_missing"])").foregroundStyle(Design.textMuted))
+                        .font(Design.ui(Design.fsXs))
                 }
             }
+            .padding(.bottom, 14)
+            .overlay(alignment: .bottom) { Rectangle().fill(Design.border).frame(height: 1) }
+            .padding(.bottom, 14)
         }
     }
 }
 
+/// The cards linking to this one (.card-backlinks): a caption and a chip each.
 private struct Backlinks: View {
     let model: CardSheetModel
 
     var body: some View {
         let backlinks = CardSheet.backlinks(to: model.current, in: model.cards)
         if !backlinks.isEmpty {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(model.strings["backlinks"]).font(.subheadline.weight(.semibold))
+            Flow(spacing: 6) {
+                SectionLabel(text: model.strings["backlinks"]).padding(.trailing, 4)
                 ForEach(backlinks, id: \.path) { card in
-                    Button(card.displayTitle) { model.goTo(card.path ?? "") }.buttonStyle(.link)
+                    Button(card.displayTitle) { model.goTo(card.path ?? "") }.buttonStyle(ChipButtonStyle())
                 }
             }
+            .padding(.top, Design.gapLg)
         }
     }
 }
 
 // --- a document ----------------------------------------------------------------------------------
 
-/// The cards linking to a document, each its number and title (doccards.js).
+/// The cards linking to a document (doccards.js): a caption, and a chip each
+/// of the card's number and title.
 private struct DocCardsRow: View {
     let model: CardSheetModel
     let cards: [Card]
@@ -959,27 +1063,28 @@ private struct DocCardsRow: View {
     var body: some View {
         let t = model.strings
         if !cards.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    Text(t["doc_cards"]).foregroundStyle(.secondary)
-                    ForEach(cards, id: \.path) { card in
-                        let number = CardSheet.number(card, t)
-                        Button { open(card.path ?? "") } label: {
-                            HStack(spacing: 4) {
-                                Text(number.text).bold().help(number.hint)
-                                Text(card.displayTitle)
-                            }
-                            .padding(.horizontal, 8).padding(.vertical, 2)
-                            .background(Capsule().strokeBorder(Color.secondary.opacity(0.35)))
+            Flow(spacing: 6) {
+                SectionLabel(text: t["doc_cards"]).padding(.trailing, 4)
+                ForEach(cards, id: \.path) { card in
+                    let number = CardSheet.number(card, t)
+                    Button { open(card.path ?? "") } label: {
+                        HStack(spacing: 6) {
+                            Text(number.text)
+                                .font(number.numbered ? Design.mono(Design.fs2xs) : Design.ui(Design.fs2xs).italic())
+                                .foregroundStyle(number.numbered ? Design.textMuted : Design.textFaint)
+                                .help(number.hint)
+                            Text(card.displayTitle)
                         }
-                        .buttonStyle(.plain)
                     }
+                    .buttonStyle(ChipButtonStyle())
                 }
-                .font(.callout)
             }
         }
     }
 }
+
+/// The reading width of a document's body (.card-doc-body's 80ch).
+private let readingWidth: CGFloat = 700
 
 private struct DocPane: View {
     let model: CardSheetModel
@@ -987,23 +1092,32 @@ private struct DocPane: View {
 
     var body: some View {
         let t = model.strings
-        VStack(alignment: .leading, spacing: 6) {
-            Text(doc.displayTitle).font(.headline).textSelection(.enabled)
-            DocCardsRow(model: model, cards: cardsLinkingTo(doc, cards: model.cards, docs: model.docs)) { model.goTo($0) }
-            if let author = DocAuthor.of(doc, card: model.card) {
-                Text(author.line(t)).font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: Design.gapSm) {
+                Text(doc.displayTitle).font(Design.ui(Design.fsMd, .bold)).textSelection(.enabled)
+                DocCardsRow(model: model, cards: cardsLinkingTo(doc, cards: model.cards, docs: model.docs)) { model.goTo($0) }
+                if let author = DocAuthor.of(doc, card: model.card) {
+                    Text(author.line(t)).font(Design.ui(Design.fsXs)).foregroundStyle(Design.textMuted)
+                }
             }
-            HStack(spacing: 8) {
-                Text(doc.path).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            .padding(.top, Design.gapSm)
+            .padding(.bottom, Design.gap)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .bottom) { Rectangle().fill(Design.border).frame(height: 1) }
+            HStack(spacing: Design.gap) {
+                Text(doc.path).font(Design.mono(Design.fs2xs)).foregroundStyle(Design.textFaint).lineLimit(1).truncationMode(.middle)
                     .textSelection(.enabled)
-                Button(t["docs_reveal"]) { model.reveal(doc.path) }.controlSize(.small)
+                Button(t["docs_reveal"]) { model.reveal(doc.path) }.buttonStyle(CapsuleButtonStyle())
             }
+            .padding(.top, Design.gap)
+            .padding(.bottom, 10)
             DocBody(model: model, state: model.bodies[doc.path], slot: doc.path, missing: true)
         }
     }
 }
 
-/// A document's body under its head, with the find bar over it.
+/// A document's body under its head, with the find bar over it: the text
+/// moves down from under the bar while it is open, as the page's did.
 private struct DocBody: View {
     let model: CardSheetModel
     let state: BodyState?
@@ -1014,47 +1128,59 @@ private struct DocBody: View {
         let t = model.strings
         switch state {
         case .failed(let why)?:
-            Text("\(t[model.kind == .reader ? "doc_open_failed" : "card_doc_failed"]): \(why)").foregroundStyle(.red)
+            Text("\(t[model.kind == .reader ? "doc_open_failed" : "card_doc_failed"]): \(why)")
+                .font(Design.ui(Design.fsSm)).foregroundStyle(Design.danger)
             Spacer()
         case .text(let text)?:
-            let segments = model.segments(slot, text: documentBody(text), attachments: false, missing: missing)
+            let body = model.rendered(slot, text: documentBody(text), attachments: false, missing: missing)
             ZStack(alignment: .topTrailing) {
-                MarkdownScroll(segments: segments, find: model.find, onLink: { model.follow($0) },
+                MarkdownScroll(text: body, find: model.find, maxWidth: readingWidth, onLink: { model.follow($0) },
                                found: { model.found($0) })
-                if model.find.open { FindBar(model: model).padding(6) }
+                    .padding(.top, model.find.open ? 46 : 0)
+                if model.find.open { FindBar(model: model).padding(.trailing, 14) }
             }
         default:
-            Text(t[model.kind == .reader ? "doc_opening" : "card_doc_loading"]).foregroundStyle(.secondary)
+            Text(t[model.kind == .reader ? "doc_opening" : "card_doc_loading"]).font(Design.ui(Design.fsXs)).foregroundStyle(Design.textMuted)
             Spacer()
         }
     }
 }
 
+/// The find bar (.find-bar): a frosted pill at the document's top right.
 private struct FindBar: View {
     let model: CardSheetModel
     @FocusState private var focused: Bool
 
     var body: some View {
         let t = model.strings
-        HStack(spacing: 4) {
+        let shape = RoundedRectangle(cornerRadius: 12)
+        HStack(spacing: 6) {
             TextField(t["find_placeholder"], text: Binding(get: { model.find.query }, set: {
                 model.find.query = $0
                 model.find.current = 0
             }))
-            .textFieldStyle(.roundedBorder)
-            .frame(width: 180)
+            .textFieldStyle(.plain)
+            .font(Design.ui(Design.fsSm))
+            .frame(width: 140)
             .focused($focused)
             .onSubmit { model.stepFind(1) }
             .accessibilityLabel(t["find_label"])
             Text(FindMatches.count(total: model.findTotal, current: model.find.current, query: model.find.query, t))
-                .font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(minWidth: 44)
-            Button { model.stepFind(-1) } label: { Image(systemName: "chevron.up") }.help(t["find_prev"])
-            Button { model.stepFind(1) } label: { Image(systemName: "chevron.down") }.help(t["find_next"])
-            Button { model.closeFind() } label: { Image(systemName: "xmark") }.help(t["find_close"])
+                .font(Design.mono(11.5)).foregroundStyle(Design.textMuted).frame(minWidth: 34)
+            Group {
+                Button { model.stepFind(-1) } label: { Text("↑") }.help(t["find_prev"]).accessibilityLabel(t["find_prev"])
+                Button { model.stepFind(1) } label: { Text("↓") }.help(t["find_next"]).accessibilityLabel(t["find_next"])
+                Button { model.closeFind() } label: { Text("×") }.help(t["find_close"]).accessibilityLabel(t["find_close"])
+            }
+            .buttonStyle(RoundIconButtonStyle())
         }
-        .buttonStyle(.borderless)
-        .padding(6)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .frame(height: 38)
+        .background(.ultraThinMaterial, in: shape)
+        .background(Design.surfaceOnGlass, in: shape)
+        .overlay(shape.strokeBorder(Design.glassControlEdge, lineWidth: 0.5))
+        .shadow(color: Design.shadow, radius: 12, y: 4)
         .onAppear { focused = true }
         .onChange(of: model.findFocus) { _, _ in focused = true }
     }
@@ -1062,23 +1188,28 @@ private struct FindBar: View {
 
 // --- the author's session --------------------------------------------------------------------------
 
+/// The author's place (.card-dock): a rounded box on the surface, its handle
+/// on top and the terminal or a note under it; folded beside the document, a
+/// narrow rail.
 private struct Dock: View {
     let model: CardSheetModel
     let place: DockPlace
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Design.radiusLg)
         Group {
             if !model.dockOpen && place == .right {
                 Rail(model: model)
             } else {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(spacing: 0) {
                     DockHandle(model: model, place: place)
                     if model.dockOpen { DockBody(model: model) }
                 }
-                .padding(8)
             }
         }
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.08)))
+        .background(Design.surface)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Design.border, lineWidth: 1))
         .measured(model, "dock")
     }
 }
@@ -1087,33 +1218,47 @@ private struct Dock: View {
 /// session's two-letter mark, which opens it too.
 private struct Rail: View {
     let model: CardSheetModel
+    @Environment(\.accent) private var accent
 
     var body: some View {
         let t = model.strings
         let short = model.author?.short ?? ""
         let session = model.snapshot?.sessions.first { $0.short == short }
-        VStack(spacing: 8) {
+        let state = model.authorState ?? .unknown
+        let mark = RoundedRectangle(cornerRadius: Design.radiusSm)
+        VStack(spacing: Design.gap) {
             Button { model.setOpen(true) } label: {
-                Text("«").frame(width: 40, height: 40).background(Circle().fill(Color.secondary.opacity(0.15)))
+                Text("«").font(Design.ui(Design.fsMd, .semibold)).foregroundStyle(accent.strong)
+                    .frame(width: 40, height: 40)
+                    .background(Circle().fill(Design.glassControl))
+                    .overlay(Circle().strokeBorder(Design.glassControlEdge, lineWidth: 0.5))
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(t["dock_open"])
             .measured(model, "control")
             Button { model.setOpen(true) } label: {
                 Text(session.map(sessionMark) ?? String(short.prefix(2)).uppercased())
-                    .font(.caption.weight(.semibold))
-                    .frame(width: 32, height: 32)
-                    .background(Circle().fill(dotColour(model.authorState ?? .unknown).opacity(0.25)))
+                    .font(Design.ui(Design.fs2xs, .bold))
+                    .tracking(0.33)
+                    .foregroundStyle(state == .waiting ? Color.white : state == .stalled ? Design.textMuted : Design.text)
+                    .frame(width: 34, height: 30)
+                    .background(mark.fill(state == .waiting ? Design.danger : state == .stalled ? Design.surface : Design.surfaceRaised))
+                    .overlay(mark.strokeBorder(state == .waiting ? Design.danger : Design.borderStrong,
+                                               style: StrokeStyle(lineWidth: 1, dash: state == .stalled ? [3, 2] : [])))
+                    .contentShape(mark)
             }
             .buttonStyle(.plain)
-            .help("\(session?.title ?? short) — \(t["dock_state_\(model.authorState?.rawValue ?? "unknown")"])")
+            .help("\(session?.title ?? short) — \(t["dock_state_\(state.rawValue)"])")
             Spacer()
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, Design.gapSm)
         .frame(maxWidth: .infinity)
     }
 }
 
+/// The handle (.card-dock-handle): who and what on one line, the places and
+/// the fold beside them, or under them where both do not fit.
 private struct DockHandle: View {
     let model: CardSheetModel
     let place: DockPlace
@@ -1126,37 +1271,46 @@ private struct DockHandle: View {
         let name = session?.label.flatMap { $0.isEmpty ? nil : $0 } ?? session?.name ?? ""
         let room = model.stageWidth >= CardDock.rightMin
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) { about(t, state, short, name, session); Spacer(minLength: 6); controls(t, room) }
-            VStack(alignment: .leading, spacing: 4) { about(t, state, short, name, session); controls(t, room) }
+            HStack(spacing: Design.gap) { about(t, state, short, name, session); Spacer(minLength: Design.gap); controls(t, room) }
+            VStack(alignment: .leading, spacing: 6) { about(t, state, short, name, session); controls(t, room) }
         }
+        .font(Design.ui(Design.fsXs))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Design.surfaceHover)
     }
 
     private func about(_ t: Strings, _ state: AuthorState, _ short: String, _ name: String, _ session: Session?) -> some View {
-        HStack(spacing: 6) {
-            Circle().fill(dotColour(state)).frame(width: 8, height: 8)
-            Text(short).font(.callout.monospaced())
-            if !name.isEmpty { Text(name).font(.callout).lineLimit(1) }
-            Text(t["dock_state_\(state.rawValue)"]).font(.caption).foregroundStyle(.secondary)
+        HStack(spacing: Design.gap) {
+            StateDot(state: state)
+            Text(short).font(Design.mono(Design.fsXs)).fixedSize()
+            if !name.isEmpty { Text(name).fontWeight(.semibold).truncationMode(.tail) }
+            Text(t["dock_state_\(state.rawValue)"]).fontWeight(.semibold)
+                .foregroundStyle(state == .waiting ? Design.attn : Design.text).fixedSize()
             if state == .waiting, let needs = session?.needs, !needs.isEmpty {
-                Text("— \(needs)").font(.caption).foregroundStyle(.orange).lineLimit(1)
+                Text(needs).foregroundStyle(Design.textMuted).truncationMode(.tail)
             }
         }
         .lineLimit(1)
     }
 
     private func controls(_ t: Strings, _ room: Bool) -> some View {
-        HStack(spacing: 4) {
-            Button("⬓") { model.choose(.bottom) }
-                .accessibilityLabel(t["dock_bottom"]).help(t["dock_bottom"])
-                .background(place == .bottom ? Capsule().fill(Color.accentColor.opacity(0.2)) : nil)
-            Button("◨") { model.choose(.right) }
-                .disabled(!room)
-                .accessibilityLabel(t["dock_right"]).help(room ? t["dock_right"] : t["dock_right_no_room"])
-                .background(place == .right ? Capsule().fill(Color.accentColor.opacity(0.2)) : nil)
+        HStack(spacing: Design.gap) {
+            HStack(spacing: 2) {
+                Button("⬓") { model.choose(.bottom) }
+                    .buttonStyle(CapsuleButtonStyle(primary: place == .bottom))
+                    .accessibilityLabel(t["dock_bottom"]).help(t["dock_bottom"])
+                Button("◨") { model.choose(.right) }
+                    .buttonStyle(CapsuleButtonStyle(primary: place == .right))
+                    .disabled(!room)
+                    .accessibilityLabel(t["dock_right"]).help(room ? t["dock_right"] : t["dock_right_no_room"])
+            }
             Button(model.dockOpen ? t["dock_close"] : t["dock_open"]) { model.setOpen(!model.dockOpen) }
+                .buttonStyle(CapsuleButtonStyle())
                 .measured(model, "control")
         }
-        .controlSize(.small)
+        .fixedSize()
     }
 }
 
@@ -1171,29 +1325,35 @@ private struct DockBody: View {
                 if let terminal = model.terminal {
                     TerminalHost(terminal: terminal) { model.placed($0) }
                         .id(ObjectIdentifier(terminal))
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .padding(Design.gapSm)
                         .measured(model, "term")
                 } else {
                     Color.clear.measured(model, "term")
                 }
             } else {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: Design.gap) {
                     switch state {
                     case .stopped:
-                        Text(t["dock_stopped_note"]).font(.callout).fixedSize(horizontal: false, vertical: true)
+                        Text(t["dock_stopped_note"]).foregroundStyle(Design.textMuted).fixedSize(horizontal: false, vertical: true)
                         Button(model.resuming ? t["dock_resuming"] : t["dock_resume"]) { model.resume() }
-                            .buttonStyle(.borderedProminent).disabled(model.resuming)
-                        if !model.resumeError.isEmpty { Text(model.resumeError).font(.callout).foregroundStyle(.red) }
+                            .buttonStyle(CapsuleButtonStyle(height: Design.button, primary: true)).disabled(model.resuming)
+                        if !model.resumeError.isEmpty {
+                            Text(model.resumeError).font(Design.ui(Design.fsXs)).foregroundStyle(Design.danger)
+                        }
                     case .dead, .unknown:
-                        Text(t["dock_gone"]).font(.callout)
-                        Button(t["dock_write_orchestrator"]) { model.toOrchestrator() }.buttonStyle(.borderedProminent)
+                        Text(t["dock_gone"]).foregroundStyle(Design.textMuted)
+                        Button(t["dock_write_orchestrator"]) { model.toOrchestrator() }
+                            .buttonStyle(CapsuleButtonStyle(height: Design.button, primary: true))
                     case .orchestrator:
-                        Button(t["dock_to_orchestrator"]) { model.toOrchestrator() }.buttonStyle(.borderedProminent)
+                        Button(t["dock_to_orchestrator"]) { model.toOrchestrator() }
+                            .buttonStyle(CapsuleButtonStyle(height: Design.button, primary: true))
                     default:
                         EmptyView()
                     }
                     Spacer()
                 }
+                .font(Design.ui(Design.fsSm))
+                .padding(Design.gapLg)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -1208,11 +1368,10 @@ private struct ReaderView: View {
 
     var body: some View {
         let t = model.strings
-        HStack(spacing: 8) {
-            Text(model.readerDoc?.displayTitle ?? WikiLinks.noteName(model.current))
-                .font(.title3.weight(.semibold)).lineLimit(1).truncationMode(.tail)
-            Spacer(minLength: 8)
-            CloseButton(words: t["reader_close"]) { model.close() }
+        HStack(spacing: Design.gap) {
+            Title(text: model.readerDoc?.displayTitle ?? WikiLinks.noteName(model.current))
+            Spacer(minLength: Design.gap)
+            HeadButton(glyph: "✕", words: t["reader_close"]) { model.close() }
         }
         DocCardsRow(model: model, cards: cardsLinkingTo(model.readerDoc, cards: model.cards, docs: model.docs)) { model.openCard($0) }
         DocBody(model: model, state: model.bodies[model.current], slot: model.current, missing: false)
@@ -1344,7 +1503,7 @@ private final class NativeCardSheet {
     /// The open document's text as drawn.
     private func drawnBody(_ path: String) -> String {
         guard case .text(let text)? = model.bodies[path] else { return "" }
-        return model.segments(path, text: documentBody(text), attachments: false, missing: true).map(\.text.string).joined(separator: "\n")
+        return model.rendered(path, text: documentBody(text), attachments: false, missing: true).string
     }
 
     private func reportOnStand() {
