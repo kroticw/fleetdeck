@@ -4,9 +4,25 @@ package main
 // (menu_darwin_test.go), on a window never put on screen that counts what it is
 // asked to do; the tests below only read what it found.
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 var bandResult bandProbe
+
+// A sheet or panel at fractional points draws its text blurred (the operator's
+// screenshot of the session sheet): the frame lays them on whole points.
+func TestTheSheetAndPanelsLieOnWholePoints(t *testing.T) {
+	for name, r := range map[string]rect{"sheet": bandResult.fractionalSheet, "orchestrator panel": bandResult.fractionalPanel} {
+		for _, v := range []float64{r.X, r.Y, r.W, r.H} {
+			if v != math.Round(v) {
+				t.Errorf("the %s lies at %+v, off whole points", name, r)
+				break
+			}
+		}
+	}
+}
 
 var bandStates []bandStateProbe
 

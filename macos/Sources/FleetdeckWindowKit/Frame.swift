@@ -296,8 +296,14 @@ final class Frame {
     }
 
     func layout(_ orchestrator: NSRect, _ sessions: NSRect, _ capsuleRow: NSRect, _ sheetRect: NSRect, resizable: [Bool]) {
+        // Panels dragged to a fractional width put everything after them at
+        // fractional points, where a view draws its text blurred: each lies on
+        // whole points instead.
+        let orchestrator = NSIntegralRectWithOptions(orchestrator, .alignAllEdgesNearest)
+        let sessions = NSIntegralRectWithOptions(sessions, .alignAllEdgesNearest)
+        let capsuleRow = NSIntegralRectWithOptions(capsuleRow, .alignAllEdgesNearest)
         rects = [orchestrator, sessions]
-        sheet.frame = sheetRect
+        sheet.frame = NSIntegralRectWithOptions(sheetRect, .alignAllEdgesNearest)
         for side in 0..<2 {
             guard let wrapper = wrappers[side] else { continue }
             wrapper.frame = rects[side]
@@ -325,7 +331,7 @@ final class Frame {
         if let board {
             let zoom = (board as? WKWebView)?.pageZoom ?? 1
             let local = PageBox.inView(box, zoom: zoom, viewHeight: board.bounds.height, flipped: board.isFlipped)
-            dock.frame = root.convert(local, from: board)
+            dock.frame = NSIntegralRectWithOptions(root.convert(local, from: board), .alignAllEdgesNearest)
         } else {
             dock.frame = box
         }

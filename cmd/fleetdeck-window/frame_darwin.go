@@ -284,8 +284,11 @@ type bandProbe struct {
 	bandWithASheetOpen, sheetBelowTheBandReachesTheBoard bool
 	// The session sheet open: the root's subview order (board, scrim, sheet,
 	// band, a panel, the capsules), where it lies, and where clicks land.
-	sheetOrder                                       [6]int
-	sheetFrame                                       rect
+	sheetOrder [6]int
+	sheetFrame rect
+	// Laid out from a geometry at fractional points: where the sheet and a
+	// panel came to lie.
+	fractionalSheet, fractionalPanel                 rect
 	sheetBand, sheetCapsule, sheetPanel, sheetItself bool
 	sheetScrimTakesTheBoard, boardBackAfterTheSheet  bool
 	// A card's docked native terminal over the board: the root's subview
@@ -383,6 +386,16 @@ func probeBandForTest(g geometry) bandProbe {
 	out.sheetScrimTakesTheBoard = within(boardX, g.Sheet.Y-20, C.fd_test_scrim(f.p))
 	f.showSheet(false)
 	out.boardBackAfterTheSheet = within(boardX, g.Sheet.Y-20, f.board())
+	// Panels dragged to a fractional width put the board, and so the sheet,
+	// at fractional points: a view placed there draws its text blurred.
+	fg := g
+	fg.Sheet.X += 0.4
+	fg.Sheet.W += 0.3
+	fg.Orchestrator.W += 0.6
+	f.layout(fg)
+	out.fractionalSheet = rectOf(C.fd_test_frame_of(f.sheet()))
+	out.fractionalPanel = rectOf(C.fd_test_frame_of(f.panelContent("orchestrator")))
+	f.layout(g)
 
 	// A card's docked terminal laid over its box on the board, up into the
 	// band: a press on it is the terminal's and never the board's, and the band
