@@ -156,10 +156,35 @@ const (
 func cardHeads(cards []board.Card) []board.Card {
 	out := make([]board.Card, len(cards))
 	for i, c := range cards {
-		c.Body, c.Links = "", nil
+		// Links stay: they are short, and the native card sheet lists the
+		// cards linking to the one it shows from every card's links.
+		c.Body = ""
 		out[i] = c
 	}
 	return out
+}
+
+// handleCardBody answers one card's body, for a client streaming card heads
+// alone (the native card sheet). Only a card of the fleet's board is read,
+// from the snapshot: the path is a name, never a file to open.
+func (d Deps) handleCardBody(w http.ResponseWriter, r *http.Request) {
+	if d.Snapshot == nil {
+		unavailable(w, "a snapshot source")
+		return
+	}
+	view, err := d.fleetView(r)
+	if err != nil {
+		fail(w, http.StatusNotFound, err.Error())
+		return
+	}
+	path := r.URL.Query().Get("path")
+	for _, c := range view.Cards {
+		if c.Path == path {
+			writeJSON(w, http.StatusOK, map[string]string{"body": c.Body})
+			return
+		}
+	}
+	fail(w, http.StatusNotFound, "no card at "+path+" on this board")
 }
 
 // handleRetryCommits tries the failed commits of the fleet's board again: the
