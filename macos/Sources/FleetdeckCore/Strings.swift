@@ -281,5 +281,8 @@ public struct Strings: Sendable {
         "review_round_unanswered": ("the agent has not answered round {n} yet", "агент ещё не ответил на раунд {n}"),
         "review_notify_again": ("send the notification again", "отправить уведомление ещё раз"),
         "review_unsent_text": ("not saved — your text; the code under it has moved", "не сохранено — ваш текст; код под ним сдвинулся"),
+        "review_font_smaller": ("smaller code", "код мельче"),
+        "review_font_bigger": ("larger code", "код крупнее"),
+        "review_font_reset": ("back to {n} px", "вернуть {n} px"),
     ]
 }

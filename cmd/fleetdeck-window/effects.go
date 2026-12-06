@@ -32,19 +32,13 @@ type natives interface {
 	// takes it down. One sheet at a time: a new one replaces the last.
 	openSheet(short, url, theme string, gen int)
 	// openCardSheet puts the native card sheet (kind cardSurface) on the
-	// card at path, on the tab of doc, or the reader (kind readerSurface) on
-	// the document at path, over the board in the session sheet's place,
-	// named kind of generation gen; closeSheet takes down whichever sheet is
-	// open. A new sheet of any kind replaces the last.
+	// card at path, on the tab of doc, the reader (kind readerSurface) on the
+	// document at path, or the review (kind reviewSurface) of the card at
+	// path, over the board in the session sheet's place, named kind of
+	// generation gen; closeSheet takes down whichever sheet is open. A new
+	// sheet of any kind replaces the last.
 	openCardSheet(kind, path, doc, url, theme string, gen int)
 	closeSheet()
-	// openDock makes the native terminal of a card's docked session short,
-	// named dockSurface of generation gen, reading the panel at url, in place
-	// of any made before; placeDock lays it over rect, the board page's box
-	// for it, attached and shown or let go and hidden; closeDock takes it down.
-	openDock(short, url, theme string, gen int)
-	placeDock(r rect, attached bool)
-	closeDock()
 }
 
 // runEffects carries effects out in the order the controller gave them.
@@ -93,12 +87,6 @@ func runEffects(n natives, effects []effect) {
 			n.openCardSheet(e.Kind, e.Path, e.Doc, e.URL, e.Theme, e.Gen)
 		case closeSheet:
 			n.closeSheet()
-		case openDock:
-			n.openDock(e.Short, e.URL, e.Theme, e.Gen)
-		case placeDock:
-			n.placeDock(e.Rect, e.Attached)
-		case closeDock:
-			n.closeDock()
 		}
 	}
 }

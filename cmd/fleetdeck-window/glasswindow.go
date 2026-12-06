@@ -121,31 +121,10 @@ func newGlassWindow(w WebView, panelURL string, askBoard func(), putUp func(page
 		g.later(effects)
 		return nil, nil
 	})
-	// A native sheet's own close (✕, Esc, a press on the scrim), and the board
-	// opening a sheet of its own (a review): either way the native sheet goes.
-	// The argument says which; nothing turns on it.
+	// A native sheet's own close (✕, Esc, a press on the scrim). The argument
+	// says which; nothing turns on it.
 	g.bind(sheetBindingName, func(string, json.RawMessage) (any, error) {
 		g.later(g.ctl.sheetClosed())
-		return nil, nil
-	})
-	// A card's docked terminal, drawn natively over the box the board's page
-	// keeps for it (web/js/carddock.js nativeTerminal); null once it is gone.
-	g.bindBoard(dockBindingName, func(_ string, args json.RawMessage) (any, error) {
-		var report *dockReport
-		if err := json.Unmarshal(args, &report); err != nil {
-			return nil, err
-		}
-		g.later(g.ctl.dockTerminal(report))
-		return nil, nil
-	})
-	// The dock's native terminal has attached: the board's page says so on
-	// the place (NativeDock.swift).
-	g.bind(dockAttachedBindingName, func(_ string, args json.RawMessage) (any, error) {
-		var short string
-		if err := json.Unmarshal(args, &short); err != nil {
-			return nil, err
-		}
-		g.later(g.ctl.dockAttached(short))
 		return nil, nil
 	})
 	g.bind("fleetdeckSwitchFleet", func(_ string, args json.RawMessage) (any, error) {
@@ -420,15 +399,13 @@ func (g *glassWindow) destroySurfaces() {
 	g.surfaces = map[string]*surface{}
 	g.framed = false
 	g.frame.showSheet(false)
-	g.frame.placeDock(rect{}, false)
 	// No panel page, no frame (spec 5.5): the panels and the capsules fold
 	// away until the board reports a panel again.
 	g.frame.layout(geometry{})
 	clearCapsules(g.frame.capsules())
 }
 
-// sheetBindingName is how the session sheet's ✕ and the board's own sheets
-// close the native session sheet (web/js/hostroutes.js announceSheet).
+// sheetBindingName is how a native sheet's ✕, Esc and scrim close it.
 const sheetBindingName = "fleetdeckSheet"
 
 // openSheet puts the native session sheet over the board on short, in place
@@ -438,10 +415,14 @@ func (g *glassWindow) openSheet(short, url, theme string, gen int) {
 	g.showNativeSheet(newNativeSheet(g.frame.sheet(), gen, short, theme, hostOnStand), url)
 }
 
-// openCardSheet puts the native card sheet or the reader over the board, in
-// place of any sheet open, and gives it the keys.
+// openCardSheet puts the native card sheet, the reader or the review over
+// the board, in place of any sheet open, and gives it the keys.
 func (g *glassWindow) openCardSheet(kind, path, doc, url, theme string, gen int) {
 	g.dropSheets()
+	if kind == reviewSurface {
+		g.showNativeSheet(newNativeReview(g.frame.sheet(), gen, path, doc, theme), url)
+		return
+	}
 	standOpen := ""
 	if hostOnStand {
 		standOpen = hostStandOpen
@@ -472,41 +453,6 @@ func (g *glassWindow) closeSheet() {
 	g.dropSheets()
 	g.frame.showSheet(false)
 	g.reportFrame()
-}
-
-// dockBindingName is how the board's page places a card's docked terminal
-// (web/js/main.js dockTerminal); dockAttachedBindingName how that native
-// terminal says it has attached.
-const (
-	dockBindingName         = "fleetdeckDockTerminal"
-	dockAttachedBindingName = "fleetdeckDockAttached"
-)
-
-// openDock makes the native terminal of a card's docked session, in place of
-// any made before. It shows nothing until placeDock lays it out.
-func (g *glassWindow) openDock(short, url, theme string, gen int) {
-	g.closeDock()
-	s := newNativeDock(g.frame.dock(), g.frame.board(), gen, short, theme, hostOnStand)
-	s.calls = newCallQueue(g.answerCalls(dockSurface, s))
-	g.surfaces[dockSurface] = s
-	s.load(url)
-}
-
-// placeDock lays the dock over r, the board page's box for it, and attaches
-// its terminal; or hides it and lets the terminal go.
-func (g *glassWindow) placeDock(r rect, attached bool) {
-	g.frame.placeDock(r, attached)
-	if s := g.surfaces[dockSurface]; s != nil {
-		s.attachDock(attached)
-	}
-}
-
-func (g *glassWindow) closeDock() {
-	if s := g.surfaces[dockSurface]; s != nil {
-		s.close()
-		delete(g.surfaces, dockSurface)
-	}
-	g.frame.placeDock(rect{}, false)
 }
 
 func (g *glassWindow) send(surface string, msg map[string]any) {

@@ -36,21 +36,6 @@ func TestOffAStandNoSurfaceReportsItsScrolling(t *testing.T) {
 	}
 }
 
-// A card's docked native terminal says its frame under its own subject, the
-// line scripts/standcheck holds to the box the card sheet keeps for it.
-func TestOnAStandTheDockReportsItsTerminalsFrame(t *testing.T) {
-	var logged []string
-	b := newBridge()
-	handleStandReports(b, true, func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) })
-	report := json.RawMessage(`{"report":"dockTerminal","short":"ab12cd34","shown":true,"attached":true,"focused":false,"x":420,"y":360,"w":600,"h":280}`)
-	if _, err := b.call(surfaceName(dockSurface, 3), standReportBindingName, report); err != nil {
-		t.Fatal(err)
-	}
-	if want := "fleetdeck-window: the dock surface reports its dock terminal: " + string(report); len(logged) != 1 || logged[0] != want {
-		t.Fatalf("logged %q, want %q", logged, want)
-	}
-}
-
 // The native card sheet reports under the board's line, as the board page's
 // card sheet did: the stand's script and scripts/standcheck read that line.
 func TestOnAStandTheNativeCardSheetReportsAsTheBoard(t *testing.T) {

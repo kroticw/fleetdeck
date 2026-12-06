@@ -212,8 +212,6 @@ export function renderCard(root, path, onClose, options = {}) {
     observe: options.observe,
     storage: options.storage,
     resume: options.resume,
-    // In the window the terminal is native, over the place's box (carddock.js).
-    nativeTerminal: options.nativeTerminal,
   });
 
   const shownValue = (card, field) =>

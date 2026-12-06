@@ -659,4 +659,11 @@ private func read(_ offer: ReviewExpandOffer, total: Int = 50) -> ReviewLines {
         #expect(ReviewFont.next(from: TerminalFont.maxSize, step: 1) == TerminalFont.maxSize)
         #expect(ReviewFont.stored("junk") == 16)
     }
+
+    /// The page's reset said the terminal's 12 px; the review's own is 16.
+    @Test func theResetSaysTheReviewsOwnDefault() {
+        #expect(ReviewFont.help(Strings(language: "en")).reset == "back to 16 px")
+        #expect(ReviewFont.help(Strings(language: "ru")).reset == "вернуть 16 px")
+        #expect(!ReviewFont.help(Strings(language: "en")).smaller.isEmpty)
+    }
 }

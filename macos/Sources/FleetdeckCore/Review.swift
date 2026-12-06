@@ -1032,4 +1032,12 @@ public enum ReviewFont {
     public static func controls(_ size: Int) -> (label: String, smaller: Bool, reset: Bool, bigger: Bool) {
         ("\(size) px", size > minSize, size != defaultSize, size < maxSize)
     }
+
+    /// The three buttons' tooltips. The reset names the review's own default,
+    /// not a terminal's: the page's said the terminal's 12 px.
+    public static func help(_ strings: Strings) -> (smaller: String, reset: String, bigger: String) {
+        (strings["review_font_smaller"],
+         strings["review_font_reset"].replacingOccurrences(of: "{n}", with: String(defaultSize)),
+         strings["review_font_bigger"])
+    }
 }
