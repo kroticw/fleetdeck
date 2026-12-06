@@ -20,8 +20,15 @@ test("a host with an unknown surface or glass is treated as no host", () => {
 });
 
 test("a valid host names its surface and glass", () => {
-  const win = { fleetdeckHost: { version: HOST_VERSION, surface: "orchestrator", glass: "opaque" } };
-  assert.deepEqual(readHost(win), { surface: "orchestrator", glass: "opaque" });
+  const win = { fleetdeckHost: { version: HOST_VERSION, surface: "board", glass: "opaque" } };
+  assert.deepEqual(readHost(win), { surface: "board", glass: "opaque" });
+});
+
+// Both side panels are native: no page is told to be one.
+test("a host naming a side panel is treated as no host", () => {
+  for (const surface of ["orchestrator", "sessions"]) {
+    assert.equal(readHost({ fleetdeckHost: { version: HOST_VERSION, surface, glass: "glass" } }), null, surface);
+  }
 });
 
 test("calling the window without its binding answers null, not a rejected promise", () => {

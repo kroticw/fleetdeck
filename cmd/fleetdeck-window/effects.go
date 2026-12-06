@@ -27,6 +27,18 @@ type natives interface {
 	// boardInsets tells the board its insets for the frame as it is now:
 	// the controller's boardInsetsNow, carried out.
 	boardInsets()
+	// openSheet puts the native session sheet over the board on short, named
+	// sheetSurface of generation gen, reading the panel at url; closeSheet
+	// takes it down. One sheet at a time: a new one replaces the last.
+	openSheet(short, url, theme string, gen int)
+	closeSheet()
+	// openDock makes the native terminal of a card's docked session short,
+	// named dockSurface of generation gen, reading the panel at url, in place
+	// of any made before; placeDock lays it over rect, the board page's box
+	// for it, attached and shown or let go and hidden; closeDock takes it down.
+	openDock(short, url, theme string, gen int)
+	placeDock(r rect, attached bool)
+	closeDock()
 }
 
 // runEffects carries effects out in the order the controller gave them.
@@ -69,6 +81,16 @@ func runEffects(n natives, effects []effect) {
 			n.showToolbar(e.Visible)
 		case sendBoardInsets:
 			n.boardInsets()
+		case openSheet:
+			n.openSheet(e.Short, e.URL, e.Theme, e.Gen)
+		case closeSheet:
+			n.closeSheet()
+		case openDock:
+			n.openDock(e.Short, e.URL, e.Theme, e.Gen)
+		case placeDock:
+			n.placeDock(e.Rect, e.Attached)
+		case closeDock:
+			n.closeDock()
 		}
 	}
 }

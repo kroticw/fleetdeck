@@ -33,7 +33,7 @@ func TestAnUnknownBindingIsRefusedByName(t *testing.T) {
 	}
 }
 
-func TestABoardOnlyBindingRefusesASideSurfaceAndIsNotDefinedInIt(t *testing.T) {
+func TestABoardOnlyBindingRefusesASideSurface(t *testing.T) {
 	b := newBridge()
 	called := 0
 	b.handleBoard("fleetdeckLayout", func(string, json.RawMessage) (any, error) {
@@ -48,18 +48,5 @@ func TestABoardOnlyBindingRefusesASideSurfaceAndIsNotDefinedInIt(t *testing.T) {
 	}
 	if _, err := b.call("board", "fleetdeckLayout", nil); err != nil || called != 1 {
 		t.Fatalf("the board calling fleetdeckLayout: err = %v, handler called %d times, want once", err, called)
-	}
-	if got := b.surfaceNames(); !reflect.DeepEqual(got, []string{"fleetdeckOpen"}) {
-		t.Fatalf("surface names = %v, want only the bindings a surface may call", got)
-	}
-}
-
-func TestBindingNamesAreSortedSoTheInjectedScriptIsStable(t *testing.T) {
-	b := newBridge()
-	for _, n := range []string{"fleetdeckReload", "fleetdeckOpen", "fleetdeckLayout"} {
-		b.handle(n, func(string, json.RawMessage) (any, error) { return nil, nil })
-	}
-	if got := b.names(); !reflect.DeepEqual(got, []string{"fleetdeckLayout", "fleetdeckOpen", "fleetdeckReload"}) {
-		t.Fatalf("names = %v", got)
 	}
 }

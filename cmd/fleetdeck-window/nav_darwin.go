@@ -66,16 +66,12 @@ func (e navEvent) String() string {
 	return s
 }
 
-// navigationObserver receives every event of the board's web view, and
-// surfaceNavigationObserver every event of a side surface's, with its name, on
-// the UI thread: WKWebView calls its delegate there.
-var (
-	navigationObserver        func(navEvent)
-	surfaceNavigationObserver func(surface string, e navEvent)
-)
+// navigationObserver receives every event of the board's web view, on the UI
+// thread: WKWebView calls its delegate there.
+var navigationObserver func(navEvent)
 
 //export fleetdeckNavigationEvent
-func fleetdeckNavigationEvent(webView *C.char, kind C.int, id C.uintptr_t, href *C.char, code C.long, domain *C.char, pid C.int) {
+func fleetdeckNavigationEvent(kind C.int, id C.uintptr_t, href *C.char, code C.long, domain *C.char, pid C.int) {
 	e := navEvent{
 		kind:       navKind(kind),
 		id:         uintptr(id),
@@ -83,12 +79,6 @@ func fleetdeckNavigationEvent(webView *C.char, kind C.int, id C.uintptr_t, href 
 		errCode:    int(code),
 		errDomain:  C.GoString(domain),
 		webProcess: int(pid),
-	}
-	if surface := C.GoString(webView); surface != "" {
-		if surfaceNavigationObserver != nil {
-			surfaceNavigationObserver(surface, e)
-		}
-		return
 	}
 	if navigationObserver != nil {
 		navigationObserver(e)
@@ -100,11 +90,4 @@ func fleetdeckNavigationEvent(webView *C.char, kind C.int, id C.uintptr_t, href 
 // frame.boardObserved), on the board's web view: the one place that knows it.
 func observeBoardNavigation(f func(navEvent)) {
 	navigationObserver = f
-}
-
-// observeSurfaceNavigation has f told of every navigation event of the side
-// surfaces' web views, whose delegates report from the start
-// (surface_darwin.c).
-func observeSurfaceNavigation(f func(surface string, e navEvent)) {
-	surfaceNavigationObserver = f
 }

@@ -15,11 +15,11 @@ let package = Package(
     targets: [
         .target(name: "FleetdeckCore"),
         .target(name: "FleetdeckGoExports"),
-        .target(name: "FleetdeckWindowKit", dependencies: ["FleetdeckCore", "FleetdeckGoExports"]),
+        .target(name: "FleetdeckWindowKit", dependencies: ["FleetdeckCore", "FleetdeckGoExports", "SwiftTerm"]),
         .executableTarget(
             name: "FleetdeckSpike",
             dependencies: ["FleetdeckCore", "SwiftTerm"]
         ),
-        .testTarget(name: "FleetdeckCoreTests", dependencies: ["FleetdeckCore"]),
+        .testTarget(name: "FleetdeckCoreTests", dependencies: ["FleetdeckCore", "SwiftTerm"]),
     ]
 )

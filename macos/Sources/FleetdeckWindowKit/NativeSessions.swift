@@ -33,13 +33,13 @@ final class SessionsModel {
     private(set) var order: SessionOrder
     private(set) var foldedKeys: Set<String>
 
-    @ObservationIgnored private var feed: Task<Void, Never>?
-    @ObservationIgnored private var socket: URLSessionWebSocketTask?
-    @ObservationIgnored private var nextCall = 0
+    @ObservationIgnored private let feed = SnapshotFeed()
+    @ObservationIgnored private let caller: SurfaceCaller
 
     init(name: String, glass: String) {
         self.name = name
         self.glass = glass
+        caller = SurfaceCaller(name: name)
         let defaults = UserDefaults.standard
         order = defaults.data(forKey: orderKey).flatMap { try? JSONDecoder().decode(SessionOrder.self, from: $0) }
             ?? SessionOrder()
@@ -56,46 +56,15 @@ final class SessionsModel {
     func load(_ page: String) {
         stop()
         endpoints = PanelEndpoints(page: page)
+        caller.origin = endpoints?.origin
         guard let endpoints else { return }
-        let url = endpoints.snapshot
-        feed = Task { [weak self] in
-            var backoff = 1
-            while !Task.isCancelled {
-                let socket = URLSession.shared.webSocketTask(with: url)
-                socket.maximumMessageSize = TerminalProtocol.maxMessageBytes
-                self?.socket = socket
-                socket.resume()
-                do {
-                    while !Task.isCancelled {
-                        let data: Data
-                        switch try await socket.receive() {
-                        case .string(let text): data = Data(text.utf8)
-                        case .data(let bytes): data = bytes
-                        @unknown default: continue
-                        }
-                        let snap = try await Task.detached { try Snapshot.decode(data) }.value
-                        self?.apply(snap)
-                        backoff = 1
-                    }
-                } catch {
-                    socket.cancel(with: .goingAway, reason: nil)
-                    self?.connected = false
-                }
-                try? await Task.sleep(for: .seconds(backoff))
-                backoff = min(backoff * 2, 5)
-            }
-        }
+        feed.start(endpoints.snapshot, apply: { [weak self] in self?.apply($0) }, lost: { [weak self] in self?.connected = false })
         // The page's own word, as the page load script says it: the panel is
         // drawn, so the window sends it the theme, the glass and the fold.
         call("fleetdeckPageLoaded", "panel")
     }
 
-    func stop() {
-        feed?.cancel()
-        socket?.cancel(with: .goingAway, reason: nil)
-        feed = nil
-        socket = nil
-    }
+    func stop() { feed.stop() }
 
     private func apply(_ snap: Snapshot) {
         if snap != snapshot { snapshot = snap }
@@ -108,21 +77,7 @@ final class SessionsModel {
     // --- the window -------------------------------------------------------------------
 
     /// call is a binding call as a page makes it, fired and forgotten.
-    func call(_ binding: String, _ args: Any) {
-        guard let origin = endpoints?.origin else { return }
-        nextCall += 1
-        let body: [String: Any] = ["id": nextCall, "name": binding, "args": args]
-        guard let data = try? JSONSerialization.data(withJSONObject: body),
-              let json = String(data: data, encoding: .utf8) else { return }
-        name.withCString { name in
-            json.withCString { json in
-                origin.withCString { origin in
-                    fleetdeckSurfaceMessage(UnsafeMutablePointer(mutating: name), UnsafeMutablePointer(mutating: json),
-                                            UnsafeMutablePointer(mutating: origin), 1)
-                }
-            }
-        }
-    }
+    func call(_ binding: String, _ args: Any) { caller.call(binding, args) }
 
     func open(_ short: String) {
         if let pinned = snapshot?.orchestratorSession, !pinned.isEmpty, pinned == short {
@@ -196,7 +151,7 @@ final class SessionsModel {
 
     /// send makes one JSON request and answers nil on success, or the error the
     /// panel gave ({"error": ...}), or why there was no answer.
-    nonisolated static func send(_ url: URL, method: String, body: [String: String], timeout: TimeInterval) async -> String? {
+    nonisolated static func send(_ url: URL, method: String, body: [String: any Sendable], timeout: TimeInterval) async -> String? {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.timeoutInterval = timeout

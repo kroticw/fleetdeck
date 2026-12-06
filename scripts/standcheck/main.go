@@ -132,6 +132,9 @@ type frameReport struct {
 	DragBand      box   `json:"dragBand"`
 	DragBandPress point `json:"dragBandPress"`
 	DragBandHit   bool  `json:"dragBandHit"`
+	// Sheet is the native session sheet over the board, zero while none is
+	// open. Open, it lies under the band, and the band is measured with it.
+	Sheet box `json:"sheet"`
 }
 
 // point is a point in the window, in points from its top left.
@@ -591,6 +594,11 @@ func dragBandProblems(when string, f frameReport) []string {
 	}
 	if !f.DragBandHit {
 		out = append(out, fmt.Sprintf("%sa press over the board at %v, %v pt does not land on the drag band", when, f.DragBandPress.X, f.DragBandPress.Y))
+	}
+	// The session sheet opens under the bar and the board's head; one that
+	// reached into the band would take the window's top from it (T-079).
+	if f.Sheet.H > 0 && f.Sheet.Y < f.DragBand.Y+f.DragBand.H {
+		out = append(out, fmt.Sprintf("%sthe session sheet starts at %v pt, inside the %v pt drag band", when, f.Sheet.Y, f.DragBand.H))
 	}
 	return out
 }

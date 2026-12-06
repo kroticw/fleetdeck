@@ -41,15 +41,18 @@
 #                    buttons concentric in the orchestrator panel's corner with
 #                    the header's row on their line.
 #
-# FLEETDECK_STAND_OPEN=session, for content: the board opens the first session
-# the panel lists, as a sheet over the dimmed board
-# (cmd/fleetdeck-window/standsettings.go, web/js/main.js). The band the window is
-# dragged by has to survive it: the board says what stands in the way of its own
-# top (web/js/standreport.js, topBandReport) and the height it reports must be
-# more than nothing, and the window's own measurement of the band -- its height,
-# and whether a press in the middle of it lands on it -- is held to the same by
-# scripts/standcheck. v0.12.0 reported no band the moment a session opened and
-# could not be moved at all, and no stand had ever opened one (T-079).
+# FLEETDECK_STAND_OPEN=session, for content: the board asks the window to open
+# the first session the panel lists, and the window opens its native session
+# sheet over the dimmed board (cmd/fleetdeck-window/standsettings.go,
+# web/js/main.js, NativeSessionSheet.swift), which says so in the log ("the
+# session surface reports its session sheet"). The band the window is dragged
+# by has to survive it: the board says what stands in the way of its own top
+# (web/js/standreport.js, topBandReport) and the height it reports must be more
+# than nothing, and the window's own measurement of the band with the sheet
+# open -- its height, whether a press in the middle of it lands on it over the
+# scrim, and the sheet below it -- is held to the same by scripts/standcheck.
+# v0.12.0 reported no band the moment a session opened and could not be moved
+# at all, and no stand had ever opened one (T-079).
 #
 # FLEETDECK_STAND_FULLSCREEN=on, for content: the window goes into full screen
 # once its surfaces have loaded, comes out of it after a while, and goes in and
@@ -234,15 +237,17 @@ if [ "$expect" = content ]; then
 	done
 fi
 # terminal_at_rest: the orchestrator surface's last report says neither bar down
-# its terminal is in sight -- no native bar under xterm's viewport, and xterm's
-# own bar faded out (web/js/standreport.js). It sets native and own.
+# its terminal is in sight -- no scroller taking room beside the terminal, and
+# the overlay knob faded out. The native panel measures SwiftTerm's scroller and
+# knob (NativeOrchestrator.swift); the page measured xterm's (web/js/standreport.js).
+# It sets native and own.
 terminal_at_rest() {
 	terminal=$(grep 'the orchestrator surface reports its scrolling' "$out/window.log" | grep 'viewportScrollbarWidth' | tail -n 1)
 	native=$(printf '%s\n' "$terminal" | sed -n 's/.*"viewportScrollbarWidth":\([0-9]*\).*/\1/p')
 	own=$(printf '%s\n' "$terminal" | sed -n 's/.*"ownBarOpacity":\([0-9.]*\).*/\1/p')
 	[ "$native" = 0 ] && [ "$own" = 0 ]
 }
-# For content the screenshot is of the terminal at rest: xterm's bar shows while
+# For content the screenshot is of the terminal at rest: the knob shows while
 # the terminal writes its first screen and fades after.
 if [ "$expect" = content ]; then
 	for _ in $(seq 15); do
@@ -251,11 +256,11 @@ if [ "$expect" = content ]; then
 	done
 fi
 # opened_sheet: the sheet the stand was told to take the frame with open --
-# session-panel for a session, card-panel for a card's document with its
-# author's session docked (T-091) -- or nothing.
+# session-sheet for a session (the window's native sheet), card-panel for a
+# card's document with its author's session docked (T-091) -- or nothing.
 opened_sheet() {
 	case ",${FLEETDECK_STAND_OPEN:-}," in
-		*,session,*) echo session-panel ;;
+		*,session,*) echo session-sheet ;;
 		*,carddoc-*) echo card-panel ;;
 		*) echo "" ;;
 	esac
@@ -265,14 +270,22 @@ opened_sheet() {
 opens_a_session() {
 	[ -n "$(opened_sheet)" ]
 }
+# sheet_said: the log line that says the sheet is open -- the native session
+# sheet's own report, or the board's word on its top band naming its sheet.
+sheet_said() {
+	case "$(opened_sheet)" in
+		session-sheet) echo 'the session surface reports its session sheet: ' ;;
+		*) echo "the board reports its top band: .*\"sheetOpen\":\[\"$(opened_sheet)\"\]" ;;
+	esac
+}
 # A session opens as a sheet over the dimmed board, and the sheet is what the
-# band is measured against: the gates below run once the board has said it is
+# band is measured against: the gates below run once the sheet has said it is
 # open, not before.
 sheet_open=yes
 if [ "$expect" = content ] && opens_a_session; then
 	sheet_open=no
 	for _ in $(seq 20); do
-		if grep -q "the board reports its top band: .*\"sheetOpen\":\[\"$(opened_sheet)\"\]" "$out/window.log" 2>/dev/null; then
+		if grep -q "$(sheet_said)" "$out/window.log" 2>/dev/null; then
 			sheet_open=yes
 			break
 		fi
@@ -283,7 +296,10 @@ fi
 # the tab opens, later than the sheet itself: the frame is taken once the board
 # says it has attached, and a moment after, for its first screen to be drawn.
 # A frame taken before showed an empty terminal (run 36341858143); the gate
-# (scripts/standcheck) holds the terminal to having attached either way.
+# (scripts/standcheck) holds the terminal to having attached either way. In the
+# window the terminal is native: the window tells the board when it has
+# attached, and reports its frame ("the dock surface reports its dock
+# terminal"), which the gate holds to the box the board keeps for it.
 # Folded beside the document (carddoc-rail) there is no terminal: the frame is
 # taken once the sheet has read the document's author, whose mark the strip
 # shows.
@@ -421,11 +437,11 @@ if [ "$expect" = content ]; then
 	if [ -z "$width" ] || [ "$width" -gt 8 ]; then
 		scrollbar=no
 	fi
-	# And down the orchestrator's terminal, at rest: no native bar under xterm's
-	# viewport, and xterm's own bar out of sight.
+	# And down the orchestrator's terminal, at rest: no bar taking room beside it,
+	# and the overlay knob out of sight.
 	rest=yes
 	terminal_at_rest || rest=no
-	echo "--- the orchestrator's terminal at rest: native bar ${native:-not reported} px, xterm's own bar opacity ${own:-not reported}"
+	echo "--- the orchestrator's terminal at rest: bar ${native:-not reported} px, overlay knob opacity ${own:-not reported}"
 	if [ "$rest" = no ]; then
 		scrollbar=no
 	fi

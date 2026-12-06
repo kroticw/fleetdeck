@@ -107,6 +107,45 @@ func newGlassWindow(w WebView, panelURL string, askBoard func(), putUp func(page
 		g.later(g.ctl.open(open.Kind, open.Path, open.Short))
 		return nil, nil
 	})
+	// The orchestrator panel's wizard button: the address goes where a link to
+	// it went (navigationDecision), the panel's other pages into the board with
+	// the frame taken down.
+	g.bridge.handle(navigateBindingName, func(surface string, args json.RawMessage) (any, error) {
+		var target string
+		if err := json.Unmarshal(args, &target); err != nil {
+			return nil, err
+		}
+		_, effects := g.ctl.navigateFrom(surface, target)
+		g.later(effects)
+		return nil, nil
+	})
+	// The session sheet's ✕, and the board opening a sheet of its own (a card,
+	// a document, a review): either way the native session sheet goes. The
+	// argument says which; nothing turns on it.
+	g.bind(sheetBindingName, func(string, json.RawMessage) (any, error) {
+		g.later(g.ctl.sheetClosed())
+		return nil, nil
+	})
+	// A card's docked terminal, drawn natively over the box the board's page
+	// keeps for it (web/js/carddock.js nativeTerminal); null once it is gone.
+	g.bindBoard(dockBindingName, func(_ string, args json.RawMessage) (any, error) {
+		var report *dockReport
+		if err := json.Unmarshal(args, &report); err != nil {
+			return nil, err
+		}
+		g.later(g.ctl.dockTerminal(report))
+		return nil, nil
+	})
+	// The dock's native terminal has attached: the board's page says so on
+	// the place (NativeDock.swift).
+	g.bind(dockAttachedBindingName, func(_ string, args json.RawMessage) (any, error) {
+		var short string
+		if err := json.Unmarshal(args, &short); err != nil {
+			return nil, err
+		}
+		g.later(g.ctl.dockAttached(short))
+		return nil, nil
+	})
 	g.bind("fleetdeckSwitchFleet", func(_ string, args json.RawMessage) (any, error) {
 		var name string
 		if err := json.Unmarshal(args, &name); err != nil {
@@ -140,12 +179,11 @@ func newGlassWindow(w WebView, panelURL string, askBoard func(), putUp func(page
 	})
 
 	handleStandReports(g.bridge, hostOnStand, log.Printf)
-	setSurfaceEvents(g.surfaceMessage, g.surfaceNavigation)
+	setSurfaceEvents(g.surfaceMessage)
 	setCapsuleEvents(func(action string) { g.run(g.ctl.capsuleAction(action)) })
 	setWindowEvents(g.windowChanged)
 	setMenuReload(func() { g.run(g.ctl.reload()) })
 	setResizeEvents(g.resize)
-	observeSurfaceNavigation(g.surfaceNavigated)
 	observeWindow(w.Window())
 	return g
 }
@@ -170,7 +208,7 @@ func (g *glassWindow) bindForBoard(name string) {
 }
 
 // share puts a binding the board already has into the registry, for the
-// surfaces: the update button lives in the orchestrator's surface.
+// surfaces: the update button lives in the orchestrator's panel.
 func (g *glassWindow) share(name string, f func() (any, error)) {
 	g.bridge.handle(name, func(string, json.RawMessage) (any, error) { return f() })
 }
@@ -211,28 +249,22 @@ func (g *glassWindow) surfaceMessage(surface, message, origin string, mainFrame 
 	}
 }
 
-// answerCalls is what a surface's queue does with each call: answers it, and
-// settles its promise in that same web view, if it is still the one shown.
+// answerCalls is what a surface's queue does with each call: answers it, under
+// the surface's name so a binding tells its generation (pageLoaded), and sends
+// the answer back as a message if the surface is still the one shown. A call
+// with nothing to say goes unanswered.
 func (g *glassWindow) answerCalls(kind string, s *surface) func(message string) {
 	return func(message string) {
-		// Under the surface's name, so a binding tells its generation
-		// (pageLoaded).
-		reply := answerSurfaceCall(g.bridge, surfaceName(kind, s.gen), message)
-		if reply == "" {
+		reply := answerNativeCall(g.bridge, surfaceName(kind, s.gen), message)
+		if reply == nil {
 			return
 		}
 		g.w.Dispatch(func() {
 			if replyGoesTo(g.surfaces, kind, s) {
-				s.eval(reply)
+				s.send(reply)
 			}
 		})
 	}
-}
-
-func (g *glassWindow) surfaceNavigation(surface, target string, mainFrame bool) bool {
-	allow, effects := g.ctl.navigateFrom(surface, target, mainFrame)
-	g.later(effects)
-	return allow
 }
 
 // pageLoaded is a side surface's page saying where its load is. A word from a
@@ -306,13 +338,6 @@ func surfacePageSays(surface, state string) string {
 	return fmt.Sprintf("the %s surface's page says %q", surface, state)
 }
 
-// surfaceNavigated is WebKit's word about a surface's navigation, from inside
-// its delegate: carried out later, since it may take that web view down.
-func (g *glassWindow) surfaceNavigated(name string, e navEvent) {
-	log.Printf("fleetdeck-window: the %s surface's navigation %s", surfaceKind(name), e)
-	g.later(g.ctl.surfaceNavigatedFrom(name, e))
-}
-
 func (g *glassWindow) windowChanged(kind string) {
 	switch kind {
 	case "glass":
@@ -367,13 +392,17 @@ func (g *glassWindow) createSurface(kind, url string, glass glassMode, gen int) 
 	if old := g.surfaces[kind]; old != nil {
 		old.close()
 	}
+	// Both side panels are drawn natively (nativesessions_darwin.h,
+	// nativeorchestrator_darwin.h); the board is the one page left.
 	var s *surface
 	if kind == "sessions" {
-		// The sessions panel is drawn natively (nativesessions_darwin.h); the
-		// orchestrator's terminal stays a page.
 		s = newNativeSessions(g.frame.panelContent(kind), gen, glass, hostOnStand)
 	} else {
-		s = newSurface(g.frame.board(), g.frame.panelContent(kind), kind, gen, g.panelURL, glass, g.bridge)
+		open := ""
+		if hostOnStand {
+			open = hostStandOpen
+		}
+		s = newNativeOrchestrator(g.frame.panelContent(kind), gen, glass, hostOnStand, open)
 	}
 	s.calls = newCallQueue(g.answerCalls(kind, s))
 	g.surfaces[kind] = s
@@ -388,10 +417,75 @@ func (g *glassWindow) destroySurfaces() {
 	}
 	g.surfaces = map[string]*surface{}
 	g.framed = false
+	g.frame.showSheet(false)
+	g.frame.placeDock(rect{}, false)
 	// No panel page, no frame (spec 5.5): the panels and the capsules fold
 	// away until the board reports a panel again.
 	g.frame.layout(geometry{})
 	clearCapsules(g.frame.capsules())
+}
+
+// sheetBindingName is how the session sheet's ✕ and the board's own sheets
+// close the native session sheet (web/js/hostroutes.js announceSheet).
+const sheetBindingName = "fleetdeckSheet"
+
+// openSheet puts the native session sheet over the board on short, in place
+// of any sheet open, and gives its terminal the keys.
+func (g *glassWindow) openSheet(short, url, theme string, gen int) {
+	if old := g.surfaces[sheetSurface]; old != nil {
+		old.close()
+	}
+	s := newNativeSheet(g.frame.sheet(), gen, short, theme, hostOnStand)
+	s.calls = newCallQueue(g.answerCalls(sheetSurface, s))
+	g.surfaces[sheetSurface] = s
+	g.frame.showSheet(true)
+	s.load(url)
+	s.focus()
+	g.reportFrame()
+}
+
+func (g *glassWindow) closeSheet() {
+	if s := g.surfaces[sheetSurface]; s != nil {
+		s.close()
+		delete(g.surfaces, sheetSurface)
+	}
+	g.frame.showSheet(false)
+	g.reportFrame()
+}
+
+// dockBindingName is how the board's page places a card's docked terminal
+// (web/js/main.js dockTerminal); dockAttachedBindingName how that native
+// terminal says it has attached.
+const (
+	dockBindingName         = "fleetdeckDockTerminal"
+	dockAttachedBindingName = "fleetdeckDockAttached"
+)
+
+// openDock makes the native terminal of a card's docked session, in place of
+// any made before. It shows nothing until placeDock lays it out.
+func (g *glassWindow) openDock(short, url, theme string, gen int) {
+	g.closeDock()
+	s := newNativeDock(g.frame.dock(), g.frame.board(), gen, short, theme, hostOnStand)
+	s.calls = newCallQueue(g.answerCalls(dockSurface, s))
+	g.surfaces[dockSurface] = s
+	s.load(url)
+}
+
+// placeDock lays the dock over r, the board page's box for it, and attaches
+// its terminal; or hides it and lets the terminal go.
+func (g *glassWindow) placeDock(r rect, attached bool) {
+	g.frame.placeDock(r, attached)
+	if s := g.surfaces[dockSurface]; s != nil {
+		s.attachDock(attached)
+	}
+}
+
+func (g *glassWindow) closeDock() {
+	if s := g.surfaces[dockSurface]; s != nil {
+		s.close()
+		delete(g.surfaces, dockSurface)
+	}
+	g.frame.placeDock(rect{}, false)
 }
 
 func (g *glassWindow) send(surface string, msg map[string]any) {
@@ -495,19 +589,16 @@ func drawCapsuleRow(f *frame, model json.RawMessage, mode glassMode, ctl *contro
 	run(ctl.capsuleRow(drawCapsules(f.capsules(), m, mode)))
 }
 
-// broadcast is the board's web view with Eval reaching the surfaces too: the
-// update's reports go to every page, since the update button lives in the
-// orchestrator's surface.
-type broadcast struct {
-	WebView
-	g *glassWindow
+// tellUpdate hands one of the update's reports, from any goroutine, to the
+// board's page, whose bar offers a version found, and to the orchestrator's
+// native panel, where the update button lives.
+func (g *glassWindow) tellUpdate(r report) {
+	g.w.Dispatch(func() {
+		g.w.Eval(reportScript(r))
+		for _, s := range g.surfaces {
+			if s.kind == "orchestrator" {
+				s.send(map[string]any{"type": "updateProgress", "step": r.Step, "reason": r.Reason, "detail": r.Detail})
+			}
+		}
+	})
 }
-
-func (b broadcast) Eval(js string) {
-	b.WebView.Eval(js)
-	for _, s := range b.g.surfaces {
-		s.eval(js)
-	}
-}
-
-func (g *glassWindow) view() WebView { return broadcast{WebView: g.w, g: g} }

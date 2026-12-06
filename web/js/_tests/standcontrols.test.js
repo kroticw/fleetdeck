@@ -70,12 +70,12 @@ test("a capsule on glass is measured against the worst ground under it", () => {
     style: { backgroundColor: "rgba(255, 255, 255, 0.09)", color: "rgb(193, 199, 207)", borderTopLeftRadius: "999px" },
     rect: { top: 14, left: 120, width: 140, height: 24 },
   });
-  const report = controlsReport(fakeWindow({ elements: { ".o-name-edit": pencil }, body }), "orchestrator");
-  assert.equal(report.surface, "orchestrator");
+  const report = controlsReport(fakeWindow({ elements: { ".newcard": pencil }, body }), "board");
+  assert.equal(report.surface, "board");
   assert.equal(report.report, "controls");
   assert.equal(report.glass, "glass");
   const [control] = report.controls;
-  assert.equal(control.name, "editPencil");
+  assert.equal(control.name, "newCard");
   assert.equal(control.height, 24);
   assert.equal(control.radius, 999);
   assert.equal(control.fillAlpha, 0.09);
@@ -95,7 +95,7 @@ test("a capsule on glass is measured against the worst ground under it", () => {
 test("the worse ground decides: pale text on a pale capsule is reported as the failure it is", () => {
   const body = node();
   const pencil = node({ parent: body, style: { backgroundColor: "rgba(255, 255, 255, 0.52)", color: "rgb(240, 240, 240)", borderTopLeftRadius: "999px" } });
-  const [control] = controlsReport(fakeWindow({ grounds: LIGHT, elements: { ".o-name-edit": pencil }, body }), "orchestrator").controls;
+  const [control] = controlsReport(fakeWindow({ grounds: LIGHT, elements: { ".newcard": pencil }, body }), "board").controls;
   assert.ok(control.contrast < 1.2, `contrast ${control.contrast}`);
 });
 
@@ -122,13 +122,13 @@ test("a field in a frosted panel is measured against the panel over the worst gr
   assert.ok(byName.newCardTitle.contrast <= Math.round(expected * 100) / 100 + 0.01, `${byName.newCardTitle.contrast} vs ${expected}`);
 });
 
-// With no glass a side surface's page is solid: what is under a capsule is the
+// With no glass the page is solid: what is under a capsule is the
 // page's own ground, and no theme ground is guessed at.
 test("with no glass a capsule is measured against the solid page under it", () => {
   const body = node({ style: { backgroundColor: "rgb(255, 255, 255)" } });
   const button = node({ parent: body, style: { backgroundColor: "rgb(255, 255, 255)", color: "rgb(26, 29, 34)", borderTopLeftRadius: "999px" } });
-  const [control] = controlsReport(fakeWindow({ glass: "opaque", grounds: LIGHT, elements: { ".fleet-menu-button": button }, body }), "orchestrator").controls;
-  assert.equal(control.name, "fleetButton");
+  const [control] = controlsReport(fakeWindow({ glass: "opaque", grounds: LIGHT, elements: { ".newcard-close": button }, body }), "board").controls;
+  assert.equal(control.name, "newCardClose");
   assert.equal(control.fillAlpha, 1);
   assert.equal(control.contrast, Math.round(contrastRatio(parseColor("#1a1d22"), parseColor("#fff")) * 100) / 100);
 });
@@ -138,7 +138,7 @@ test("with no glass a capsule is measured against the solid page under it", () =
 test("a see-through capsule over a solid fill is measured against that fill, not the theme's grounds", () => {
   const body = node({ style: { backgroundColor: "rgb(0, 0, 0)" } });
   const button = node({ parent: body, style: { backgroundColor: "rgba(255, 255, 255, 0.1)", color: "rgb(255, 255, 255)", borderTopLeftRadius: "999px" } });
-  const [control] = controlsReport(fakeWindow({ glass: "opaque", grounds: LIGHT, elements: { ".o-name-edit": button }, body }), "orchestrator").controls;
+  const [control] = controlsReport(fakeWindow({ glass: "opaque", grounds: LIGHT, elements: { ".newcard": button }, body }), "board").controls;
   const onBlack = { r: 25.5, g: 25.5, b: 25.5, a: 1 };
   assert.equal(control.contrast, Math.round(contrastRatio(parseColor("#fff"), onBlack) * 100) / 100);
 });
@@ -147,8 +147,8 @@ test("a control not on screen is not reported, and a disabled one says so", () =
   const body = node();
   const hidden = node({ parent: body, rect: { top: 0, left: 0, width: 0, height: 0 } });
   const bigger = node({ parent: body, disabled: true, style: { borderTopLeftRadius: "999px" } });
-  const report = controlsReport(fakeWindow({ elements: { ".fleet-menu-list": hidden, ".col-size-fold": bigger }, body }), "orchestrator");
-  assert.deepEqual(report.controls.map((c) => c.name), ["fold"]);
+  const report = controlsReport(fakeWindow({ elements: { ".newcard-zone": hidden, ".newcard-create": bigger }, body }), "board");
+  assert.deepEqual(report.controls.map((c) => c.name), ["newCardCreate"]);
   assert.equal(report.controls[0].disabled, true);
 });
 
@@ -190,30 +190,29 @@ test("a placeholder WebKit does not tell apart from the text is reported unmeasu
 test("opacity on a control or above it is part of how see-through it is and how its text reads", () => {
   const body = node({ style: { opacity: "0.5" } });
   const button = node({ parent: body, style: { backgroundColor: "rgb(255, 255, 255)", color: "rgb(0, 0, 0)", opacity: "0.8", borderTopLeftRadius: "999px" } });
-  const win = fakeWindow({ grounds: DARK, elements: { ".o-name-edit": button }, body });
-  const [dimmed] = controlsReport(win, "orchestrator").controls;
+  const win = fakeWindow({ grounds: DARK, elements: { ".newcard": button }, body });
+  const [dimmed] = controlsReport(win, "board").controls;
   assert.equal(dimmed.opacity, 0.4);
   assert.equal(dimmed.fillAlpha, 0.4);
   body.style.opacity = "1";
   button.style.opacity = "1";
-  const [clear] = controlsReport(win, "orchestrator").controls;
+  const [clear] = controlsReport(win, "board").controls;
   assert.equal(clear.fillAlpha, 1);
   assert.ok(dimmed.contrast < clear.contrast, `${dimmed.contrast} under ${clear.contrast}`);
 });
 
-test("the board and the orchestrator surface report their own controls only", () => {
+test("the board reports its own controls only", () => {
   const body = node();
   const elements = { ".o-name-edit": node({ parent: body }), ".newcard-title": node({ parent: body }), ".col-size-unfold": node({ parent: body }) };
   assert.deepEqual(controlsReport(fakeWindow({ elements, body }), "board").controls.map((c) => c.name), ["newCardTitle"]);
-  assert.deepEqual(controlsReport(fakeWindow({ elements, body }), "orchestrator").controls.map((c) => c.name), ["editPencil"]);
 });
 
 test("the window hears the controls once laid out, and again only when they change", () => {
   const body = node();
   const pencil = node({ parent: body, style: { borderTopLeftRadius: "999px" } });
-  const win = fakeWindow({ elements: { ".o-name-edit": pencil }, body });
+  const win = fakeWindow({ elements: { ".newcard": pencil }, body });
   const heard = [];
-  const again = watchControls(win, "orchestrator", (report) => heard.push(report));
+  const again = watchControls(win, "board", (report) => heard.push(report));
   win.frames.shift()();
   assert.equal(heard.length, 1);
   again();

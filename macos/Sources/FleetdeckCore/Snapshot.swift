@@ -16,10 +16,23 @@ public struct Snapshot: Decodable, Sendable, Equatable {
     public var language: String?
     public var theme: String?
     public var glass: String?
+    /// The terminals' type size (ui.terminal_font_size), 0 for the default.
+    public var terminalFontSize: Int
+    /// The accent preset (empty is indigo) and the terminals' ground ("dark",
+    /// or empty to follow the theme).
+    public var accent: String?
+    public var terminalBackground: String?
+    /// The pinned orchestrator's working order: where it belongs, and whether
+    /// it is not on disk or is a file fleetdeck did not write (never both).
+    public var orchestratorBriefPath: String?
+    public var orchestratorBriefMissing: Bool
+    public var orchestratorBriefForeign: Bool
 
     enum CodingKeys: String, CodingKey {
         case sessions, cards, starting, domains, orchestratorSession, fleet, fleets
         case daemonError, jobsError, language, theme, glass
+        case terminalFontSize, accent, terminalBackground
+        case orchestratorBriefPath, orchestratorBriefMissing, orchestratorBriefForeign
     }
 
     public init(from decoder: Decoder) throws {
@@ -37,6 +50,12 @@ public struct Snapshot: Decodable, Sendable, Equatable {
         language = try c.decodeIfPresent(String.self, forKey: .language)
         theme = try c.decodeIfPresent(String.self, forKey: .theme)
         glass = try c.decodeIfPresent(String.self, forKey: .glass)
+        terminalFontSize = try c.decodeIfPresent(Int.self, forKey: .terminalFontSize) ?? 0
+        accent = try c.decodeIfPresent(String.self, forKey: .accent)
+        terminalBackground = try c.decodeIfPresent(String.self, forKey: .terminalBackground)
+        orchestratorBriefPath = try c.decodeIfPresent(String.self, forKey: .orchestratorBriefPath)
+        orchestratorBriefMissing = try c.decodeIfPresent(Bool.self, forKey: .orchestratorBriefMissing) ?? false
+        orchestratorBriefForeign = try c.decodeIfPresent(Bool.self, forKey: .orchestratorBriefForeign) ?? false
     }
 
     public static func decode(_ data: Data) throws -> Snapshot {
@@ -48,6 +67,18 @@ public struct CardHead: Decodable, Sendable, Equatable {
     public var path: String?
     public var id: String?
     public var title: String?
+    /// The short id of the session working it, and where it stands: what
+    /// tells the session sheet a session's history may have changed.
+    public var session: String?
+    public var stage: String?
+
+    public init(path: String?, id: String?, title: String?, session: String? = nil, stage: String? = nil) {
+        self.path = path
+        self.id = id
+        self.title = title
+        self.session = session
+        self.stage = stage
+    }
 }
 
 /// A card whose worker is being started (state.Start).
@@ -96,6 +127,7 @@ public struct Session: Decodable, Sendable, Identifiable, Equatable {
     public var label: String?
     public var state: String?
     public var tempo: String?
+    public var model: String?
     public var cwd: String?
     /// Absent and empty differ: absent means the source never said.
     public var needs: String?
@@ -128,7 +160,7 @@ public struct Session: Decodable, Sendable, Identifiable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case short, sessionId, name, label, state, tempo, cwd, needs, detail, lifecycle, lastState
+        case short, sessionId, name, label, state, tempo, model, cwd, needs, detail, lifecycle, lastState
         case repo, cardPath, cardId, fleets, silentFor, unansweredFor, inCall, context, costUSD
         case dying, waiting, stalled
     }
@@ -141,6 +173,7 @@ public struct Session: Decodable, Sendable, Identifiable, Equatable {
         label = try c.decodeIfPresent(String.self, forKey: .label)
         state = try c.decodeIfPresent(String.self, forKey: .state)
         tempo = try c.decodeIfPresent(String.self, forKey: .tempo)
+        model = try c.decodeIfPresent(String.self, forKey: .model)
         cwd = try c.decodeIfPresent(String.self, forKey: .cwd)
         needs = try c.decodeIfPresent(String.self, forKey: .needs)
         detail = try c.decodeIfPresent(String.self, forKey: .detail)

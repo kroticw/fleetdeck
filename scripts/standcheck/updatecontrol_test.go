@@ -89,16 +89,16 @@ func TestAStandThatOpenedNoUpdateStateAsksNothingOfTheControl(t *testing.T) {
 	}
 }
 
-// The panel is a panel of glass floating over the terminal, held to what a
-// floating panel is held to, and reported whenever a check state is open.
-func TestTheUpdatePanelIsHeldToTheMaterialOfAFloatingPanel(t *testing.T) {
-	if !floatingPanels["updatePanel"] {
-		t.Fatal("the update panel is not held to a floating panel's material")
-	}
+// The panel over the terminal is the native orchestrator panel's, drawn in
+// AppKit's material: a check state asks no controls report of it, and this
+// check alone holds what it says and where it lies.
+func TestACheckStateAsksNoControlsReportOfTheNativePanel(t *testing.T) {
 	for _, open := range []string{"check-checking", "check-latest", "check-failed"} {
-		o, ok := opened[open]
-		if !ok || o.surface != "orchestrator" || len(o.names) != 1 || o.names[0] != "updatePanel" {
-			t.Fatalf("%s does not require the orchestrator to report its update panel: %+v", open, o)
+		if o, ok := opened[open]; ok {
+			t.Fatalf("%s still asks the %s for a controls report: %+v", open, o.surface, o)
+		}
+		if problems := updateControlCheck("", []string{open}); len(problems) == 0 {
+			t.Fatalf("%s with no update control report is no problem", open)
 		}
 	}
 }

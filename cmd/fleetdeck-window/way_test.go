@@ -194,7 +194,7 @@ func TestARefusalCarriesWhatItIsAbout(t *testing.T) {
 // The page reads one JSON argument, and the reason has to be in it or the
 // page cannot translate anything.
 func TestTheReasonReachesThePageBesideTheStep(t *testing.T) {
-	script := progressScript(supervisor.Progress{Step: "failed", Detail: "x"}, reasonOffline)
+	script := reportScript(progressReport(supervisor.Progress{Step: "failed", Detail: "x"}, reasonOffline))
 	open := strings.Index(script, "(")
 	var got map[string]string
 	if err := json.Unmarshal([]byte(script[open+1:len(script)-1]), &got); err != nil {

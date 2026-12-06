@@ -22,9 +22,30 @@ void fd_frame_set_mode(void *frame, const char *mode);
 
 // The panels' edges carry a strip that drags their width, shown only for a
 // resizable panel; a drag calls fleetdeckResize with the side, the phase (0
-// press, 1 drag, 2 release) and the pointer's x in the window.
-void fd_frame_layout(void *frame, fd_rect orchestrator, fd_rect sessions, fd_rect capsules, int orchestratorResizable,
-                     int sessionsResizable);
+// press, 1 drag, 2 release) and the pointer's x in the window. sheet is where
+// the session sheet lies over the board, shown or not (fd_frame_show_sheet).
+void fd_frame_layout(void *frame, fd_rect orchestrator, fd_rect sessions, fd_rect capsules, fd_rect sheet,
+                     int orchestratorResizable, int sessionsResizable);
+
+// fd_frame_sheet is the view the native session sheet goes into: rounded,
+// above the board and a scrim that dims the board around it, below the drag
+// band, the panels, the capsules and the strips. fd_frame_show_sheet shows
+// both, or hides them (non-zero / 0); hidden, they take no click.
+void *fd_frame_sheet(void *frame);
+void fd_frame_show_sheet(void *frame, int shown);
+// The scrim, for the tests.
+void *fd_test_scrim(void *frame);
+
+// fd_frame_dock is the view the native terminal of a card's docked session
+// goes into (nativedock_darwin.h): right over the board, under the session
+// sheet's scrim, the drag band, the panels, the capsules and the strips. The
+// card sheet it lies in is the board's page, so it covers only the box the
+// page keeps for it. fd_frame_place_dock lays it over rect, given in the
+// board page's CSS px from its top left -- converted through the board's own
+// place in the window and its page zoom -- and shows it (shown non-zero) or
+// hides it; hidden, it takes no click.
+void *fd_frame_dock(void *frame);
+void fd_frame_place_dock(void *frame, fd_rect rect, int shown);
 
 // side 0 is the orchestrator panel, 1 the sessions panel.
 void *fd_frame_panel_content(void *frame, int side);

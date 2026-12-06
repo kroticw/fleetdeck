@@ -11,16 +11,9 @@
 const tenth = (n) => Math.round(n * 10) / 10;
 const hundredth = (n) => Math.round(n * 100) / 100;
 
-// The controls each surface draws as capsules, by name; floating ones are
+// The controls the board draws as capsules, by name; floating ones are
 // frosted panels over content.
 const CONTROLS = {
-  orchestrator: [
-    { name: "editPencil", selector: ".o-name-edit" },
-    { name: "fold", selector: ".col-size-fold" },
-    { name: "fleetButton", selector: ".fleet-menu-button" },
-    { name: "fleetList", selector: ".fleet-menu-list" },
-    { name: "updatePanel", selector: ".update-panel" },
-  ],
   board: [
     { name: "newCard", selector: ".newcard" },
     { name: "newCardTitle", selector: ".newcard-title" },

@@ -270,3 +270,55 @@ func TestASessionMovedBelowIsHeldBelow(t *testing.T) {
 		t.Fatal("a session left beside the document after the move: no verdict")
 	}
 }
+
+// In the window the docked terminal is native: the page keeps its box with no
+// xterm in it, and the window reports the native terminal's frame, which has
+// to fill that box to a point.
+func nativeLog(sheet, dock string) string {
+	return strings.Join([]string{
+		dockTerminalPrefix + dock,
+		cardSheetPrefix + `{"report":"cardSheet","open":true,"stage":{"x":400,"y":120,"w":820,"h":560},"pane":{"x":400,"y":120,"w":450,"h":560},` +
+			`"dock":{"x":858,"y":120,"w":362,"h":560},"terminal":` + sheet + `,"place":"right","chosen":"right",` +
+			`"tab":"/stand/board/docs/reports/q.md","author":{"short":"5e55a002","from":"document"},"control":{"x":1150,"y":125,"w":60,"h":24},` +
+			`"body":"Booking branch: questions"}`,
+	}, "\n")
+}
+
+const nativeBox = `{"open":true,"attached":true,"native":true,"screen":null,"x":858,"y":160,"w":362,"h":480}`
+
+func TestANativeTerminalFillingItsBoxHolds(t *testing.T) {
+	log := nativeLog(nativeBox, `{"report":"dockTerminal","short":"5e55a002","shown":true,"attached":true,"focused":false,"x":858.4,"y":160,"w":361.5,"h":480}`)
+	if got := cardSheetCheck(log, []string{"carddoc-right"}); len(got) != 0 {
+		t.Fatalf("verdicts %v", got)
+	}
+}
+
+func TestANativeTerminalOffItsBoxIsCaught(t *testing.T) {
+	for name, dock := range map[string]string{
+		"narrower":     `{"short":"5e55a002","shown":true,"attached":true,"x":858,"y":160,"w":300,"h":480}`,
+		"moved":        `{"short":"5e55a002","shown":true,"attached":true,"x":858,"y":170,"w":362,"h":480}`,
+		"hidden":       `{"short":"5e55a002","shown":false,"attached":false,"x":0,"y":0,"w":0,"h":0}`,
+		"another's":    `{"short":"deadbeef","shown":true,"attached":true,"x":858,"y":160,"w":362,"h":480}`,
+		"not attached": `{"short":"5e55a002","shown":true,"attached":false,"x":858,"y":160,"w":362,"h":480}`,
+	} {
+		got := strings.Join(cardSheetCheck(nativeLog(nativeBox, dock), []string{"carddoc-right"}), "\n")
+		if !strings.Contains(got, "native terminal") {
+			t.Errorf("%s: verdicts %q", name, got)
+		}
+	}
+	got := strings.Join(cardSheetCheck(strings.SplitN(nativeLog(nativeBox, "{}"), "\n", 2)[1], []string{"carddoc-right"}), "\n")
+	if !strings.Contains(got, "the window never reported the native terminal") {
+		t.Errorf("no native report: verdicts %q", got)
+	}
+}
+
+func TestAFoldedSessionShowsNoNativeTerminal(t *testing.T) {
+	s := railSheet()
+	s.Terminal.Native = true
+	if got := nativeDockVerdicts(s, &dockTerminal{Short: "5e55a002"}, "rail"); len(got) != 0 {
+		t.Fatalf("hidden: verdicts %v", got)
+	}
+	if got := nativeDockVerdicts(s, &dockTerminal{Short: "5e55a002", Shown: true}, "rail"); len(got) == 0 {
+		t.Fatal("a native terminal shown over a folded session passed")
+	}
+}

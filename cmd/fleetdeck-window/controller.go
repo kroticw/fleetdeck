@@ -55,7 +55,52 @@ type (
 	// v0.10.1 the insets decided before the row was drawn reached the board
 	// after the ones decided after it, and the board kept the panels' widths.
 	sendBoardInsets struct{}
+	// openSheet is the native session sheet opened over the board on Short,
+	// named as surface sheetSurface of generation Gen, in the theme Theme ("",
+	// the system's, until the board says one).
+	openSheet struct {
+		Short, URL, Theme string
+		Gen               int
+	}
+	// closeSheet is the native session sheet taken down.
+	closeSheet struct{}
+	// openDock is the native terminal of a card's docked session made on
+	// Short, named as surface dockSurface of generation Gen, in the theme
+	// Theme; it attaches nothing until placeDock says so. It replaces any dock
+	// made before.
+	openDock struct {
+		Short, URL, Theme string
+		Gen               int
+	}
+	// placeDock lays the dock's terminal over Rect, the box the board's page
+	// keeps for it, in the board page's CSS px from its top left; Attached
+	// false lets the terminal go and hides it.
+	placeDock struct {
+		Rect     rect
+		Attached bool
+	}
+	// closeDock is the dock's native terminal taken down.
+	closeDock struct{}
 )
+
+// dockSurface is the native terminal over a card's docked session (web/js/
+// carddock.js nativeTerminal) among the surfaces: like the session sheet it
+// has no page, and comes and goes on the board page's word.
+const dockSurface = "dock"
+
+// dockReport is the board page's word on a card's docked terminal: whose it
+// is, the box kept for it, and whether it should be attached and whether the
+// place is folded.
+type dockReport struct {
+	Short    string `json:"short"`
+	Rect     rect   `json:"rect"`
+	Attached bool   `json:"attached"`
+	Folded   bool   `json:"folded"`
+}
+
+// sheetSurface is the native session sheet's kind among the surfaces: it is
+// no side surface, has no page to watch, and comes and goes on its own.
+const sheetSurface = "session"
 
 // hostVersion is the layout report's version this window frames; a page of
 // another version stays one plain web view (web/js/host.js HOST_VERSION).
@@ -100,6 +145,16 @@ type controller struct {
 	rowMin float64
 	// titlebar is where the title bar's zoom button ends (titlebar.go).
 	titlebar float64
+	// sheet is the session open in the native sheet over the board, "" with
+	// none; sheetGen counts the sheets opened, each a surface name of its own.
+	// The sheet is the window's, so a reload of the board's page keeps it.
+	sheet    string
+	sheetGen int
+	// dock is the session whose native terminal lies over a card's dock, ""
+	// with none; dockGen counts the docks made. The dock is the board page's:
+	// a reload of the page takes it down.
+	dock    string
+	dockGen int
 }
 
 // newController frames the panel at panelURL. The window may be opened on a
@@ -163,6 +218,8 @@ func (c *controller) folded(side string) bool {
 func (c *controller) takeDown() {
 	c.framed = false
 	c.loads = map[string]*pageWatch{}
+	c.sheet = ""
+	c.dock = ""
 }
 
 // layout is the board's report of what page it is (spec 8).
@@ -178,8 +235,10 @@ func (c *controller) layout(version int, mode, fleet string) []effect {
 	}
 	if c.framed && fleet == c.fleet {
 		// The same page loaded again: a new document, which needs its insets
-		// and glass again. The surfaces are still there.
-		return append(c.boardInsets(), c.glassMessage("board")...)
+		// and glass again. The surfaces are still there; a dock over the old
+		// document's card is not.
+		out := append(c.dockGone(), c.boardInsets()...)
+		return append(out, c.glassMessage("board")...)
 	}
 	var out []effect
 	if c.framed {
@@ -213,23 +272,7 @@ func (c *controller) pageLoaded(surface, state string) []effect {
 	}
 	out = append(out, c.glassMessage(surface)...)
 	out = append(out, c.to(surface, map[string]any{"type": "folded", "folded": c.folded(surface)})...)
-	if surface == "orchestrator" {
-		out = append(out, c.to(surface, map[string]any{"type": "fullscreen", "on": c.fullscreen})...)
-	}
 	return out
-}
-
-// surfaceNavigated is WebKit's word about a side surface's navigation, taken
-// as it is for the board's (navscreen.go).
-func (c *controller) surfaceNavigated(surface string, e navEvent) []effect {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	w := c.loads[surface]
-	if !c.framed || w == nil {
-		return nil
-	}
-	v, waited := w.navSays(e, c.now())
-	return c.follow(surface, v, waited)
 }
 
 // current is the kind of the side surface name names, and whether it is one of
@@ -243,22 +286,14 @@ func (c *controller) surfaceNavigated(surface string, e navEvent) []effect {
 // made between them.
 func (c *controller) current(name string) (string, bool) {
 	kind, gen, ok := parseSurfaceName(name)
-	if !ok {
+	// The sheet and the dock have no page: nothing of a page's load or
+	// navigation is theirs.
+	if !ok || kind == sheetSurface || kind == dockSurface {
 		return "", false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return kind, c.framed && gen == c.generation
-}
-
-// surfaceNavigatedFrom is surfaceNavigated for the surface named name, and
-// nothing for a surface not shown now.
-func (c *controller) surfaceNavigatedFrom(name string, e navEvent) []effect {
-	kind, ok := c.current(name)
-	if !ok {
-		return nil
-	}
-	return c.surfaceNavigated(kind, e)
 }
 
 // pageLoadedFrom is pageLoaded for the surface named name, and nothing for a
@@ -273,11 +308,11 @@ func (c *controller) pageLoadedFrom(name, state string) []effect {
 
 // navigateFrom is navigate for the surface named name. A surface not shown now
 // goes nowhere and does nothing: it is being taken down.
-func (c *controller) navigateFrom(name, target string, mainFrame bool) (allow bool, effects []effect) {
+func (c *controller) navigateFrom(name, target string) (allow bool, effects []effect) {
 	if _, ok := c.current(name); !ok {
 		return false, nil
 	}
-	return c.navigate(target, mainFrame)
+	return c.navigate(target)
 }
 
 // tick is time going by for the side surfaces' pages asked for.
@@ -315,8 +350,10 @@ func (c *controller) follow(surface string, v loadVerdict, waited time.Duration)
 	return nil
 }
 
-// open is opening something from any surface: cards, documents and sessions
-// open in the board; the orchestrator's pinned session is its own panel.
+// open is opening something from any surface: cards, documents and domains
+// open in the board and close the session sheet, which would lie over them;
+// a session opens in the native sheet over the board. The orchestrator's
+// pinned session is its own panel: its callers send it there.
 func (c *controller) open(kind, path, short string) []effect {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -325,13 +362,88 @@ func (c *controller) open(kind, path, short string) []effect {
 	}
 	switch kind {
 	case "card", "doc", "domain":
-		return append(c.to("board", map[string]any{"type": "open", "kind": kind, "path": path}), focusSurface{Surface: "board"})
+		out := append(c.sheetGone(), c.to("board", map[string]any{"type": "open", "kind": kind, "path": path})...)
+		return append(out, focusSurface{Surface: "board"})
 	case "session":
-		return append(c.to("board", map[string]any{"type": "open", "kind": kind, "short": short}), focusSurface{Surface: "board"})
+		if short == "" {
+			return nil
+		}
+		if short == c.sheet {
+			return []effect{focusSurface{Surface: sheetSurface}}
+		}
+		c.sheet = short
+		c.sheetGen++
+		return []effect{openSheet{Short: short, URL: c.pageURL(c.fleet), Theme: c.themeChoice, Gen: c.sheetGen}}
 	case "orchestrator":
 		return append([]effect{focusSurface{Surface: "orchestrator"}}, c.to("orchestrator", map[string]any{"type": "focusTerminal"})...)
 	}
 	return nil
+}
+
+// sheetClosed is the session sheet's own close, or the board opening a sheet
+// of its own (a card, a document, a review) that the session sheet would lie
+// over: the sheet goes, and the keys go back to the board.
+func (c *controller) sheetClosed() []effect {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := c.sheetGone()
+	if len(out) == 0 {
+		return nil
+	}
+	return append(out, focusSurface{Surface: "board"})
+}
+
+// sheetGone takes the session sheet down, if one is open. The caller holds c.mu.
+func (c *controller) sheetGone() []effect {
+	if c.sheet == "" {
+		return nil
+	}
+	c.sheet = ""
+	return []effect{closeSheet{}}
+}
+
+// dockTerminal is the board page's word on a card's docked terminal, nil when
+// the place is gone: the native terminal is made for its session, laid over
+// the box the page keeps for it, attached while the page says so, and taken
+// down with the place. Nothing while the frame is down.
+func (c *controller) dockTerminal(r *dockReport) []effect {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.framed {
+		return nil
+	}
+	if r == nil || r.Short == "" {
+		return c.dockGone()
+	}
+	var out []effect
+	if r.Short != c.dock {
+		c.dock = r.Short
+		c.dockGen++
+		out = append(out, openDock{Short: r.Short, URL: c.pageURL(c.fleet), Theme: c.themeChoice, Gen: c.dockGen})
+	}
+	shown := r.Attached && !r.Folded && r.Rect.W > 0 && r.Rect.H > 0
+	return append(out, placeDock{Rect: r.Rect, Attached: shown})
+}
+
+// dockAttached is the dock's native terminal saying it has attached to short:
+// the board's page is told, and says so on the place, as an xterm's ready did.
+func (c *controller) dockAttached(short string) []effect {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if short == "" || short != c.dock {
+		return nil
+	}
+	return c.to("board", map[string]any{"type": "dockAttached", "short": short})
+}
+
+// dockGone takes the dock's native terminal down, if there is one. The caller
+// holds c.mu.
+func (c *controller) dockGone() []effect {
+	if c.dock == "" {
+		return nil
+	}
+	c.dock = ""
+	return []effect{closeDock{}}
 }
 
 func (c *controller) switchFleet(name string) []effect {
@@ -415,6 +527,12 @@ func (c *controller) theme(choice string) []effect {
 	out := []effect{setAppearance{Choice: choice}}
 	for _, side := range sideSurfaces {
 		out = append(out, c.to(side, map[string]any{"type": "theme", "choice": choice})...)
+	}
+	if c.framed && c.sheet != "" {
+		out = append(out, sendTo{Surface: sheetSurface, Message: map[string]any{"type": "theme", "choice": choice}})
+	}
+	if c.framed && c.dock != "" {
+		out = append(out, sendTo{Surface: dockSurface, Message: map[string]any{"type": "theme", "choice": choice}})
 	}
 	return out
 }
@@ -560,11 +678,7 @@ func (c *controller) resized(width, height float64, fullscreen bool) []effect {
 	if !changed {
 		return out
 	}
-	out = append(out, c.dragBand(), showToolbar{Visible: !fullscreen})
-	if c.framed {
-		out = append(out, c.to("orchestrator", map[string]any{"type": "fullscreen", "on": fullscreen})...)
-	}
-	return out
+	return append(out, c.dragBand(), showToolbar{Visible: !fullscreen})
 }
 
 // topBand is the board page's word on how far down from its top nothing is
@@ -617,11 +731,12 @@ func (c *controller) reload() []effect {
 	return append([]effect{reloadBoard{}}, c.surfacesAskedAgain()...)
 }
 
-// reloadSurfaces is the board's page reloading: the surfaces go with it.
+// reloadSurfaces is the board's page reloading: the surfaces go with it, and
+// the dock over the old page's card goes.
 func (c *controller) reloadSurfaces() []effect {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.surfacesAskedAgain()
+	return append(c.dockGone(), c.surfacesAskedAgain()...)
 }
 
 func (c *controller) surfacesAskedAgain() []effect {
@@ -636,16 +751,11 @@ func (c *controller) surfacesAskedAgain() []effect {
 	return out
 }
 
-// navigate is a side surface's web view about to go to target (spec 6.7).
-// allow is the answer its navigation delegate gives at once. The policy is for
-// the page itself -- its main frame, or a new window: a frame the page embeds
-// navigates as the page's own content does.
-func (c *controller) navigate(target string, mainFrame bool) (allow bool, effects []effect) {
+// navigate is a side surface going to target (spec 6.7): allow says whether
+// it is the surface's own page, anything else is carried out as effects.
+func (c *controller) navigate(target string) (allow bool, effects []effect) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !mainFrame {
-		return true, nil
-	}
 	if !c.framed {
 		return false, nil
 	}

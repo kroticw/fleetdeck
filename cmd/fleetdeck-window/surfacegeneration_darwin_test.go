@@ -71,7 +71,6 @@ func switched(t *testing.T) (c *controller, old, cur int) {
 	c = started()
 	old = createdGeneration(t, c.layout(1, "panel", "work"))
 	for _, kind := range sideSurfaces {
-		c.surfaceNavigatedFrom(surfaceName(kind, old), navEvent{kind: navCommitted, href: "http://127.0.0.1:7777/?fleet=work"})
 		c.pageLoadedFrom(surfaceName(kind, old), pagePanel)
 	}
 	cur = createdGeneration(t, c.layout(1, "panel", "other"))
@@ -90,38 +89,23 @@ func watches(c *controller) map[string]pageWatch {
 }
 
 // After a fleet switch the surfaces taken down can still be heard from: their
-// web views live until the effects that take them down are carried out, and
-// their pages' calls are answered off the main thread. No word from them —
-// WebKit's about a navigation, the page's about its load, a navigation it asks
-// to make — changes what the window knows of the surfaces shown now, or makes
-// it do anything. Asked often enough to give up on a page, had it counted.
+// calls are answered off the main thread. No word from them -- the panel's
+// about its load, a navigation it asks to make -- changes what the window
+// knows of the surfaces shown now, or makes it do anything. Asked often enough
+// to give up on a page, had it counted.
 func TestNoWordFromAnEarlierGenerationChangesTheSurfacesShownNow(t *testing.T) {
 	c, old, _ := switched(t)
 	before := watches(c)
-	work := "http://127.0.0.1:7777/?fleet=work"
-	events := []navEvent{
-		{kind: navStarted, href: work},
-		{kind: navCommitted, href: work},
-		{kind: navFinished, href: work},
-		{kind: navFailedProvisional, href: work, errDomain: "NSURLErrorDomain", errCode: -1004},
-		{kind: navFailed, href: work, errDomain: "NSURLErrorDomain", errCode: -1004},
-		{kind: navProcessGone},
-	}
 	for _, kind := range sideSurfaces {
 		name := surfaceName(kind, old)
 		for range pageLoadTries + 1 {
-			for _, e := range events {
-				if got := c.surfaceNavigatedFrom(name, e); len(got) != 0 {
-					t.Fatalf("%s: WebKit's %s from the surface taken down did %#v", name, e.kind, got)
-				}
-			}
 			for _, state := range []string{"loading", pagePanel, "leaving", "broken"} {
 				if got := c.pageLoadedFrom(name, state); len(got) != 0 {
 					t.Fatalf("%s: its page saying %q did %#v", name, state, got)
 				}
 			}
 			for _, target := range []string{"https://github.com/kroticw/fleetdeck", "http://127.0.0.1:7777/setup.html", "http://127.0.0.1:7777/?fleet=other"} {
-				if allow, got := c.navigateFrom(name, target, true); allow || len(got) != 0 {
+				if allow, got := c.navigateFrom(name, target); allow || len(got) != 0 {
 					t.Fatalf("%s: its navigation to %s was allowed=%v and did %#v", name, target, allow, got)
 				}
 			}
@@ -132,37 +116,13 @@ func TestNoWordFromAnEarlierGenerationChangesTheSurfacesShownNow(t *testing.T) {
 	}
 }
 
-// The web content process of a surface taken down going away is the old web
-// view's, not the one shown now: nothing is reloaded and no loss is counted.
-func TestAnEarlierGenerationsLostProcessDoesNotReloadTheSurfaceShownNow(t *testing.T) {
-	c, old, cur := switched(t)
-	for _, kind := range sideSurfaces {
-		c.surfaceNavigatedFrom(surfaceName(kind, cur), navEvent{kind: navCommitted, href: "http://127.0.0.1:7777/?fleet=other"})
-		c.pageLoadedFrom(surfaceName(kind, cur), pagePanel)
-	}
-	if got := c.surfaceNavigatedFrom(surfaceName("sessions", old), navEvent{kind: navProcessGone}); len(got) != 0 {
-		t.Fatalf("the old web view's process going away did %#v", got)
-	}
-	if w := watches(c)["sessions"]; w.processLosses != 0 || !w.showingPanel {
-		t.Fatalf("the surface shown now after the old one's process went: %+v", w)
-	}
-	// The control: the surface shown now losing its own process is reloaded.
-	if got, want := c.surfaceNavigatedFrom(surfaceName("sessions", cur), navEvent{kind: navProcessGone}), []effect{reloadSurface{Surface: "sessions"}}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("the surface shown now losing its process did %#v, want %#v", got, want)
-	}
-}
-
 // Words from the surfaces shown now are taken as they always were.
 func TestWordsFromTheCurrentGenerationAreTakenAsBefore(t *testing.T) {
 	c, _, cur := switched(t)
-	c.surfaceNavigatedFrom(surfaceName("sessions", cur), navEvent{kind: navFailedProvisional, href: "http://127.0.0.1:7777/?fleet=other", errDomain: "NSURLErrorDomain", errCode: -1004})
-	if w := watches(c)["sessions"]; !w.retrySoon {
-		t.Fatalf("a failure of the surface shown now was not taken: %+v", w)
-	}
 	if got := c.pageLoadedFrom(surfaceName("orchestrator", cur), pagePanel); len(got) == 0 {
 		t.Fatal("the page shown now saying it loaded was not taken")
 	}
-	if allow, _ := c.navigateFrom(surfaceName("orchestrator", cur), "http://127.0.0.1:7777/?fleet=other", true); !allow {
+	if allow, _ := c.navigateFrom(surfaceName("orchestrator", cur), "http://127.0.0.1:7777/?fleet=other"); !allow {
 		t.Fatal("the surface shown now may not load its own page")
 	}
 }
@@ -172,13 +132,10 @@ func TestAWordUnderNoSurfacesNameChangesNothing(t *testing.T) {
 	c, _, _ := switched(t)
 	before := watches(c)
 	for _, name := range []string{"sessions", "board", "sessions@", "orchestrator@x"} {
-		if got := c.surfaceNavigatedFrom(name, navEvent{kind: navProcessGone}); len(got) != 0 {
-			t.Fatalf("%q: %#v", name, got)
-		}
 		if got := c.pageLoadedFrom(name, pagePanel); len(got) != 0 {
 			t.Fatalf("%q: %#v", name, got)
 		}
-		if allow, got := c.navigateFrom(name, "https://github.com/kroticw/fleetdeck", true); allow || len(got) != 0 {
+		if allow, got := c.navigateFrom(name, "https://github.com/kroticw/fleetdeck"); allow || len(got) != 0 {
 			t.Fatalf("%q: allowed=%v, %#v", name, allow, got)
 		}
 	}

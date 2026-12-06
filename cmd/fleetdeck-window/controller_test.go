@@ -138,8 +138,6 @@ func framedOnClock() (*controller, *time.Time) {
 	return c, clock
 }
 
-const surfacePage = "http://127.0.0.1:7777/?fleet=work"
-
 // windowPage is the heading of the page of the window's own effects put up, ""
 // for none.
 func windowPage(effects []effect) string {
@@ -180,126 +178,11 @@ func TestABrokenSurfaceIsAskedForAgainAfterAPauseAndThenTheWindowSaysSo(t *testi
 	}
 }
 
-func TestASurfaceNavigationUnderWayIsNotAskedForAgain(t *testing.T) {
-	c, clock := framedOnClock()
-	start := *clock
-	c.surfaceNavigated("sessions", navEvent{kind: navStarted, href: surfacePage})
-	for clock.Sub(start)+pageLoadTick < navSilentWait {
-		*clock = clock.Add(pageLoadTick)
-		if got := c.tick(); len(got) != 0 {
-			t.Fatalf("%s after the surfaces were asked for: %#v, want them left to start", clock.Sub(start), got)
-		}
-	}
-	*clock = start.Add(navSilentWait)
-	want := []effect{reloadSurface{Surface: "orchestrator"}, reloadSurface{Surface: "sessions"}}
-	if got := c.tick(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("at navSilentWait: %#v, want both surfaces asked for again", got)
-	}
-}
-
-func TestASurfaceNavigationThatFailsIsAskedForAgainAfterAPause(t *testing.T) {
-	c, clock := framedOnClock()
-	refused := navEvent{kind: navFailedProvisional, href: surfacePage, errDomain: "NSURLErrorDomain", errCode: -1004}
-	for try := 1; try < pageLoadTries; try++ {
-		if got := c.surfaceNavigated("sessions", refused); len(got) != 0 {
-			t.Fatalf("try %d failed: %#v, want nothing yet", try, got)
-		}
-		failedAt := *clock
-		*clock = failedAt.Add(100 * time.Millisecond)
-		if got := c.tick(); len(got) != 0 {
-			t.Fatalf("try %d: tick 100 ms after the failure: %#v, want nothing yet", try, got)
-		}
-		*clock = failedAt.Add(300 * time.Millisecond)
-		if got := c.tick(); !reflect.DeepEqual(got, []effect{reloadSurface{Surface: "sessions"}}) {
-			t.Fatalf("try %d: tick after the pause: %#v, want the sessions surface asked for again", try, got)
-		}
-	}
-	got := c.surfaceNavigated("sessions", refused)
-	if len(got) == 0 || got[0] != (destroySurfaces{}) || windowPage(got) != "Страница панели не загрузилась" {
-		t.Fatalf("after %d failed navigations: %#v, want the frame down and the failure page", pageLoadTries, got)
-	}
-}
-
-func TestACancelledOrInterruptedSurfaceNavigationIsNotAFailure(t *testing.T) {
-	c, clock := framedOnClock()
-	start := *clock
-	c.surfaceNavigated("sessions", navEvent{kind: navFailedProvisional, errDomain: "NSURLErrorDomain", errCode: nsURLErrorCancelled})
-	c.surfaceNavigated("sessions", navEvent{kind: navFailedProvisional, href: surfacePage, errDomain: "WebKitErrorDomain", errCode: webKitErrorFrameLoadInterrupted})
-	*clock = start.Add(time.Second)
-	if got := c.tick(); len(got) != 0 {
-		t.Fatalf("a second after a replaced navigation: %#v, want nothing", got)
-	}
-}
-
-func TestASlowlyCommittedSurfaceGetsItsLoadingWaitFromTheCommit(t *testing.T) {
-	c, clock := framedOnClock()
-	start := *clock
-	*clock = start.Add(1200 * time.Millisecond)
-	c.surfaceNavigated("sessions", navEvent{kind: navCommitted, href: surfacePage})
-	c.surfaceNavigated("orchestrator", navEvent{kind: navCommitted, href: surfacePage})
-	*clock = start.Add(1200*time.Millisecond + pageLoadingWait - pageLoadTick)
-	if got := c.tick(); len(got) != 0 {
-		t.Fatalf("short of pageLoadingWait after the commit: %#v, want the documents left to load", got)
-	}
-	*clock = start.Add(1200*time.Millisecond + pageLoadingWait)
-	if got := c.tick(); len(got) != 2 {
-		t.Fatalf("pageLoadingWait after the commit: %#v, want both surfaces asked for again", got)
-	}
-}
-
-func TestASurfacesWordBeforeWebKitCommitsItsNavigationIsIgnored(t *testing.T) {
-	c, _ := framedOnClock()
-	c.surfaceNavigated("sessions", navEvent{kind: navStarted, href: surfacePage})
-	if got := c.pageLoaded("sessions", "panel"); len(got) != 0 {
-		t.Fatalf("the word of a document not yet committed: %#v, want it ignored", got)
-	}
-	c.surfaceNavigated("sessions", navEvent{kind: navCommitted, href: surfacePage})
-	if got := c.pageLoaded("sessions", "panel"); len(got) == 0 {
-		t.Fatal("the committed document saying it loaded gets nothing")
-	}
-}
-
-// surfaceShown is the sessions surface's page loaded, as WebKit and the page say.
-func surfaceShown(t *testing.T, c *controller) {
-	t.Helper()
-	c.surfaceNavigated("sessions", navEvent{kind: navCommitted, href: surfacePage})
-	c.surfaceNavigated("sessions", navEvent{kind: navFinished, href: surfacePage})
-	if got := c.pageLoaded("sessions", "panel"); len(got) == 0 {
-		t.Fatal("the sessions surface's page is not taken as loaded")
-	}
-}
-
-func TestASurfaceWhoseProcessGoesIsReloadedOnceAndThenTheWindowSaysSo(t *testing.T) {
-	c, clock := framedOnClock()
-	surfaceShown(t, c)
-	if got := c.surfaceNavigated("sessions", navEvent{kind: navProcessGone}); !reflect.DeepEqual(got, []effect{reloadSurface{Surface: "sessions"}}) {
-		t.Fatalf("the web content process gone under the shown surface: %#v, want it asked for again", got)
-	}
-	*clock = clock.Add(time.Second)
-	surfaceShown(t, c)
-	*clock = clock.Add(time.Second)
-	got := c.surfaceNavigated("sessions", navEvent{kind: navProcessGone})
-	if len(got) == 0 || got[0] != (destroySurfaces{}) || windowPage(got) != "Страница панели падает" {
-		t.Fatalf("a second loss 1 s after the reload loaded: %#v, want the frame down and the page saying the page keeps falling", got)
-	}
-}
-
-func TestASurfaceProcessLostLongAfterTheLastLossIsReloadedAgain(t *testing.T) {
-	c, clock := framedOnClock()
-	surfaceShown(t, c)
-	c.surfaceNavigated("sessions", navEvent{kind: navProcessGone})
-	surfaceShown(t, c)
-	*clock = clock.Add(31 * time.Second)
-	if got := c.surfaceNavigated("sessions", navEvent{kind: navProcessGone}); !reflect.DeepEqual(got, []effect{reloadSurface{Surface: "sessions"}}) {
-		t.Fatalf("a loss 31 s after the reloaded page loaded: %#v, want it asked for again", got)
-	}
-}
-
 func TestNoSurfaceIsWatchedWithoutAFrame(t *testing.T) {
 	c := started()
 	onClock(c)
-	if got := c.surfaceNavigated("sessions", navEvent{kind: navProcessGone}); len(got) != 0 {
-		t.Fatalf("a navigation event with no frame: %#v", got)
+	if got := c.pageLoaded("sessions", pagePanel); len(got) != 0 {
+		t.Fatalf("a page load word with no frame: %#v", got)
 	}
 	if got := c.tick(); len(got) != 0 {
 		t.Fatalf("a tick with no frame: %#v", got)
@@ -363,14 +246,208 @@ func TestTheWindowsOwnPageTakesTheSurfacesDown(t *testing.T) {
 	}
 }
 
-func TestOpeningASessionFromASideSurfaceGoesToTheBoardAndFocusesIt(t *testing.T) {
-	got := loadedFrame().open("session", "", "abc12345")
+// A session opens in the window's own sheet over the board, from any surface
+// and from the board too: the board page draws no session sheet in the window.
+func TestOpeningASessionOpensTheNativeSheetOverTheBoard(t *testing.T) {
+	c := loadedFrame()
+	c.theme("dark")
+	got := c.open("session", "", "abc12345")
+	want := []effect{openSheet{Short: "abc12345", URL: "http://127.0.0.1:7777/?fleet=work", Theme: "dark", Gen: 1}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("effects = %#v", got)
+	}
+	// The same session again keeps its terminal and takes the keys back.
+	if got := c.open("session", "", "abc12345"); !reflect.DeepEqual(got, []effect{focusSurface{Surface: sheetSurface}}) {
+		t.Fatalf("the same session again: %#v", got)
+	}
+	// Another session replaces it, under a name of its own.
+	if got := c.open("session", "", "def67890"); len(got) != 1 || got[0].(openSheet).Gen != 2 || got[0].(openSheet).Short != "def67890" {
+		t.Fatalf("another session: %#v", got)
+	}
+	if got := c.open("session", "", ""); len(got) != 0 {
+		t.Fatalf("no session: %#v, want nothing", got)
+	}
+	if got := started().open("session", "", "abc12345"); len(got) != 0 {
+		t.Fatalf("with the frame down: %#v, want nothing", got)
+	}
+}
+
+// A card, a document or a domain opens in the board, and the session sheet
+// over it goes first; with no sheet open there is nothing to close.
+func TestOpeningACardClosesTheSessionSheet(t *testing.T) {
+	c := loadedFrame()
+	c.open("session", "", "abc12345")
+	got := c.open("card", "/b/active/T-1.md", "")
 	want := []effect{
-		sendTo{Surface: "board", Message: map[string]any{"type": "open", "kind": "session", "short": "abc12345"}},
+		closeSheet{},
+		sendTo{Surface: "board", Message: map[string]any{"type": "open", "kind": "card", "path": "/b/active/T-1.md"}},
 		focusSurface{Surface: "board"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("effects = %#v", got)
+	}
+	if got := c.open("doc", "/d/x.md", ""); len(got) != 2 {
+		t.Fatalf("with no sheet open: %#v, want the open and the focus only", got)
+	}
+}
+
+// The sheet's ✕, and the board opening a sheet of its own, close it and give
+// the board the keys; once closed, there is nothing more to close.
+func TestTheSheetsCloseAndTheBoardsOwnSheetCloseIt(t *testing.T) {
+	c := loadedFrame()
+	if got := c.sheetClosed(); len(got) != 0 {
+		t.Fatalf("no sheet open: %#v, want nothing", got)
+	}
+	c.open("session", "", "abc12345")
+	if got, want := c.sheetClosed(), []effect{closeSheet{}, focusSurface{Surface: "board"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("effects = %#v", got)
+	}
+	if got := c.sheetClosed(); len(got) != 0 {
+		t.Fatalf("closed twice: %#v, want nothing", got)
+	}
+	// Closed, the same session opens anew.
+	if got := c.open("session", "", "abc12345"); len(got) != 1 {
+		t.Fatalf("reopened: %#v", got)
+	}
+}
+
+// The sheet is the window's: a reload of the board's page keeps it, and the
+// theme reaches its terminal; a switch of fleet takes it down with the frame.
+func TestTheSheetOutlivesABoardReloadAndNotAFleetSwitch(t *testing.T) {
+	c := loadedFrame()
+	c.open("session", "", "abc12345")
+	for _, e := range c.layout(1, "panel", "work") {
+		if _, ok := e.(closeSheet); ok {
+			t.Fatalf("the board's page reloaded closed the sheet: %#v", e)
+		}
+	}
+	if got := c.theme("light"); !reflect.DeepEqual(got[len(got)-1], sendTo{Surface: sheetSurface, Message: map[string]any{"type": "theme", "choice": "light"}}) {
+		t.Fatalf("theme effects = %#v, want the sheet told last", got)
+	}
+	if got := c.switchFleet("home"); !reflect.DeepEqual(got[0], destroySurfaces{}) {
+		t.Fatalf("switch = %#v", got)
+	}
+	if c.sheet != "" {
+		t.Fatalf("after a fleet switch the sheet is still %q", c.sheet)
+	}
+	for _, e := range c.theme("dark") {
+		if s, ok := e.(sendTo); ok && s.Surface == sheetSurface {
+			t.Fatalf("a closed sheet was told the theme: %#v", e)
+		}
+	}
+}
+
+// The sheet has no page: a page's word under its name is nobody's.
+func TestTheSheetsNameIsNoPagesSurface(t *testing.T) {
+	c := loadedFrame()
+	if _, ok := c.current(surfaceName(sheetSurface, c.generation)); ok {
+		t.Fatal("the sheet's name was taken as a surface shown now")
+	}
+	if got := c.pageLoadedFrom(surfaceName(sheetSurface, c.generation), "panel"); len(got) != 0 {
+		t.Fatalf("effects = %#v, want none", got)
+	}
+}
+
+// A card's docked terminal: made natively on the board page's word, laid over
+// the box the page keeps for it and attached while the page says so, and taken
+// down when the page says the place is gone.
+func TestTheDockFollowsTheBoardPagesWord(t *testing.T) {
+	c := loadedFrame()
+	c.theme("dark")
+	box := rect{X: 420, Y: 360, W: 600, H: 280}
+	got := c.dockTerminal(&dockReport{Short: "ab12cd34", Rect: box, Attached: true})
+	want := []effect{
+		openDock{Short: "ab12cd34", URL: "http://127.0.0.1:7777/?fleet=work", Theme: "dark", Gen: 1},
+		placeDock{Rect: box, Attached: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("first report: %#v", got)
+	}
+	// The box moved: laid over it again, the same terminal.
+	moved := rect{X: 700, Y: 120, W: 380, H: 500}
+	if got := c.dockTerminal(&dockReport{Short: "ab12cd34", Rect: moved, Attached: true}); !reflect.DeepEqual(got, []effect{placeDock{Rect: moved, Attached: true}}) {
+		t.Fatalf("moved: %#v", got)
+	}
+	// Folded, or not to be attached, or with no box: let go and hidden.
+	for _, r := range []dockReport{
+		{Short: "ab12cd34", Rect: moved, Attached: true, Folded: true},
+		{Short: "ab12cd34", Rect: moved},
+		{Short: "ab12cd34", Rect: rect{X: 700, Y: 120}, Attached: true},
+	} {
+		if got := c.dockTerminal(&r); !reflect.DeepEqual(got, []effect{placeDock{Rect: r.Rect, Attached: false}}) {
+			t.Fatalf("%+v: %#v, want it let go", r, got)
+		}
+	}
+	// Another session's place: a new dock of its own generation.
+	if got := c.dockTerminal(&dockReport{Short: "codex:ef56", Rect: box, Attached: true}); len(got) != 2 || got[0].(openDock).Gen != 2 {
+		t.Fatalf("another session: %#v", got)
+	}
+	if got := c.dockTerminal(nil); !reflect.DeepEqual(got, []effect{closeDock{}}) {
+		t.Fatalf("gone: %#v", got)
+	}
+	if got := c.dockTerminal(nil); len(got) != 0 {
+		t.Fatalf("gone twice: %#v, want nothing", got)
+	}
+	if got := started().dockTerminal(&dockReport{Short: "ab12cd34", Rect: box, Attached: true}); len(got) != 0 {
+		t.Fatalf("with the frame down: %#v, want nothing", got)
+	}
+}
+
+// The dock's terminal attached: the board's page is told, for its place; a
+// word from a dock taken down is nobody's.
+func TestTheDockSaysItAttachedToTheBoard(t *testing.T) {
+	c := loadedFrame()
+	if got := c.dockAttached("ab12cd34"); len(got) != 0 {
+		t.Fatalf("no dock: %#v, want nothing", got)
+	}
+	c.dockTerminal(&dockReport{Short: "ab12cd34", Rect: rect{W: 10, H: 10}, Attached: true})
+	want := []effect{sendTo{Surface: "board", Message: map[string]any{"type": "dockAttached", "short": "ab12cd34"}}}
+	if got := c.dockAttached("ab12cd34"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("effects = %#v", got)
+	}
+	if got := c.dockAttached("other"); len(got) != 0 {
+		t.Fatalf("another session's word: %#v, want nothing", got)
+	}
+}
+
+// The dock is the board page's: the page loaded again or reloading takes it
+// down, a fleet switch takes it down with the frame, and the theme reaches it
+// while it is there.
+func TestTheDockGoesWithTheBoardsPage(t *testing.T) {
+	c := loadedFrame()
+	report := &dockReport{Short: "ab12cd34", Rect: rect{W: 10, H: 10}, Attached: true}
+	c.dockTerminal(report)
+	if got := c.theme("light"); !reflect.DeepEqual(got[len(got)-1], sendTo{Surface: dockSurface, Message: map[string]any{"type": "theme", "choice": "light"}}) {
+		t.Fatalf("theme effects = %#v, want the dock told last", got)
+	}
+	if got := c.layout(1, "panel", "work"); len(got) == 0 || !reflect.DeepEqual(got[0], closeDock{}) {
+		t.Fatalf("the page loaded again: %#v, want the dock closed first", got)
+	}
+	c.dockTerminal(report)
+	if got := c.reloadSurfaces(); len(got) == 0 || !reflect.DeepEqual(got[0], closeDock{}) {
+		t.Fatalf("the page reloading: %#v, want the dock closed first", got)
+	}
+	c.dockTerminal(report)
+	c.switchFleet("home")
+	if c.dock != "" {
+		t.Fatalf("after a fleet switch the dock is still %q", c.dock)
+	}
+	for _, e := range c.theme("dark") {
+		if s, ok := e.(sendTo); ok && s.Surface == dockSurface {
+			t.Fatalf("a closed dock was told the theme: %#v", e)
+		}
+	}
+}
+
+// The dock has no page: a page's word under its name is nobody's.
+func TestTheDocksNameIsNoPagesSurface(t *testing.T) {
+	c := loadedFrame()
+	name := surfaceName(dockSurface, 1)
+	if kind, gen, ok := parseSurfaceName(name); !ok || kind != dockSurface || gen != 1 {
+		t.Fatalf("parseSurfaceName(%q) = %q %d %v", name, kind, gen, ok)
+	}
+	if _, ok := c.current(name); ok {
+		t.Fatal("the dock's name was taken as a surface shown now")
 	}
 }
 
@@ -407,7 +484,7 @@ func TestSwitchingFleetNavigatesTheBoardAndDropsTheSurfaces(t *testing.T) {
 }
 
 func TestASurfaceLinkElsewhereOnThePanelOpensInTheBoard(t *testing.T) {
-	allow, got := loadedFrame().navigate("http://127.0.0.1:7777/setup.html", true)
+	allow, got := loadedFrame().navigate("http://127.0.0.1:7777/setup.html")
 	want := []effect{destroySurfaces{}, navigateBoard{URL: "http://127.0.0.1:7777/setup.html"}}
 	if allow || !reflect.DeepEqual(got, want) {
 		t.Fatalf("allow = %v, effects = %#v", allow, got)
@@ -415,14 +492,14 @@ func TestASurfaceLinkElsewhereOnThePanelOpensInTheBoard(t *testing.T) {
 }
 
 func TestASurfaceLinkToAnotherSiteOpensInTheBrowser(t *testing.T) {
-	allow, got := loadedFrame().navigate("https://github.com/kroticw/fleetdeck/pull/1", true)
+	allow, got := loadedFrame().navigate("https://github.com/kroticw/fleetdeck/pull/1")
 	if allow || !reflect.DeepEqual(got, []effect{openExternal{URL: "https://github.com/kroticw/fleetdeck/pull/1"}}) {
 		t.Fatalf("allow = %v, effects = %#v", allow, got)
 	}
 }
 
 func TestASurfaceLoadingItsOwnPageIsLetThrough(t *testing.T) {
-	allow, got := loadedFrame().navigate("http://127.0.0.1:7777/?fleet=work", true)
+	allow, got := loadedFrame().navigate("http://127.0.0.1:7777/?fleet=work")
 	if !allow || len(got) != 0 {
 		t.Fatalf("allow = %v, effects = %#v", allow, got)
 	}
@@ -591,14 +668,17 @@ func TestTheToolbarIsHiddenInFullScreenAndShownAgainOutOfIt(t *testing.T) {
 	}
 }
 
-func TestFullScreenTellsTheOrchestratorSurfaceToDropTheButtonsRoom(t *testing.T) {
+// The native orchestrator panel does not read the window's full screen word,
+// so nothing is sent to it.
+func TestFullScreenLaysTheFrameOutAndSendsNothingToThePanels(t *testing.T) {
 	got := loadedFrame().resized(1440, 900, true)
 	if got[0] != (applyGeometry{G: layoutFor(1440, 900, panelWidths{Orchestrator: 368, Sessions: 348})}) {
 		t.Fatalf("the frame is not laid out for the new size: %#v", got[0])
 	}
-	last := got[len(got)-1]
-	if !reflect.DeepEqual(last, sendTo{Surface: "orchestrator", Message: map[string]any{"type": "fullscreen", "on": true}}) {
-		t.Fatalf("effects = %#v", got)
+	for _, e := range got {
+		if _, ok := e.(sendTo); ok {
+			t.Fatalf("a panel is sent %#v, want nothing", e)
+		}
 	}
 }
 
@@ -606,16 +686,6 @@ func TestTheCapsuleModelIsDrawnAsTheBoardGaveIt(t *testing.T) {
 	model := []byte(`{"version":1}`)
 	if got := loadedFrame().capsules(model); !reflect.DeepEqual(got, []effect{setCapsules{Model: model}}) {
 		t.Fatalf("effects = %#v", got)
-	}
-}
-
-// The window's policy is for the surface's page itself: a frame the page
-// embeds navigates as the page's content does, and is not sent to the board or
-// the browser.
-func TestAFrameInsideASurfacesPageIsNotTheWindowsToSend(t *testing.T) {
-	allow, got := loadedFrame().navigate("https://github.com/kroticw/fleetdeck/pull/1", false)
-	if !allow || len(got) != 0 {
-		t.Fatalf("a navigation of an embedded frame: allow = %v, effects = %#v; want it left to the page", allow, got)
 	}
 }
 

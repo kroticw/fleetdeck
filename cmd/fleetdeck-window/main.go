@@ -333,8 +333,8 @@ func main() {
 				} else {
 					log.Printf("fleetdeck-window: the notice about the panel at %s is taken down: %s", *url, describeEvent(e))
 				}
-				// Every web view: the orchestrator's surface marks the build too.
-				glass.view().Eval("window." + noticeRepaintFunction + " && window." + noticeRepaintFunction + "()")
+				// The board's page repaints the notice (noticeScript).
+				glass.w.Eval("window." + noticeRepaintFunction + " && window." + noticeRepaintFunction + "()")
 			}
 			show(scr.on(e))
 		})
@@ -425,7 +425,7 @@ func main() {
 	// After the bindings, so the script finds them; before the first
 	// navigation, so it runs in the first page too. The host object tells the
 	// board's page it is the board of the glass window (web/js/host.js).
-	w.Init(hostScript("board", glass.mode, nil))
+	w.Init(hostScript(glass.mode))
 	// Every page the board shows tells the window the empty band at its top,
 	// which the window is dragged by (web/js/topband.js).
 	w.Init(topBandScript())
@@ -472,7 +472,7 @@ func main() {
 			source:   how.Source,
 			running:  how.Running,
 			markPath: markPath,
-			tell:     func(r report) { tell(glass.view(), r) },
+			tell:     glass.tellUpdate,
 			now:      time.Now,
 		}
 		watching.Store(watch)
@@ -511,14 +511,14 @@ func main() {
 			defer updating.Store(false)
 			how := updateWayOf()
 			if how.Refusal != "" {
-				tell(glass.view(), refusalProgress(how.Refusal))
+				glass.tellUpdate(refusalProgress(how.Refusal))
 				return
 			}
 			source := how.Source
 			if watch := watchOf(); watch != nil {
 				source = watch.heard(source)
 			}
-			runUpdate(glass.view(), *url, canonical, source, kept)
+			runUpdate(glass.w, glass.tellUpdate, *url, canonical, source, kept)
 		}()
 	}
 	if err := w.Bind(updateBindingName, update); err != nil {
@@ -536,18 +536,18 @@ func main() {
 			defer panics.in("in the goroutine checking for an update").guard()
 			defer checking.Store(false)
 			if how := updateWayOf(); how.Refusal != "" {
-				tell(glass.view(), refusalProgress(how.Refusal))
+				glass.tellUpdate(refusalProgress(how.Refusal))
 				return
 			}
 			watch := watchOf()
 			if watch == nil {
-				tell(glass.view(), report{Step: "check-failed", Reason: reasonOther, Detail: "there is no home directory to keep the answer in"})
+				glass.tellUpdate(report{Step: "check-failed", Reason: reasonOther, Detail: "there is no home directory to keep the answer in"})
 				return
 			}
 			watch.checkNow(context.Background())
 		}()
 	})
-	// The update button lives in the orchestrator's surface.
+	// The update button lives in the orchestrator's panel.
 	glass.share(knownBindingName, func() (any, error) { return known(), nil })
 	glass.share(updateBindingName, func() (any, error) {
 		update()
@@ -633,18 +633,12 @@ func updateLockPath(canonical string) string {
 	return path
 }
 
-// tell hands one report to the page, from whatever goroutine is holding it.
-func tell(w WebView, r report) {
-	w.Dispatch(func() { w.Eval(reportScript(r)) })
-}
-
 // runUpdate is one press of the update button: supervisor.Update over
-// whichever source this build has, with each step handed to the page, and the
-// window quitting once the new one has taken over.
-func runUpdate(w WebView, url, canonical string, source supervisor.Source, kept *keeperRun) {
-	say := func(p supervisor.Progress) {
-		w.Dispatch(func() { w.Eval(progressScript(p, "")) })
-	}
+// whichever source this build has, with each step handed to tell (the board's
+// page and the orchestrator's panel, glassWindow.tellUpdate), and the window
+// quitting once the new one has taken over.
+func runUpdate(w WebView, tell func(report), url, canonical string, source supervisor.Source, kept *keeperRun) {
+	say := func(p supervisor.Progress) { tell(progressReport(p, "")) }
 	// The lock lives beside whatever this build updates from: a source tree
 	// for a build that has one, and otherwise the installed app itself, so
 	// that two windows of the same installed app cannot update it at once.
@@ -654,7 +648,7 @@ func runUpdate(w WebView, url, canonical string, source supervisor.Source, kept 
 	}
 	lockPath, err := supervisor.LockPath(lockRoot)
 	if err != nil {
-		tell(w, resultProgress(err))
+		tell(resultProgress(err))
 		return
 	}
 	var last string
@@ -674,7 +668,7 @@ func runUpdate(w WebView, url, canonical string, source supervisor.Source, kept 
 	}
 	if err := u.Run(context.Background()); err != nil {
 		log.Printf("fleetdeck-window: update: %v", err)
-		tell(w, resultProgress(err))
+		tell(resultProgress(err))
 		return
 	}
 	if last == "done" {

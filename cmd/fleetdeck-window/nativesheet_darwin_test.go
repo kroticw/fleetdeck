@@ -1,0 +1,70 @@
+package main
+
+// The native session sheet is run once, on the main thread, inside
+// probeSurfacesForTest (surface_darwin.go); the tests below only read what it
+// found.
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+type sheetState struct {
+	Title    string `json:"title"`
+	Mark     string `json:"mark"`
+	State    string `json:"state"`
+	Meta     string `json:"meta"`
+	Cards    string `json:"cards"`
+	Terminal bool   `json:"terminal"`
+	InWindow bool   `json:"inWindow"`
+	Focused  bool   `json:"focused"`
+}
+
+func sheetStep(t *testing.T, step string) sheetState {
+	t.Helper()
+	text := surfaceResult.sheet.states[step]
+	var s sheetState
+	if err := json.Unmarshal([]byte(text), &s); err != nil {
+		t.Fatalf("%s: %v in %q", step, err, text)
+	}
+	return s
+}
+
+// Before the stream says anything the sheet names its session by its short
+// id; once listed, by its name, with the panel's verdict and its folder.
+func TestTheSessionSheetsHeadNamesItsSession(t *testing.T) {
+	if s := sheetStep(t, "made"); s.Title != "ab12cd34" || s.Mark != "AB" || s.Terminal {
+		t.Errorf("made: %+v, want the short id and no terminal before an address", s)
+	}
+	if s := sheetStep(t, "listed"); s.Title != "fix the sheet" || s.State != "waiting" || s.Meta != "opus · ~/src/x" {
+		t.Errorf("listed: %+v", s)
+	}
+	if s := sheetStep(t, "unlisted"); s.Title != "ab12cd34" || s.State != "working" {
+		t.Errorf("no longer listed: %+v, want the short id", s)
+	}
+}
+
+// The terminal is in the sheet once it is laid out, and has the keys the
+// window gave the sheet when it opened.
+func TestTheSessionSheetsTerminalTakesTheKeysOnOpen(t *testing.T) {
+	if s := sheetStep(t, "listed"); !s.Terminal || s.Cards != "loading" {
+		t.Errorf("listed: %+v, want a terminal and the cards row reading", s)
+	}
+	if s := sheetStep(t, "laid out"); !s.InWindow || !s.Focused {
+		t.Errorf("laid out: %+v, want its terminal in the window with the keys (%s)", s, surfaceResult.sheet.states["laid out"])
+	}
+}
+
+// A sheet taken down leaves no sheet and no terminal behind, whatever was
+// done to it first.
+func TestTheSessionSheetLeavesNothingBehind(t *testing.T) {
+	r := surfaceResult.sheet
+	for step, left := range r.leftBy {
+		if left != 0 {
+			t.Errorf("a sheet %s and taken down left %d alive", step, left)
+		}
+	}
+	if r.left != 0 || r.terminalsLeft != 0 {
+		t.Errorf("after the churn: %d sheets and %d terminals alive, want none", r.left, r.terminalsLeft)
+	}
+}

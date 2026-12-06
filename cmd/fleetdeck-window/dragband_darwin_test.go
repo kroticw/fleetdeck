@@ -143,6 +143,59 @@ func TestTheWindowIsDraggedByTheBandAnOpenSheetLeaves(t *testing.T) {
 	}
 }
 
+// The session sheet is native now, over the board and under everything the
+// window is moved and worked by: the scrim dims the board around it and takes
+// the board's presses, never the band's, a panel's or a capsule's.
+func TestTheNativeSessionSheetLiesOverTheBoardAndUnderTheBand(t *testing.T) {
+	r := bandResult
+	o := r.sheetOrder
+	if o[0] >= o[1] || o[1] >= o[2] || o[2] >= o[3] || o[3] >= o[4] || o[4] >= o[5] {
+		t.Errorf("root order board, scrim, sheet, band, panel, capsules = %v, want rising", o)
+	}
+	if r.sheetFrame != frameGeometry.Sheet {
+		t.Errorf("the sheet lies at %+v, want %+v", r.sheetFrame, frameGeometry.Sheet)
+	}
+	if !r.sheetBand {
+		t.Error("with the sheet open a press in the band does not land on the band")
+	}
+	if !r.sheetCapsule || !r.sheetPanel {
+		t.Errorf("with the sheet open a capsule takes its press: %v, a panel its own: %v", r.sheetCapsule, r.sheetPanel)
+	}
+	if !r.sheetItself {
+		t.Error("a press on the sheet does not reach what is in it")
+	}
+	if !r.sheetScrimTakesTheBoard {
+		t.Error("a press on the dimmed board beside the sheet is not the scrim's")
+	}
+	if !r.boardBackAfterTheSheet {
+		t.Error("the sheet closed, a press there does not reach the board")
+	}
+}
+
+// A card's docked terminal is native, over the board's card sheet that keeps
+// its box: above the board, so a press on it never reaches the page (nor
+// counts as outside the card), and below the session sheet's scrim and the
+// band the window is dragged by.
+func TestTheDockedTerminalLiesOverTheBoardAndUnderTheBand(t *testing.T) {
+	r := bandResult
+	o := r.dockOrder
+	if o[0] >= o[1] || o[1] >= o[2] || o[2] >= o[3] {
+		t.Errorf("root order board, dock, scrim, band = %v, want rising", o)
+	}
+	if want := (rect{X: frameGeometry.Orchestrator.X + frameGeometry.Orchestrator.W + 100, Y: 10, W: 300, H: 200}); r.dockFrame != want {
+		t.Errorf("the dock lies at %+v, want %+v, the page's box as it is", r.dockFrame, want)
+	}
+	if !r.dockItself {
+		t.Error("a press on the docked terminal does not reach it")
+	}
+	if !r.dockBand {
+		t.Error("a press in the band over the dock does not land on the band")
+	}
+	if !r.boardBackAfterDock {
+		t.Error("the dock hidden, a press there does not reach the board")
+	}
+}
+
 // The redesign (T-226): the panels are under the bar, so the band runs across
 // the bar over their tops too -- the window drags by the whole bar.
 func TestTheBandRunsAcrossTheBarOverThePanels(t *testing.T) {

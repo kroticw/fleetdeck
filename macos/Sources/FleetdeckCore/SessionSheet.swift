@@ -1,0 +1,267 @@
+import Foundation
+
+// What the native session sheet decides before it draws anything: a port of
+// the rules in web/js/session.js (its head and the cards it worked on) and
+// web/js/requests.js (what a Codex session waits on). The view is
+// FleetdeckWindowKit/NativeSessionSheet.swift.
+
+// --- the head ------------------------------------------------------------------------
+
+/// metaLine is the line under a session's name: its model and its folder, the
+/// home directory written as ~ (metaLine in web/js/orchestrator.js).
+public func metaLine(model: String?, cwd: String?) -> String {
+    let folder = (cwd ?? "").replacing(#/^/(Users|home)/[^/]+/#, with: "~", maxReplacements: 1)
+    return [model ?? "", folder].filter { !$0.isEmpty }.joined(separator: " · ")
+}
+
+/// The sheet's head for one session, as the snapshot has it: its mark, what it
+/// is called, whether it waits, works or idles, its model and folder, its cost
+/// and how full its context is. A session the snapshot does not list yet is
+/// named by its short id, never by nothing.
+public struct SessionHead: Equatable, Sendable {
+    public enum State: String, Sendable {
+        case waiting, idle, working
+
+        /// The key of its words: the panel's own verdict, never recomputed.
+        public var wordKey: String {
+            switch self {
+            case .waiting: "dock_state_waiting"
+            case .idle: "session_state_idle"
+            case .working: "dock_state_working"
+            }
+        }
+    }
+
+    public var mark: String
+    public var title: String
+    public var state: State
+    public var meta: String
+    public var cost: String
+    public var context: String
+
+    public static func of(_ snapshot: Snapshot?, short: String) -> SessionHead {
+        guard let s = snapshot?.sessions.first(where: { $0.short == short }) else {
+            return SessionHead(mark: fromShort(short), title: short, state: .working, meta: "", cost: "", context: "")
+        }
+        let state: State = s.isWaiting ? .waiting : s.state == "idle" ? .idle : .working
+        return SessionHead(mark: sessionMark(s), title: s.title, state: state, meta: metaLine(model: s.model, cwd: s.cwd),
+                           cost: costLabel(s) ?? "", context: contextReading(s.context).map { "\($0.percent)%" } ?? "")
+    }
+}
+
+// --- the cards it worked on -----------------------------------------------------------
+
+/// One card a session worked on (internal/board.SessionCard), oldest first.
+public struct SessionCard: Decodable, Equatable, Sendable {
+    public var path: String?
+    public var id: String?
+    public var title: String?
+    public var stage: String?
+    public var created: String?
+    public var archived: Bool
+
+    enum CodingKeys: String, CodingKey { case path, id, title, stage, created, archived }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        path = try c.decodeIfPresent(String.self, forKey: .path)
+        id = try c.decodeIfPresent(String.self, forKey: .id)
+        title = try c.decodeIfPresent(String.self, forKey: .title)
+        stage = try c.decodeIfPresent(String.self, forKey: .stage)
+        created = try c.decodeIfPresent(String.self, forKey: .created)
+        archived = try c.decodeIfPresent(Bool.self, forKey: .archived) ?? false
+    }
+
+    /// A card still on the board opens in the card sheet; an archived one is
+    /// text, since the card sheet reads the board.
+    public var openable: Bool { !archived }
+    public var label: String { [title, path].compactMap { $0 }.first { !$0.isEmpty } ?? "" }
+
+    /// What the pointer over it says: number and title, stage and day, and
+    /// that it is archived.
+    public func hint(_ strings: Strings) -> String {
+        [
+            [id, title].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " "),
+            [stage, created].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "),
+            archived ? strings["session_card_archived"] : "",
+        ].filter { !$0.isEmpty }.joined(separator: " — ")
+    }
+}
+
+/// Why an answer is not there: the server's own words, or why there was none.
+public struct Refusal: Error, Equatable, Sendable {
+    public var text: String
+    public init(_ text: String) { self.text = text }
+}
+
+/// The one row of cards above the terminal: always one line, whatever it says.
+public enum CardsRow: Equatable, Sendable {
+    case loading
+    case none
+    case failed(String)
+    case chain([SessionCard])
+}
+
+/// The history's bookkeeping. It is asked for when the session's cards in the
+/// snapshot change (a card taken, closed or archived always shows there
+/// first), and again with the next snapshot after a failure; of two answers
+/// only the latest request's is drawn.
+public struct CardsHistory: Sendable {
+    public private(set) var row: CardsRow = .loading
+    private var request = 0
+    private var lastKey: String?
+    private var failed = false
+
+    public init() {}
+
+    /// The cards of short the snapshot holds, with what can change about them.
+    public static func key(_ snapshot: Snapshot?, short: String) -> String {
+        let cards = (snapshot?.cards ?? []).filter { ($0.session ?? "").trimmingCharacters(in: .whitespaces) == short }
+        return cards.map { [$0.path ?? "", $0.stage ?? "", $0.title ?? ""].joined(separator: "\u{1F}") }
+            .joined(separator: "\u{1E}")
+    }
+
+    /// A snapshot came: the number of the request to make, or nil for none.
+    public mutating func snapshot(_ snapshot: Snapshot?, short: String) -> Int? {
+        let key = CardsHistory.key(snapshot, short: short)
+        if key == lastKey && !failed { return nil }
+        lastKey = key
+        request += 1
+        return request
+    }
+
+    /// The answer to request number. An answer to an older request is dropped.
+    public mutating func answered(_ number: Int, _ outcome: Result<[SessionCard], Refusal>) {
+        guard number == request else { return }
+        switch outcome {
+        case .success(let cards):
+            failed = false
+            row = cards.isEmpty ? .none : .chain(cards)
+        case .failure(let why):
+            failed = true
+            row = .failed(why.text)
+        }
+    }
+
+    /// Every answer still on its way is dropped: the sheet is going.
+    public mutating func cancel() { request += 1 }
+}
+
+// --- what a Codex session waits on -------------------------------------------------------
+
+/// One request a Codex session waits on (internal/server handleSessionRequests).
+public struct CodexRequest: Decodable, Equatable, Sendable {
+    public struct Question: Decodable, Equatable, Sendable {
+        public var id: String
+        public var header: String?
+        public var question: String?
+        public var options: [String]
+
+        enum CodingKeys: String, CodingKey { case id, header, question, options }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+            header = try c.decodeIfPresent(String.self, forKey: .header)
+            question = try c.decodeIfPresent(String.self, forKey: .question)
+            options = try c.decodeIfPresent([String].self, forKey: .options) ?? []
+        }
+    }
+
+    public var kind: String
+    public var token: String
+    public var method: String?
+    public var command: String?
+    public var cwd: String?
+    public var grantRoot: String?
+    public var reason: String?
+    public var questions: [Question]
+
+    enum CodingKeys: String, CodingKey { case kind, token, method, command, cwd, grantRoot, reason, questions }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? ""
+        token = try c.decodeIfPresent(String.self, forKey: .token) ?? ""
+        method = try c.decodeIfPresent(String.self, forKey: .method)
+        command = try c.decodeIfPresent(String.self, forKey: .command)
+        cwd = try c.decodeIfPresent(String.self, forKey: .cwd)
+        grantRoot = try c.decodeIfPresent(String.self, forKey: .grantRoot)
+        reason = try c.decodeIfPresent(String.self, forKey: .reason)
+        questions = try c.decodeIfPresent([Question].self, forKey: .questions) ?? []
+    }
+
+    /// The answers an approval offers, in order.
+    public static let decisions = ["accept", "decline", "cancel"]
+
+    /// How the sheet shows a request: an approval with its three answers,
+    /// questions each with its options, or words pointing to the terminal for
+    /// what the sheet cannot answer.
+    public enum Shape: Equatable, Sendable {
+        case approval(title: String, command: String?, details: [String])
+        case choose([Question])
+        case inTerminal([String])
+    }
+
+    public func shape(_ t: Strings) -> Shape {
+        switch kind {
+        case "command", "fileChange":
+            let details = [("request_cwd", cwd), ("request_grant_root", grantRoot), ("request_reason", reason)]
+                .compactMap { key, value in value.flatMap { $0.isEmpty ? nil : "\(t[key]): \($0)" } }
+            return .approval(title: t[kind == "command" ? "request_command" : "request_file_change"],
+                             command: command.flatMap { $0.isEmpty ? nil : $0 }, details: details)
+        case "userInput" where questions.allSatisfy({ !$0.options.isEmpty }):
+            return .choose(questions)
+        case "userInput":
+            // Free text the sheet does not take: answered where Codex asked it.
+            let asked = questions.map { "\($0.header.flatMap { $0.isEmpty ? nil : $0 } ?? t["request_question"]): \($0.question ?? "")" }
+            return .inTerminal(asked + [t["request_in_terminal"]])
+        default:
+            return .inTerminal(["\(t["request_in_terminal"]): \(method ?? "")"])
+        }
+    }
+}
+
+/// An answer to one request, as requests/respond takes it.
+public struct RequestAnswer: Encodable, Equatable, Sendable {
+    public var token: String
+    public var decision: String?
+    public var answers: [String: [String]]?
+
+    public init(token: String, decision: String) {
+        self.token = token
+        self.decision = decision
+    }
+
+    public init(token: String, answers: [String: [String]]) {
+        self.token = token
+        self.answers = answers
+    }
+}
+
+/// The options chosen for one request's questions: the answer goes once every
+/// question has one.
+public struct RequestChoices: Equatable, Sendable {
+    public private(set) var chosen: [String: String] = [:]
+
+    public init() {}
+
+    /// Chooses option for question id; the answer when that completes the request.
+    public mutating func choose(_ option: String, for id: String, in request: CodexRequest) -> RequestAnswer? {
+        chosen[id] = option
+        guard request.questions.allSatisfy({ chosen[$0.id] != nil }) else { return nil }
+        return RequestAnswer(token: request.token, answers: chosen.mapValues { [$0] })
+    }
+}
+
+/// When the requests are asked for again: while the session says it waits, or
+/// while some are shown (they can go without it waiting), at most every 3 s.
+public enum RequestPoll {
+    public static let every: TimeInterval = 3
+
+    public static func due(waits: Bool, shown: Bool, now: Date, last: Date?) -> Bool {
+        guard waits || shown else { return false }
+        guard let last else { return true }
+        return now.timeIntervalSince(last) >= every
+    }
+}

@@ -109,6 +109,45 @@ function observeWidth(el, fn) {
   return () => observer.disconnect();
 }
 
+// watchBox calls fn whenever el may have moved or changed size: a
+// ResizeObserver on it, the window resized, anything scrolled, a transition or
+// an animation ended. Where el is in the window is what a native terminal over
+// it follows (nativeTerminal, below).
+function watchBox(el, fn) {
+  const stops = [];
+  const Observer = globalThis.ResizeObserver;
+  if (typeof Observer === "function") {
+    const observer = new Observer(() => fn());
+    observer.observe(el);
+    stops.push(() => observer.disconnect());
+  }
+  const doc = globalThis.document;
+  for (const [target, name, capture] of [
+    [globalThis, "resize", false],
+    [doc, "scroll", true],
+    [doc, "transitionend", false],
+    [doc, "animationend", false],
+  ]) {
+    target?.addEventListener?.(name, fn, capture);
+    stops.push(() => target?.removeEventListener?.(name, fn, capture));
+  }
+  return () => stops.forEach((stop) => stop());
+}
+
+// nextFrame runs fn in the next animation frame, or soon where there are none.
+const nextFrame = (fn) => (globalThis.requestAnimationFrame ?? ((f) => setTimeout(f, 16)))(fn);
+
+// markDockAttached is the window's word that the native terminal of short's
+// place has attached (web/js/hostactions.js "dockAttached"): said on the place
+// as an xterm's ready says it, for the stand's report.
+export function markDockAttached(root, short) {
+  for (const place of root?.querySelectorAll?.(".card-dock") ?? []) {
+    if (place.dataset.native === "true" && place.dataset.short === short && place.dataset.open === "true") {
+      place.dataset.attached = "true";
+    }
+  }
+}
+
 /**
  * createCardDock mounts the place a card keeps its author's session in, in
  * host (the sheet's .card-dock), and keeps it until dispose.
@@ -127,6 +166,16 @@ function observeWidth(el, fn) {
  *   links, fontKey            handed to the terminal, as session.js does
  *   place, expand  a stand's forced choice and the session open; the place is
  *                  not remembered
+ *   nativeTerminal(report)   in the window: the terminal is the window's own,
+ *                  drawn natively over the place's terminal box, and no xterm
+ *                  is made. The place keeps the box and tells the window, at
+ *                  most once a frame and only when it changed,
+ *                  {short, rect: {x, y, w, h}, attached, folded} -- the box in
+ *                  the page's CSS px from the viewport's top left, whether the
+ *                  terminal should be attached -- and null once the place is
+ *                  gone.
+ *   watch(el, fn) -> stop    the terminal box moved or resized (watchBox)
+ *   frame(fn)      the next animation frame (requestAnimationFrame)
  *
  * Returns { show(author, snapshot), dispose() }. show is called on every redraw
  * of the sheet and for every tab picked; it attaches a terminal only when the
@@ -140,6 +189,9 @@ export function createCardDock(host, options) {
   const keyNames = options.storageKeys ?? DOCK_KEYS;
   const rect = options.rect ?? ((node) => node.getBoundingClientRect());
   const observe = options.observe ?? observeWidth;
+  const native = typeof options.nativeTerminal === "function" ? options.nativeTerminal : null;
+  const watch = options.watch ?? watchBox;
+  const frame = options.frame ?? nextFrame;
   const prefs = readDockPrefs(storage, keyNames);
 
   let chosen = options.place === "right" || options.place === "bottom" ? options.place : prefs.place;
@@ -154,6 +206,10 @@ export function createCardDock(host, options) {
   let resuming = false;
   let resumeError = "";
   let streamError = "";
+  let disposed = false;
+  // The last report the window was given, as JSON: none ("null") at first.
+  let told = "null";
+  let telling = false;
 
   // The frame, built once.
   const handle = el("div", "card-dock-handle");
@@ -205,6 +261,7 @@ export function createCardDock(host, options) {
   const orchestratorButton = button("btn btn-sm btn-primary card-dock-orchestrator", t("dock_to_orchestrator"));
   body.append(errorLine, term, stoppedNote, goneNote, orchestratorButton);
   host.replaceChildren(handle, body);
+  if (native) host.dataset.native = "true";
 
   const place = () => effectiveDock(chosen, width);
 
@@ -214,9 +271,43 @@ export function createCardDock(host, options) {
     attached = "";
     streamError = "";
     host.dataset.attached = "false";
+    tellSoon();
   };
 
+  // The window's native terminal: where the box is and whether it should be
+  // attached, or null with no place left.
+  function nativeReport() {
+    if (!author || disposed) return null;
+    const r = rect(term);
+    return {
+      short: author.short,
+      rect: { x: r.left, y: r.top, w: r.width, h: r.height },
+      attached: attached !== "",
+      folded: !open,
+    };
+  }
+
+  function tell(report) {
+    const text = JSON.stringify(report);
+    if (text === told) return;
+    told = text;
+    native(report);
+  }
+
+  function tellSoon() {
+    if (!native || telling) return;
+    telling = true;
+    frame(() => {
+      telling = false;
+      if (!disposed) tell(nativeReport());
+    });
+  }
+
   const attach = (short) => {
+    attached = short;
+    // In the window the terminal is native: the box is kept, and the window
+    // told (tellSoon) to attach one over it.
+    if (native) return;
     live = terminal(term, short, {
       links: options.links ?? null,
       fontKey: options.fontKey ?? FONT_KEYS.screen,
@@ -237,7 +328,6 @@ export function createCardDock(host, options) {
         },
       },
     });
-    attached = short;
     live.open();
   };
 
@@ -303,6 +393,7 @@ export function createCardDock(host, options) {
     } else {
       stopTerminal();
     }
+    tellSoon();
   }
 
   openClose.addEventListener("click", () => {
@@ -352,6 +443,7 @@ export function createCardDock(host, options) {
         : ((box.bottom - event.clientY) / box.height) * 100;
     sizes[where] = Math.round(clampDockSize(where, pct));
     stage.style?.setProperty?.("--card-dock-size", `${sizes[where]}%`);
+    tellSoon();
   };
   const onMove = (event) => {
     if (dragging) sizeAt(event);
@@ -376,6 +468,7 @@ export function createCardDock(host, options) {
     width = w;
     if (author) paint();
   });
+  const unwatch = native ? watch(term, tellSoon) : () => {};
 
   return {
     show(next, snap) {
@@ -386,6 +479,9 @@ export function createCardDock(host, options) {
     },
     dispose() {
       stopTerminal();
+      disposed = true;
+      unwatch();
+      if (native) tell(null);
       unobserve();
       document.removeEventListener("pointermove", onMove);
       document.removeEventListener("pointerup", onUp);

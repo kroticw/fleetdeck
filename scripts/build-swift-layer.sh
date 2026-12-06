@@ -32,13 +32,25 @@ arches=$2
 work=$(mktemp -d "${TMPDIR:-/tmp}/swift-layer.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
+# SwiftTerm declares an older system than the layer does, so its objects ask
+# for Swift's back-deployment libraries; they are merged in here, from the
+# toolchain that built them, so the go linker needs no path into Xcode.
+compat="$(dirname "$(dirname "$(xcrun --find swiftc)")")/lib/swift/macosx"
+
 slices=
 for arch in $arches; do
-	swift build --package-path macos -c release --product FleetdeckWindowKit --arch "$arch"
-	lib="$(swift build --package-path macos -c release --arch "$arch" --show-bin-path)/libFleetdeckWindowKit.a"
+	# A build directory per architecture: in one, each architecture's build
+	# undid the other's, and SwiftTerm was compiled afresh on every make.
+	scratch="macos/.build/layer-$arch"
+	swift build --package-path macos --scratch-path "$scratch" -c release --product FleetdeckWindowKit --arch "$arch"
+	lib="$(swift build --package-path macos --scratch-path "$scratch" -c release --arch "$arch" --show-bin-path)/libFleetdeckWindowKit.a"
 	mkdir "$work/$arch"
 	(cd "$work/$arch" && ar -x "$lib")
-	xcrun ld -r -arch "$arch" -o "$work/$arch.o" "$work/$arch"/*.o
+	# Every back-deployment library the toolchain has: which ones the objects
+	# ask for depends on the Xcode (26.6 also wants Concurrency), and ld -r
+	# takes from an archive only what something refers to.
+	# shellcheck disable=SC2086 # the glob is meant to expand
+	xcrun ld -r -arch "$arch" -o "$work/$arch.o" "$work/$arch"/*.o "$compat"/libswiftCompatibility*.a
 	xcrun libtool -static -o "$work/$arch.a" "$work/$arch.o"
 	if otool -l "$work/$arch.a" | grep -q 'segname __LLVM'; then
 		echo "build-swift-layer: the $arch library still carries an __LLVM segment, which go refuses to link" >&2

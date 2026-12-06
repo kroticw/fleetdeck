@@ -121,6 +121,14 @@ struct StandProbe {
         return out
     }
 
+    /// The panel's fit alone, laid out now, under surface's name.
+    func fit(surface: String) -> StandOverflow {
+        ground.layoutSubtreeIfNeeded()
+        var report = overflow(descendants(host))
+        report.surface = surface
+        return report
+    }
+
     /// Every view the list lies in that is drawn, the ground first as the
     /// page's body; and any layer SwiftUI paints across the whole panel, as a
     /// ground of its own. A hidden view paints nothing: AppKit keeps the scroll

@@ -204,23 +204,25 @@ func TestADimmedDisabledCapsuleIsNoProblem(t *testing.T) {
 	}
 }
 
-func TestTheIslandsHeadCapsulesHaveToBeReported(t *testing.T) {
-	o := goodOrchestratorControls("glass")
-	o.Controls = []control{goodCapsule("fold", "glass")}
-	problems := controlsCheck(controlsLog(t, "glass", o, goodBoardControls("glass")), nil)
-	wantProblem(t, problems, "editPencil")
-	// The fleet's menu is the window's bar's now, a system menu (T-226).
-	for _, p := range problems {
-		if strings.Contains(p, "fleetButton") {
-			t.Fatalf("problem %q: the page has no fleet button to report", p)
-		}
+// The orchestrator's panel is native: its controls are AppKit's, and it sends
+// no controls report, which is no problem; the board's page still has to.
+func TestTheNativeOrchestratorPanelIsNotAskedForItsControls(t *testing.T) {
+	if got := controlsCheck(controlsLog(t, "glass", goodBoardControls("glass")), bothOpen); len(got) != 0 {
+		t.Fatalf("problems %q, want none", got)
+	}
+	if got := controlsCheck(controlsLog(t, "glass", goodBoardControls("glass")), []string{"check-latest"}); len(got) != 0 {
+		t.Fatalf("problems %q, want none: the update panel is updatecontrol.go's", got)
 	}
 }
 
-func TestNoControlsReportIsAProblem(t *testing.T) {
+func TestNoControlsReportFromTheBoardIsAProblem(t *testing.T) {
 	problems := controlsCheck(controlsLog(t, "glass"), nil)
-	wantProblem(t, problems, "orchestrator", "no controls report")
 	wantProblem(t, problems, "board", "no controls report")
+	for _, p := range problems {
+		if strings.Contains(p, "orchestrator") {
+			t.Fatalf("problem %q: the orchestrator's panel is native and sends none", p)
+		}
+	}
 }
 
 // The page draws for the material the window sent it; one drawing for another

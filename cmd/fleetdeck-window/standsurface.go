@@ -36,6 +36,12 @@ var reportSubjects = map[string]string{
 	"topband":      "top band",
 	"cardSheet":    "card sheet",
 	"update":       "update control",
+	// The native session sheet's word on itself (NativeSessionSheet.swift):
+	// scripts/ci-window-stand.sh waits for it with FLEETDECK_STAND_OPEN=session.
+	"sessionSheet": "session sheet",
+	// The native terminal over a card's docked session (NativeDock.swift):
+	// scripts/standcheck holds its frame to the box the card sheet keeps.
+	"dockTerminal": "dock terminal",
 }
 
 // reportSubject is what a page's report is of: each kind is a log line of its

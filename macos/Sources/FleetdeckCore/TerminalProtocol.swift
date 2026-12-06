@@ -68,28 +68,50 @@ public enum TerminalProtocol {
         }
     }
 
+    // STREAM_ENDINGS in web/js/liveterminal.js: the Strings key of each close code.
     private static let endings: [Int: String] = [
-        4000: "the session has ended",
-        4001: "the session was opened in another window",
-        4002: "the daemon closed this terminal's connection, but the session is still running — reopen the session to reconnect",
-        4003: "the terminal stream ended and the daemon could not say whether the session is still running — reopen the session to find out",
-        4401: "the daemon refused the control key",
-        4403: "the panel did not accept this terminal's token — reopen the session to try again",
-        4404: "there is no such session any more",
-        4503: "the daemon is not running",
+        4000: "terminal_session_ended",
+        4001: "terminal_kicked",
+        4002: "terminal_stream_dropped",
+        4003: "terminal_stream_unexplained",
+        4401: "terminal_key_refused",
+        4403: "terminal_token_refused",
+        4404: "terminal_no_session",
+        4503: "terminal_daemon_unavailable",
     ]
 
     /// What a stream's end says on screen, as closeMessage in web/js/liveterminal.js.
-    public static func closeMessage(code: Int, reason: String) -> String {
+    /// A kick carries the daemon's own words; an unknown code is a lost connection.
+    public static func closeMessage(code: Int, reason: String, strings: Strings = Strings(language: "en")) -> String {
         if code == 4001 {
             let words = reason.hasPrefix("kicked:")
                 ? reason.dropFirst("kicked:".count).trimmingCharacters(in: .whitespaces)
                 : reason
-            return words.isEmpty ? endings[4001]! : "\(endings[4001]!): \(words)"
+            return words.isEmpty ? strings["terminal_kicked"] : "\(strings["terminal_kicked"]): \(words)"
         }
-        if let known = endings[code] { return known }
-        let lost = "the terminal connection was lost — reopen the session to reconnect"
+        if let known = endings[code] { return strings[known] }
+        let lost = strings["terminal_connection_lost"]
         return reason.isEmpty ? lost : "\(lost): \(reason)"
+    }
+
+    public enum TokenAnswer: Equatable, Sendable {
+        case token(String)
+        /// Why there is none: the panel's own error text, or its status.
+        case refused(String)
+    }
+
+    /// The answer of GET /api/terminal-token (fetchTerminalToken in web/js/api.js).
+    /// A panel with no token answers 503 with {"error": ...}.
+    public static func token(status: Int, body: Data) -> TokenAnswer {
+        let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+        guard (200..<300).contains(status) else {
+            let said = object?["error"] as? String ?? ""
+            return .refused(said.isEmpty ? "HTTP \(status)" : said)
+        }
+        guard let token = object?["token"] as? String, !token.isEmpty else {
+            return .refused("the panel answered without a terminal token")
+        }
+        return .token(token)
     }
 
     private static func encode(_ object: [String: Any]) -> String {
