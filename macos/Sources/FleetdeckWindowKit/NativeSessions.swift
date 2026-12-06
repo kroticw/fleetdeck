@@ -94,10 +94,15 @@ final class SessionsModel {
 
     // --- folds and order --------------------------------------------------------------
 
-    func isOpen(_ key: String) -> Bool { !foldedKeys.contains(key) }
+    /// A group is open until folded; its stopped sessions ("stopped:<group>")
+    /// are folded until opened, kept as "open:stopped:<group>".
+    func isOpen(_ key: String) -> Bool {
+        key.hasPrefix("stopped:") ? foldedKeys.contains("open:" + key) : !foldedKeys.contains(key)
+    }
 
     func toggle(_ key: String) {
-        if foldedKeys.remove(key) == nil { foldedKeys.insert(key) }
+        let kept = key.hasPrefix("stopped:") ? "open:" + key : key
+        if foldedKeys.remove(kept) == nil { foldedKeys.insert(kept) }
         UserDefaults.standard.set(Array(foldedKeys).sorted(), forKey: foldedKey)
     }
 

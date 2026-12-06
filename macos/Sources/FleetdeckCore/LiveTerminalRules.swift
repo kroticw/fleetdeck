@@ -181,7 +181,7 @@ public struct TerminalPalette: Equatable, Sendable {
     public let selection: String
 
     // --accent-light and --accent-dark by ui.accent; indigo when unset or unknown.
-    private static let accents: [String: (light: String, dark: String)] = [
+    public static let accents: [String: (light: String, dark: String)] = [
         "indigo": ("#4f56d9", "#8b93ff"),
         "blue": ("#1f6feb", "#5aa2ff"),
         "teal": ("#0f766e", "#2dd4bf"),

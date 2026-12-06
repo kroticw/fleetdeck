@@ -361,6 +361,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("POST /api/sessions/{id}/resume", d.handleResume)
 	mux.HandleFunc("PATCH /api/cards", d.handlePatchCard)
 	mux.HandleFunc("POST /api/cards", d.handleCreateCard)
+	mux.HandleFunc("GET /api/cards/body", d.handleCardBody)
 	mux.HandleFunc("POST /api/board/commits/retry", d.handleRetryCommits)
 	mux.HandleFunc("GET /api/review", d.handleReview)
 	mux.HandleFunc("GET /api/review/lines", d.handleReviewLines)

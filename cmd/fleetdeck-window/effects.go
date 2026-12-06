@@ -31,6 +31,12 @@ type natives interface {
 	// sheetSurface of generation gen, reading the panel at url; closeSheet
 	// takes it down. One sheet at a time: a new one replaces the last.
 	openSheet(short, url, theme string, gen int)
+	// openCardSheet puts the native card sheet (kind cardSurface) on the
+	// card at path, on the tab of doc, or the reader (kind readerSurface) on
+	// the document at path, over the board in the session sheet's place,
+	// named kind of generation gen; closeSheet takes down whichever sheet is
+	// open. A new sheet of any kind replaces the last.
+	openCardSheet(kind, path, doc, url, theme string, gen int)
 	closeSheet()
 	// openDock makes the native terminal of a card's docked session short,
 	// named dockSurface of generation gen, reading the panel at url, in place
@@ -83,6 +89,8 @@ func runEffects(n natives, effects []effect) {
 			n.boardInsets()
 		case openSheet:
 			n.openSheet(e.Short, e.URL, e.Theme, e.Gen)
+		case openCardSheet:
+			n.openCardSheet(e.Kind, e.Path, e.Doc, e.URL, e.Theme, e.Gen)
 		case closeSheet:
 			n.closeSheet()
 		case openDock:

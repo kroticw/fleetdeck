@@ -4,8 +4,9 @@ import WebKit
 
 // The terminal of a card's docked session drawn natively (LiveTerminal.swift),
 // behind the C interface of cmd/fleetdeck-window/nativedock_darwin.h. Go calls
-// every entry point on the main thread. The card sheet around it is still the
-// board's page (web/js/carddock.js): the page keeps the terminal's box and
+// every entry point on the main thread. Only a card's review docks a session
+// this way now (the card sheet is NativeCardSheet.swift), and the review
+// around it is still the board's page (web/js/carddock.js): the page keeps the terminal's box and
 // says where it is, and the frame lays the dock view over it (Frame.swift
 // placeDock). The terminal fills that view while the page says it should be
 // attached, and is let go when the place folds or goes.

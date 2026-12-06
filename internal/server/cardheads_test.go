@@ -32,8 +32,13 @@ func TestCardHeadsLeaveTheBodiesOut(t *testing.T) {
 	if c.Path != "/b/c.md" || c.ID != "T-1" || c.Title != "A card" {
 		t.Errorf("the head lost its path, id or title: %+v", c)
 	}
-	if c.Body != "" || len(c.Links) != 0 {
+	if c.Body != "" {
 		t.Errorf("cards=heads still carries the body: %+v", c)
+	}
+	// Links stay: they are short, and a native card sheet lists the cards
+	// that link to the one it shows from every card's links.
+	if len(c.Links) != 1 || c.Links[0] != "x" {
+		t.Errorf("cards=heads lost the links: %+v", c)
 	}
 	if shared.Cards[0].Body != "a long body" {
 		t.Error("cards=heads emptied the snapshot every client shares")
@@ -46,5 +51,29 @@ func TestCardHeadsLeaveTheBodiesOut(t *testing.T) {
 	}
 	if got.Cards[0].Body != "a long body" {
 		t.Error("a snapshot asked for without cards=heads lost its bodies")
+	}
+}
+
+// The native card sheet reads its card's body on its own, from the board the
+// fleet's snapshot holds: the snapshot it streams carries heads alone.
+func TestACardsBodyIsReadFromTheFleetsBoard(t *testing.T) {
+	d, _ := testDeps()
+	d.Snapshot = func() state.Snapshot {
+		return state.Snapshot{Cards: []board.Card{{Path: "/b/cards/c.md", Body: "the body"}}}
+	}
+	rec := httptest.NewRecorder()
+	New(d).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/cards/body?path=/b/cards/c.md", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	var got struct{ Body string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.Body != "the body" {
+		t.Fatalf("body %q (%v)", got.Body, err)
+	}
+	// A path that is not a card of this board is not read, whatever the file.
+	rec = httptest.NewRecorder()
+	New(d).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/cards/body?path=/etc/passwd", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("a path that is no card: status %d, want 404", rec.Code)
 	}
 }

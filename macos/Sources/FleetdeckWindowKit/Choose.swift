@@ -29,6 +29,14 @@ public func chooseFolder(_ message: UnsafePointer<CChar>?, _ prompt: UnsafePoint
 @_cdecl("fleetdeck_reveal_file")
 public func revealFile(_ path: UnsafePointer<CChar>?) {
     guard let path, path.pointee != 0 else { return }
-    let url = URL(fileURLWithPath: String(cString: path))
-    MainActor.assumeIsolated { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+    let text = String(cString: path)
+    MainActor.assumeIsolated { revealInFinder(text) }
+}
+
+/// Finder, with the file selected: the board page's fleetdeckReveal, and the
+/// native card sheet's Finder button.
+@MainActor
+func revealInFinder(_ path: String) {
+    guard !path.isEmpty else { return }
+    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
 }

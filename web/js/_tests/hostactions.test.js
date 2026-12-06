@@ -21,6 +21,7 @@ const TARGETS = [
   "setGlass",
   "setTitlebar",
   "dockAttached",
+  "openReview",
 ];
 
 // The panels are under the window's bar (T-226): no page has the title bar's
@@ -53,6 +54,19 @@ test("the board opens what the window asks it to open", () => {
   send({ type: "open", kind: "session", short: "abc12345" });
   send({ type: "open", kind: "domain", path: "VPN" });
   assert.deepEqual(calls, [["openCard", "cards/T-1.md"], ["openDoc", "/docs/r.md"], ["openSession", "abc12345"], ["openDomain", "VPN"]]);
+});
+
+// The review is still the board's: the native card sheet's review icon asks
+// the window, which closes the sheet and has the board open the review on the
+// tab it was pressed on.
+test("the board opens a card's review the window asks for, on its tab", () => {
+  const { send, calls } = setup("board");
+  send({ type: "open", kind: "review", path: "cards/T-1.md", doc: "/docs/r.md" });
+  send({ type: "open", kind: "review", path: "cards/T-2.md" });
+  assert.deepEqual(calls, [
+    ["openReview", "cards/T-1.md", { doc: "/docs/r.md" }],
+    ["openReview", "cards/T-2.md", {}],
+  ]);
 });
 
 // The theme is a setting (web/js/settings.js): the window has no capsule to

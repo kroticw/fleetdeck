@@ -149,7 +149,7 @@ final class SessionSheetModel {
 
     func call(_ binding: String, _ args: Any) { caller.call(binding, args) }
 
-    /// A card opens in the board's card sheet; the window closes this one for it.
+    /// A card opens in the window's card sheet, in this one's place.
     func openCard(_ path: String) { call("fleetdeckOpen", ["kind": "card", "path": path]) }
     func close() { call("fleetdeckSheet", "close") }
 
@@ -251,32 +251,49 @@ final class SessionSheetModel {
 
 // --- drawing -------------------------------------------------------------------------------
 
-/// The rows above the terminal, each one line high for good.
-private let headHeight: CGFloat = 48
-private let cardsHeight: CGFloat = 28
+/// The rows above the terminal, each one line high for good (.s-head, .s-cards).
+private let headHeight: CGFloat = 58
+private let cardsHeight: CGFloat = 36
 
+/// #session-panel: the head edge to edge over a rule, then the cards row and
+/// the terminal in its rounded box, on the sheet's raised surface.
 struct SessionSheetRoot: View {
     let model: SessionSheetModel
 
     var body: some View {
-        VStack(spacing: 8) {
-            SheetHead(model: model).frame(height: headHeight)
-            CardsRowView(model: model).frame(height: cardsHeight)
-            ZStack(alignment: .bottom) {
-                if let terminal = model.terminal {
-                    TerminalHost(terminal: terminal) { model.placed($0) }
-                        .id(ObjectIdentifier(terminal))
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
+        VStack(spacing: 0) {
+            SheetHead(model: model)
+                .padding(.horizontal, 14)
+                .frame(height: headHeight)
+                .overlay(alignment: .bottom) { Rectangle().fill(Design.border).frame(height: 1) }
+            VStack(spacing: Design.gap) {
+                CardsRowView(model: model).frame(height: cardsHeight)
+                ZStack(alignment: .bottom) {
+                    if let terminal = model.terminal {
+                        TerminalHost(terminal: terminal) { model.placed($0) }
+                            .id(ObjectIdentifier(terminal))
+                    }
+                    RequestsView(model: model)
                 }
-                RequestsView(model: model)
+                .padding(Design.gap)
+                .background(RoundedRectangle(cornerRadius: Design.radius).fill(Design.surface))
+                .overlay(RoundedRectangle(cornerRadius: Design.radius).strokeBorder(Design.border, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: Design.radius))
             }
+            .padding(.horizontal, Design.gapLg)
+            .padding(.top, Design.gap)
+            .padding(.bottom, Design.gapLg)
         }
-        .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .font(Design.ui(Design.fsSm))
+        .foregroundStyle(Design.text)
+        .background(Design.surfaceRaised)
+        .environment(\.accent, Accent(preset: model.snapshot?.accent))
     }
 }
 
+/// .s-head: the mark, the name with its state, model and folder under it; the
+/// cost, the context and the round close button at the end.
 private struct SheetHead: View {
     let model: SessionSheetModel
 
@@ -284,102 +301,111 @@ private struct SheetHead: View {
         let t = model.strings
         let head = model.head
         HStack(spacing: 10) {
-            Text(head.mark)
-                .font(.system(size: 13, weight: .semibold))
-                .frame(width: 34, height: 34)
-                .background(Circle().fill(Color.accentColor.opacity(0.18)))
-                .accessibilityHidden(true)
+            Avatar(mark: head.mark, size: 34, fontSize: 12)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
                     // The name is the list's own, and two sessions may share it:
                     // the short id under the pointer tells them apart.
-                    Text(head.title).font(.headline).lineLimit(1).truncationMode(.tail).help(model.short)
+                    Text(head.title).font(Design.ui(15, .semibold)).lineLimit(1).truncationMode(.tail).help(model.short)
                     StateChip(state: head.state, words: t[head.state.wordKey])
                 }
-                Text(head.meta).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                Text(head.meta).font(Design.mono(Design.fs2xs)).foregroundStyle(Design.textFaint)
+                    .lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 8)
-            if !head.cost.isEmpty { Text(head.cost).font(.callout.monospacedDigit()).foregroundStyle(.secondary) }
-            if !head.context.isEmpty {
-                Text(head.context).font(.callout.monospacedDigit()).foregroundStyle(.secondary).help(t["context"])
+            Group {
+                if !head.cost.isEmpty { Text(head.cost) }
+                if !head.context.isEmpty { Text("ctx \(head.context)").help(t["context"]) }
             }
-            Button { model.close() } label: { Image(systemName: "xmark").frame(width: 24, height: 24) }
-                .buttonStyle(.borderless)
+            .font(Design.mono(11.5))
+            .foregroundStyle(Design.textMuted)
+            .fixedSize()
+            Button { model.close() } label: { Text("✕") }
+                .buttonStyle(RoundIconButtonStyle(size: Design.button, foreground: Design.textMuted))
                 .help(t["close_session"])
                 .accessibilityLabel(t["close_session"])
         }
     }
 }
 
+/// .s-state: the session's state as a pill with a dot, in the accent while it
+/// works, the attention colour while it waits, quiet when idle.
 private struct StateChip: View {
     let state: SessionHead.State
     let words: String
+    @Environment(\.accent) private var accent
 
     var body: some View {
-        let colour: Color = switch state {
-        case .waiting: .orange
-        case .idle: .secondary
-        case .working: .green
+        switch state {
+        case .waiting: Badge(text: words, fill: Design.attnSoft, foreground: Design.attn, dot: true)
+        case .idle: Badge(text: words, dot: true)
+        case .working: Badge(text: words, fill: accent.soft, foreground: accent.color, dot: true)
         }
-        Text(words)
-            .font(.caption)
-            .lineLimit(1)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 2)
-            .foregroundStyle(colour)
-            .background(Capsule().fill(colour.opacity(0.14)))
     }
 }
 
-/// One line whatever it says: loading, none, failed, or the chain, which
-/// scrolls sideways when it is long.
+/// .s-cards: one line whatever it says -- loading, none, failed, or the chain,
+/// which scrolls sideways when it is long.
 private struct CardsRowView: View {
     let model: SessionSheetModel
 
     var body: some View {
         let t = model.strings
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                Text(t["session_cards"]).foregroundStyle(.secondary)
+        ScrollView(.horizontal) {
+            HStack(spacing: Design.gapSm) {
+                SectionLabel(text: t["session_cards"]).padding(.trailing, Design.gapSm)
                 switch model.history.row {
                 case .loading:
-                    Text(t["session_cards_loading"]).foregroundStyle(.secondary)
+                    Text(t["session_cards_loading"]).foregroundStyle(Design.textMuted)
                 case .none:
-                    Text(t["session_cards_none"]).foregroundStyle(.secondary)
+                    Text(t["session_cards_none"]).foregroundStyle(Design.textMuted)
                 case .failed(let why):
-                    Text("\(t["session_cards_failed"]): \(why)").foregroundStyle(.red)
+                    Text("\(t["session_cards_failed"]): \(why)").fontWeight(.semibold).foregroundStyle(Design.danger)
                 case .chain(let cards):
                     ForEach(Array(cards.enumerated()), id: \.offset) { i, card in
-                        if i > 0 { Text("→").foregroundStyle(.secondary) }
+                        if i > 0 { Text("→").foregroundStyle(Design.textMuted) }
                         CardChip(card: card, hint: card.hint(t)) { model.openCard(card.path ?? "") }
                     }
                 }
             }
-            .font(.caption)
+            .font(Design.ui(Design.fsXs))
             .lineLimit(1)
-            .frame(maxHeight: .infinity)
+            .padding(.top, 2)
+            .frame(maxHeight: .infinity, alignment: .top)
         }
+        .scrollIndicators(.automatic)
     }
 }
 
+/// .s-card: number, title and stage on a quiet capsule; an archived card is
+/// dashed and does not open.
 private struct CardChip: View {
     let card: SessionCard
     let hint: String
     let open: () -> Void
 
     var body: some View {
-        let label = HStack(spacing: 4) {
-            if let id = card.id, !id.isEmpty { Text(id).bold() }
-            Text(card.label)
-            if let stage = card.stage, !stage.isEmpty { Text(stage).foregroundStyle(.secondary) }
+        let label = HStack(spacing: 6) {
+            if let id = card.id, !id.isEmpty { Text(id).font(Design.mono(Design.fsXs, .semibold)).monospacedDigit() }
+            // shortcut: cut by characters, not by the page's 28em; a ScrollView
+            // proposes no width, so a frame cannot truncate here. Measure if it matters.
+            Text(card.label.count > 44 ? card.label.prefix(43) + "…" : card.label)
+            if let stage = card.stage, !stage.isEmpty { Text(stage).foregroundStyle(Design.textMuted) }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 2)
-        .background(Capsule().strokeBorder(Color.secondary.opacity(0.35)))
+        .font(Design.ui(Design.fsXs, .medium))
+        .foregroundStyle(Design.text)
+        .padding(.horizontal, 9)
+        .frame(height: 24)
         if card.openable {
-            Button(action: open) { label }.buttonStyle(.plain).help(hint)
+            Button(action: open) { label }
+                .buttonStyle(HoverButtonStyle(radius: 999, fill: Design.neutralSoft))
+                .help(hint)
         } else {
-            label.opacity(0.6).help(hint)
+            label
+                .background(Capsule().fill(Design.neutralSoft))
+                .overlay(Capsule().strokeBorder(Design.borderStrong, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
+                .opacity(0.75)
+                .help(hint)
         }
     }
 }

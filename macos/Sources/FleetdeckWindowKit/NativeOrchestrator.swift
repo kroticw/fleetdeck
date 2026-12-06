@@ -193,6 +193,35 @@ final class OrchestratorModel {
         recolour()
     }
 
+    // --- the name ---------------------------------------------------------------------
+
+    /// The head's name is being edited.
+    var editingLabel = false
+    private(set) var labelError = ""
+
+    /// rename writes the pinned session's own name, as the sessions list's
+    /// rename does (PATCH /api/sessions/{sessionId}/label); empty clears it.
+    func rename(_ label: String) {
+        editingLabel = false
+        guard let session = OrchestratorScreen.session(snapshot), let id = session.sessionId,
+              let url = endpoints?.label(sessionId: id) else { return }
+        let next = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task { [weak self] in
+            let failure = await SessionsModel.send(url, method: "PATCH", body: ["label": next], timeout: 30)
+            guard let self else { return }
+            if let failure {
+                labelError = "\(strings["label_save_failed"]): \(failure)"
+                return
+            }
+            labelError = ""
+            // Shown at once; the next snapshot replaces it with the panel's own.
+            if var snap = snapshot, let i = snap.sessions.firstIndex(where: { $0.short == session.short }) {
+                snap.sessions[i].label = next
+                snapshot = snap
+            }
+        }
+    }
+
     func openWizard() {
         guard let endpoints else { return }
         call("fleetdeckNavigate", OrchestratorNotes.wizard(origin: endpoints.origin, fleet: endpoints.fleet))
@@ -249,19 +278,24 @@ struct OrchestratorRoot: View {
             .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
         .coordinateSpace(name: space)
+        .foregroundStyle(Design.text)
+        .environment(\.accent, Accent(preset: model.snapshot?.accent))
     }
 }
 
 private struct OrchestratorStrip: View {
     let model: OrchestratorModel
+    @Environment(\.accent) private var accent
 
     var body: some View {
         let t = model.strings
         // The only way back keeps a round target 36 pt across (scripts/standcheck minUnfoldTarget).
         Button { model.fold(false) } label: {
-            Image(systemName: "chevron.right.2").frame(width: 36, height: 36).contentShape(Circle())
+            Text("»").font(Design.ui(Design.fsMd, .semibold)).foregroundStyle(accent.strong)
+                .frame(width: 36, height: 36).contentShape(Circle())
         }
         .buttonStyle(.borderless)
+        .background(Circle().fill(Design.surfaceRaised).overlay(Circle().strokeBorder(Design.borderStrong, lineWidth: 1)))
         .help(t["column_unfold"])
         .accessibilityLabel(t["column_unfold"])
         .padding(.top, 6)
@@ -276,7 +310,7 @@ private struct OrchestratorColumn: View {
         VStack(spacing: 0) {
             // There before the terminal is fitted, one line high for good: a
             // head that grew would resize the session.
-            OrchestratorHead(model: model).frame(height: 36)
+            OrchestratorHead(model: model).frame(height: 56)
             ZStack(alignment: .top) {
                 Screen(model: model)
                 Notes(model: model, width: width)
@@ -285,29 +319,81 @@ private struct OrchestratorColumn: View {
     }
 }
 
+/// .o-head: the pinned session's mark, its name with the pencil that renames
+/// it over its model and folder, and the context it has used.
 private struct OrchestratorHead: View {
     let model: OrchestratorModel
+    @State private var draft = ""
+    @FocusState private var focused: Bool
+    @Environment(\.accent) private var accent
 
     var body: some View {
         let t = model.strings
         let session = OrchestratorScreen.session(model.snapshot)
-        HStack(spacing: 6) {
-            Text(session?.title ?? t["not_pinned"]).font(.headline).lineLimit(1).truncationMode(.tail)
-            if let percent = contextPercent(session) {
-                Text("\(percent)%").font(.callout.monospacedDigit()).foregroundStyle(.secondary).help(t["context"])
+        HStack(spacing: 9) {
+            if let session { Avatar(mark: sessionMark(session)) }
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 6) {
+                    if model.editingLabel, let session {
+                        TextField(session.name.flatMap { $0.isEmpty ? nil : $0 } ?? session.short, text: $draft)
+                            .textFieldStyle(.plain)
+                            .font(Design.ui(Design.fsSm, .semibold))
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(RoundedRectangle(cornerRadius: Design.radiusSm).fill(Design.surface))
+                            .overlay(RoundedRectangle(cornerRadius: Design.radiusSm).strokeBorder(accent.color, lineWidth: 1))
+                            .focused($focused)
+                            .onSubmit { finish(save: true) }
+                            .onExitCommand { finish(save: false) }
+                            .onChange(of: focused) { _, now in if !now { finish(save: true) } }
+                            .onAppear {
+                                draft = session.label ?? ""
+                                focused = true
+                            }
+                    } else {
+                        Text(session.map { pickerLabel($0) } ?? t["not_pinned"])
+                            .font(Design.ui(Design.fsSm, .semibold)).lineLimit(1).truncationMode(.tail)
+                            .help(session?.short ?? "")
+                        // Always shown, never only on hover; disabled with nothing to name.
+                        Button { model.editingLabel = true } label: { Text("✎") }
+                            .buttonStyle(RoundIconButtonStyle(foreground: Design.textMuted))
+                            .disabled(session?.sessionId == nil)
+                            .help(t["edit_label"])
+                            .accessibilityLabel(t["edit_label"])
+                    }
+                }
+                if !model.labelError.isEmpty {
+                    Text(model.labelError).font(Design.ui(Design.fs2xs)).foregroundStyle(Design.danger).lineLimit(1)
+                        .help(model.labelError)
+                } else if let session {
+                    let meta = metaLine(model: session.model, cwd: session.cwd)
+                    if !meta.isEmpty {
+                        Text(meta).font(Design.mono(Design.fs2xs)).foregroundStyle(Design.textFaint).lineLimit(1).truncationMode(.tail)
+                    }
+                }
             }
-            Spacer(minLength: 4)
-            Button { model.fold(true) } label: { Image(systemName: "chevron.left.2") }
-                .buttonStyle(.borderless)
+            Spacer(minLength: Design.gapSm)
+            if let session, let reading = contextReading(session.context) {
+                ContextMeter(reading: reading, strings: t, width: 36, barFirst: false, levels: false)
+            }
+            Button { model.fold(true) } label: { Text("«") }
+                .buttonStyle(RoundIconButtonStyle())
                 .help(t["column_fold"])
                 .accessibilityLabel(t["column_fold"])
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 12)
+        .padding(.top, 2)
     }
 
-    private func contextPercent(_ s: Session?) -> Int? {
-        guard let tokens = s?.context?.tokens, let window = s?.context?.window, window > 0 else { return nil }
-        return Int((Double(tokens) / Double(window) * 100).rounded())
+    /// The operator's name for the session, else the daemon's, else its short id (pickerLabel in orchestrator.js).
+    private func pickerLabel(_ s: Session) -> String {
+        [s.label, s.name].compactMap { $0 }.first { !$0.isEmpty } ?? s.short
+    }
+
+    /// Enter and losing focus save, Esc discards; only the first of them counts.
+    private func finish(save: Bool) {
+        guard model.editingLabel else { return }
+        if save { model.rename(draft) } else { model.editingLabel = false }
     }
 }
 

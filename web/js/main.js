@@ -12,7 +12,7 @@ import { createNewCard } from "./newcard.js";
 import { mountBoardHead } from "./boardhead.js";
 import { renderCommitNote } from "./commitnote.js";
 import { createBoardMove } from "./boardmove.js";
-import { probeColumnScroll, watchBoardScroll, watchCardSheetOnStand, watchTopBandOnStand } from "./standreport.js";
+import { probeColumnScroll, watchBoardScroll, watchTopBandOnStand } from "./standreport.js";
 import { STAND_UPDATE, initialState, onProgress, offerOf, UPDATE_BINDING, KNOWN_BINDING, PROGRESS_FUNCTION } from "./update.js";
 import { watchControls } from "./standcontrols.js";
 import { renderDocs } from "./docs.js";
@@ -24,7 +24,7 @@ import { t, followLanguage } from "./i18n.js";
 import { readHost, callHost } from "./host.js";
 import { regionsFor, layoutReport } from "./surfaces.js";
 import { wireHostActions } from "./hostactions.js";
-import { routesFor, announceSheet } from "./hostroutes.js";
+import { routesFor, announceSheet, windowSheet } from "./hostroutes.js";
 import { mountDomainDialogs } from "./domains.js";
 import { currentTheme, initTheme, setConfiguredLook, setConfiguredTheme } from "./theme.js";
 import { refreshTerminalThemes } from "./liveterminal.js";
@@ -111,16 +111,19 @@ const sessionPanel = document.getElementById("session-panel");
 // other opens. The same holds for the session panel a card jumps to:
 // openSession closes the card panel before it opens the session.
 //
-// Only where the board is: a side surface hands every card and document to the
-// board through the window, and has neither overlay to open. In the window
-// each says when it opens (announceSheet): the window's own session sheet lies
-// over the board, and goes for it.
+// Only where the board is: a side surface has neither overlay to open. In the
+// window both are the window's own, drawn natively over the board
+// (windowSheet): the page draws neither, and hands every card and document to
+// the window, its review's way back included.
 const noOverlay = { open() {}, close() {} };
-// In the window a card's and a review's docked terminal is the window's own,
-// drawn natively over the place the dock keeps for it (web/js/carddock.js).
+// In the window a review's docked terminal is the window's own, drawn natively
+// over the place the dock keeps for it (web/js/carddock.js).
 const dockTerminal = host ? (report) => callHost(window, "fleetdeckDockTerminal", report) : undefined;
-const cardPanel = announceSheet(window, host, center
-  ? createCardPanel(document.getElementById("card-panel"), {
+const cardPanel = !center
+  ? noOverlay
+  : host
+  ? windowSheet((path, how) => routes.openCard(path, how))
+  : createCardPanel(document.getElementById("card-panel"), {
       onOpenSession: (short) => showSession(short),
       // Only a document the card does not link: its own open on their tabs.
       onOpenDoc: (path) => {
@@ -142,17 +145,18 @@ const cardPanel = announceSheet(window, host, center
       get links() {
         return terminalLinks;
       },
-    })
-  : noOverlay, "card");
-const reader = announceSheet(window, host, center
-  ? createReader(document.getElementById("reader-panel"), {
+    });
+const reader = !center
+  ? noOverlay
+  : host
+  ? windowSheet((path) => routes.openDoc(path))
+  : createReader(document.getElementById("reader-panel"), {
       onOpenCard: (path) => {
         reader.close();
         reviewPanel.close();
         cardPanel.open(path);
       },
-    })
-  : noOverlay, "doc");
+    });
 // The review overlay: a third overlay over the same column as the card panel
 // and the reader, so only one of the three may be up at a time. The way back
 // reopens the card it came from; the card's session in it is wired as the
@@ -459,8 +463,8 @@ if (host) {
   // And what stands in the way of the band the window is dragged by, with a
   // sheet open and without one (T-079).
   if (boardEl) watchTopBandOnStand(window, document.getElementById("center"), (report) => callHost(window, "fleetdeckStandReport", report));
-  // And where a card sheet keeps its document and the author's session (T-091).
-  if (boardEl) watchCardSheetOnStand(window, document.getElementById("center"), (report) => callHost(window, "fleetdeckStandReport", report));
+  // Where a card sheet keeps its document and the author's session (T-091)
+  // the window's native card sheet reports itself (NativeCardSheet.swift).
   // And how the capsules the page draws read in the window's material: the
   // board's new card form (web/js/standcontrols.js).
   if (host.stand) watchControls(window, host.surface, (report) => callHost(window, "fleetdeckStandReport", report));
@@ -482,6 +486,8 @@ if (host) {
     },
     openSession: showSession,
     openDomain,
+    // The native card sheet's review icon: the review is still this page's.
+    openReview: (path, how) => reviewPanel.open(path, how),
     dockAttached: (short) => markDockAttached(document, short),
     toggleLimits: (at) => limitsPopover?.toggle(at),
     // "Sources…" in the bar's limits menu: the settings the limits come from.
@@ -542,12 +548,12 @@ if (center && host?.open?.includes("session")) {
 // A stand told to take the frame with a card's document open and the author's
 // session docked (FLEETDECK_STAND_OPEN=carddoc-bottom or carddoc-right, T-091):
 // the board opens the first card that names a session and links anything, on
-// its first link's tab, with the session open below or beside it as asked. The
-// place is handed to the sheet, not stored: a stand writes nothing a person's
-// window would read back. carddoc-rail is the session folded beside it;
-// carddoc-flip opens it beside and, once its terminal has attached, presses the
-// button that moves it below, the way the operator did when Claude Code stayed
-// drawn across part of the place (T-091's dev build).
+// its first link's tab. The card sheet is the window's, and takes the place
+// the stand asked for itself (NativeCardSheet.swift, StandCardDoc), without
+// storing it: carddoc-rail is the session folded beside the document;
+// carddoc-flip opens it beside and, once its terminal has attached, moves it
+// below, the way the operator did when Claude Code stayed drawn across part of
+// the place (T-091's dev build).
 const standDock = ["bottom", "right", "rail", "flip"].find((place) => host?.open?.includes(`carddoc-${place}`));
 if (center && standDock) {
   let opened = false;
@@ -557,17 +563,7 @@ if (center && standDock) {
     const card = (snap?.cards ?? []).find((c) => c.session && (c.links ?? []).length > 0);
     if (!card) return;
     opened = true;
-    const rail = standDock === "rail";
-    const flip = standDock === "flip";
-    cardPanel.open(card.path, { doc: card.links[0], dock: rail || flip ? "right" : standDock, expand: !rail });
-    if (flip) {
-      const moving = setInterval(() => {
-        const place = document.querySelector("#card-panel .card-dock");
-        if (place?.dataset.attached !== "true" || place.dataset.place !== "right") return;
-        clearInterval(moving);
-        place.querySelector(".card-dock-place-bottom")?.click();
-      }, 200);
-    }
+    cardPanel.open(card.path, { doc: card.links[0] });
     stop?.();
   });
   if (opened) stop();

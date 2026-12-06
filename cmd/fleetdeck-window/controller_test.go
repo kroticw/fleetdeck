@@ -251,43 +251,100 @@ func TestTheWindowsOwnPageTakesTheSurfacesDown(t *testing.T) {
 func TestOpeningASessionOpensTheNativeSheetOverTheBoard(t *testing.T) {
 	c := loadedFrame()
 	c.theme("dark")
-	got := c.open("session", "", "abc12345")
+	got := c.open("session", "", "abc12345", "")
 	want := []effect{openSheet{Short: "abc12345", URL: "http://127.0.0.1:7777/?fleet=work", Theme: "dark", Gen: 1}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("effects = %#v", got)
 	}
 	// The same session again keeps its terminal and takes the keys back.
-	if got := c.open("session", "", "abc12345"); !reflect.DeepEqual(got, []effect{focusSurface{Surface: sheetSurface}}) {
+	if got := c.open("session", "", "abc12345", ""); !reflect.DeepEqual(got, []effect{focusSurface{Surface: sheetSurface}}) {
 		t.Fatalf("the same session again: %#v", got)
 	}
 	// Another session replaces it, under a name of its own.
-	if got := c.open("session", "", "def67890"); len(got) != 1 || got[0].(openSheet).Gen != 2 || got[0].(openSheet).Short != "def67890" {
+	if got := c.open("session", "", "def67890", ""); len(got) != 1 || got[0].(openSheet).Gen != 2 || got[0].(openSheet).Short != "def67890" {
 		t.Fatalf("another session: %#v", got)
 	}
-	if got := c.open("session", "", ""); len(got) != 0 {
+	if got := c.open("session", "", "", ""); len(got) != 0 {
 		t.Fatalf("no session: %#v, want nothing", got)
 	}
-	if got := started().open("session", "", "abc12345"); len(got) != 0 {
+	if got := started().open("session", "", "abc12345", ""); len(got) != 0 {
 		t.Fatalf("with the frame down: %#v, want nothing", got)
 	}
 }
 
-// A card, a document or a domain opens in the board, and the session sheet
-// over it goes first; with no sheet open there is nothing to close.
-func TestOpeningACardClosesTheSessionSheet(t *testing.T) {
+// A card opens in the window's own card sheet, a document in its reader, in
+// the session sheet's place: the new sheet replaces whichever is open, and
+// counts its generation with the others.
+func TestOpeningACardOrADocumentOpensTheNativeSheet(t *testing.T) {
 	c := loadedFrame()
-	c.open("session", "", "abc12345")
-	got := c.open("card", "/b/active/T-1.md", "")
+	c.theme("dark")
+	c.open("session", "", "abc12345", "")
+	got := c.open("card", "/b/active/T-1.md", "", "report")
+	want := []effect{openCardSheet{Kind: cardSurface, Path: "/b/active/T-1.md", Doc: "report", URL: "http://127.0.0.1:7777/?fleet=work", Theme: "dark", Gen: 2}}
+	if !reflect.DeepEqual(got, want) || c.sheet != "" || c.paper != cardSurface {
+		t.Fatalf("effects = %#v, sheet %q, paper %q", got, c.sheet, c.paper)
+	}
+	// A document opens the reader, never on a tab.
+	got = c.open("doc", "/d/x.md", "", "ignored")
+	want = []effect{openCardSheet{Kind: readerSurface, Path: "/d/x.md", URL: "http://127.0.0.1:7777/?fleet=work", Theme: "dark", Gen: 3}}
+	if !reflect.DeepEqual(got, want) || c.paper != readerSurface {
+		t.Fatalf("doc effects = %#v", got)
+	}
+	// A session from the reader replaces it.
+	if got := c.open("session", "", "abc12345", ""); len(got) != 1 || c.paper != "" || c.sheet != "abc12345" {
+		t.Fatalf("session after the reader: %#v, paper %q", got, c.paper)
+	}
+	if got := c.open("card", "", "", ""); len(got) != 0 {
+		t.Fatalf("no path: %#v, want nothing", got)
+	}
+	if got := started().open("card", "/b/active/T-1.md", "", ""); len(got) != 0 {
+		t.Fatalf("with the frame down: %#v, want nothing", got)
+	}
+}
+
+// A card's review is still the board page's: the native sheet goes, and the
+// board opens the review on the tab it was asked from. A domain the same way.
+func TestTheReviewAndADomainOpenInTheBoardOverNoSheet(t *testing.T) {
+	c := loadedFrame()
+	c.open("card", "/b/active/T-1.md", "", "")
+	got := c.open("review", "/b/active/T-1.md", "", "/d/report.md")
 	want := []effect{
 		closeSheet{},
-		sendTo{Surface: "board", Message: map[string]any{"type": "open", "kind": "card", "path": "/b/active/T-1.md"}},
+		sendTo{Surface: "board", Message: map[string]any{"type": "open", "kind": "review", "path": "/b/active/T-1.md", "doc": "/d/report.md"}},
 		focusSurface{Surface: "board"},
 	}
-	if !reflect.DeepEqual(got, want) {
+	if !reflect.DeepEqual(got, want) || c.paper != "" {
 		t.Fatalf("effects = %#v", got)
 	}
-	if got := c.open("doc", "/d/x.md", ""); len(got) != 2 {
+	if got := c.open("domain", "VPN", "", ""); len(got) != 2 {
 		t.Fatalf("with no sheet open: %#v, want the open and the focus only", got)
+	}
+}
+
+// The card sheet closes as the session sheet does, hears the theme, and is
+// taken down with the frame.
+func TestTheCardSheetClosesAndHearsTheTheme(t *testing.T) {
+	c := loadedFrame()
+	c.open("doc", "/d/x.md", "", "")
+	if got := c.theme("light"); !reflect.DeepEqual(got[len(got)-1], sendTo{Surface: readerSurface, Message: map[string]any{"type": "theme", "choice": "light"}}) {
+		t.Fatalf("theme effects = %#v, want the reader told last", got)
+	}
+	if got, want := c.sheetClosed(), []effect{closeSheet{}, focusSurface{Surface: "board"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("closed: %#v", got)
+	}
+	c.open("card", "/b/active/T-1.md", "", "")
+	c.switchFleet("home")
+	if c.paper != "" {
+		t.Fatalf("after a fleet switch the card sheet is still %q", c.paper)
+	}
+	// Neither has a page: a page's word under their names is nobody's.
+	for _, kind := range []string{cardSurface, readerSurface} {
+		if _, ok := c.current(surfaceName(kind, 1)); ok {
+			t.Errorf("%s's name was taken as a surface shown now", kind)
+		}
+		if k, _, ok := parseSurfaceName(surfaceName(kind, 4)); !ok || k != kind {
+			t.Errorf("%s's name does not parse: %q %v", kind, k, ok)
+		}
 	}
 }
 
@@ -298,7 +355,7 @@ func TestTheSheetsCloseAndTheBoardsOwnSheetCloseIt(t *testing.T) {
 	if got := c.sheetClosed(); len(got) != 0 {
 		t.Fatalf("no sheet open: %#v, want nothing", got)
 	}
-	c.open("session", "", "abc12345")
+	c.open("session", "", "abc12345", "")
 	if got, want := c.sheetClosed(), []effect{closeSheet{}, focusSurface{Surface: "board"}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("effects = %#v", got)
 	}
@@ -306,7 +363,7 @@ func TestTheSheetsCloseAndTheBoardsOwnSheetCloseIt(t *testing.T) {
 		t.Fatalf("closed twice: %#v, want nothing", got)
 	}
 	// Closed, the same session opens anew.
-	if got := c.open("session", "", "abc12345"); len(got) != 1 {
+	if got := c.open("session", "", "abc12345", ""); len(got) != 1 {
 		t.Fatalf("reopened: %#v", got)
 	}
 }
@@ -315,7 +372,7 @@ func TestTheSheetsCloseAndTheBoardsOwnSheetCloseIt(t *testing.T) {
 // theme reaches its terminal; a switch of fleet takes it down with the frame.
 func TestTheSheetOutlivesABoardReloadAndNotAFleetSwitch(t *testing.T) {
 	c := loadedFrame()
-	c.open("session", "", "abc12345")
+	c.open("session", "", "abc12345", "")
 	for _, e := range c.layout(1, "panel", "work") {
 		if _, ok := e.(closeSheet); ok {
 			t.Fatalf("the board's page reloaded closed the sheet: %#v", e)
@@ -454,7 +511,7 @@ func TestTheDocksNameIsNoPagesSurface(t *testing.T) {
 // A domain's window is drawn by the board over the whole window, whichever
 // panel asked for it; its name rides in path.
 func TestOpeningADomainFromASideSurfaceGoesToTheBoardAndFocusesIt(t *testing.T) {
-	got := loadedFrame().open("domain", "VPN", "")
+	got := loadedFrame().open("domain", "VPN", "", "")
 	want := []effect{
 		sendTo{Surface: "board", Message: map[string]any{"type": "open", "kind": "domain", "path": "VPN"}},
 		focusSurface{Surface: "board"},
@@ -465,7 +522,7 @@ func TestOpeningADomainFromASideSurfaceGoesToTheBoardAndFocusesIt(t *testing.T) 
 }
 
 func TestThePinnedOrchestratorIsFocusedNotOpenedTwice(t *testing.T) {
-	got := loadedFrame().open("orchestrator", "", "")
+	got := loadedFrame().open("orchestrator", "", "", "")
 	want := []effect{
 		focusSurface{Surface: "orchestrator"},
 		sendTo{Surface: "orchestrator", Message: map[string]any{"type": "focusTerminal"}},

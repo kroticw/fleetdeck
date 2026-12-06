@@ -7,9 +7,11 @@ import (
 	"strings"
 )
 
-// cardSheetPrefix is the line the board writes about an open card sheet: where
-// it keeps the document it shows and the session that wrote it
-// (web/js/standreport.js, cardSheetReport; T-091).
+// cardSheetPrefix is the line written about an open card sheet: where it keeps
+// the document it shows and the session that wrote it (web/js/standreport.js,
+// cardSheetReport; T-091). In the window the card sheet is native
+// (NativeCardSheet.swift) and says the same under the same line, its terminal
+// a view of its own in the place, reported as drawn (native false, screen).
 const cardSheetPrefix = "fleetdeck-window: the board reports its card sheet: "
 
 // dockTerminalPrefix is the line the window's native terminal over a card's

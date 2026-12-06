@@ -89,9 +89,17 @@ public struct SessionCard: Decodable, Equatable, Sendable {
 }
 
 /// Why an answer is not there: the server's own words, or why there was none.
+/// A refusal by one of the board's rules carries its code beside the words
+/// (nil when the server sent none); status is 0 when no answer came at all.
 public struct Refusal: Error, Equatable, Sendable {
     public var text: String
-    public init(_ text: String) { self.text = text }
+    public var code: String?
+    public var status: Int
+    public init(_ text: String, code: String? = nil, status: Int = 0) {
+        self.text = text
+        self.code = code
+        self.status = status
+    }
 }
 
 /// The one row of cards above the terminal: always one line, whatever it says.

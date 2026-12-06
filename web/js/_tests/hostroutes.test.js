@@ -20,7 +20,7 @@ test("without a host every route stays in the page", () => {
   assert.deepEqual(calls, [["openCard", "a.md"], ["switchFleet", "work"]]);
 });
 
-test("the board opens locally but switches fleet and focuses the orchestrator through the window", () => {
+test("the board switches fleet, focuses the orchestrator and opens cards through the window", () => {
   const sent = [];
   const win = { fleetdeckSwitchFleet: (name) => sent.push(name), fleetdeckOpen: (payload) => sent.push(payload) };
   const { local, calls } = localSpy();
@@ -28,6 +28,7 @@ test("the board opens locally but switches fleet and focuses the orchestrator th
   routes.openCard("a.md");
   routes.switchFleet("home");
   routes.openOrchestrator();
-  assert.deepEqual(calls, [["openCard", "a.md"]]);
-  assert.deepEqual(sent, ["home", { kind: "orchestrator" }]);
+  routes.openDomain("VPN");
+  assert.deepEqual(calls, [["openDomain", "VPN"]]);
+  assert.deepEqual(sent, [{ kind: "card", path: "a.md" }, "home", { kind: "orchestrator" }]);
 });
