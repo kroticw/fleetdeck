@@ -473,7 +473,13 @@ private final class NativeOrchestratorPanel {
         ground.layoutSubtreeIfNeeded()
         let probe = StandProbe(ground: ground, host: host, glass: model.glass, folded: model.folded)
         var out: [any Encodable] = [probe.fit(surface: "orchestrator")]
-        if let terminal = model.terminal, terminal.window != nil { out.append(scroll(terminal.terminal)) }
+        // Folded, or with no session to show, the panel has no terminal and so
+        // no bar down one: that is said, as the page said it, not left unsaid.
+        if let terminal = model.terminal, terminal.window != nil {
+            out.append(scroll(terminal.terminal))
+        } else {
+            out.append(StandTerminalScroll(barWidth: 0, knobOpacity: 0))
+        }
         if reportsUpdate { out.append(updateReport()) }
         return out
     }

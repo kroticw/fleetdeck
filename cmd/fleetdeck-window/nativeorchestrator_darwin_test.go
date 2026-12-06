@@ -123,6 +123,12 @@ func TestTheNativeOrchestratorPanelReportsWhatTheOrchestratorPageDidOnAStand(t *
 	if folded == nil || folded["folded"] != true {
 		t.Fatalf("no folded overflow report: %v", surfaceResult.orchestrator.reports["folded"])
 	}
+	// Folded, the panel has no terminal, and says it has no bar down one: the
+	// stand's terminal_at_rest waits for the report in every mode (CI found it
+	// missing with the panel folded).
+	if term := orchestratorReports(t, "folded")["terminal"]; term == nil || term["viewportScrollbarWidth"] != 0.0 || term["ownBarOpacity"] != 0.0 {
+		t.Errorf("folded, the terminal's edges %v, want a report of neither bar", term)
+	}
 	if o, _ := folded["overflowing"].([]any); len(o) != 0 {
 		t.Errorf("views overflow the folded strip: %v", o)
 	}
