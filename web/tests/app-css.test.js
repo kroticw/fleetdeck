@@ -862,3 +862,15 @@ test("in the window the failed-commit note stands below the toolbar, between the
   assert.ok(note, "the board surface does not place the note");
   assert.match(note, /margin:\s*calc\(var\(--host-inset-top[^;]*--board-head[^;]*--host-inset-content-right[^;]*--host-inset-left/);
 });
+
+// In the window the tab row is drawn over the page, see-through: the settings,
+// which scroll as a whole, scrolled up under it, and their sticky navigation
+// stuck under the tabs. The scroller itself starts below the head there.
+test("in the window the settings scroll below the tab row, not under it", () => {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const scroller = plain.match(/:root\[data-surface="board"\] #settings\s*\{([^}]*)\}/)?.[1];
+  assert.ok(scroller, "the board surface does not place the settings' scroller");
+  assert.match(scroller, /margin-top:\s*calc\(var\(--host-inset-top[^;]*--board-head/);
+  const layout = plain.match(/:root\[data-surface="board"\] \.settings-layout\s*\{([^}]*)\}/)?.[1];
+  assert.doesNotMatch(layout, /padding:\s*calc\(var\(--host-inset-top/, "the layout still pads itself down instead");
+});

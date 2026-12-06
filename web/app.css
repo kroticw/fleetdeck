@@ -7137,8 +7137,15 @@ body.is-resizing {
   padding: 8px 32px 32px 32px;
 }
 
+/* The settings scroll as a whole, under a see-through tab row: the scroller
+   starts below the head, so nothing scrolls up under the tabs and the sticky
+   navigation sticks below them. */
+:root[data-surface="board"] #settings {
+  margin-top: calc(var(--host-inset-top, 52px) + var(--board-head));
+}
+
 :root[data-surface="board"] .settings-layout {
-  padding: calc(var(--host-inset-top, 52px) + var(--board-head)) calc(var(--host-inset-content-right, 358px) + 32px) 32px var(--host-inset-left, 396px);
+  padding: 8px calc(var(--host-inset-content-right, 358px) + 32px) 32px var(--host-inset-left, 396px);
 }
 
 .set-nav {
