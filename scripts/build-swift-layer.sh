@@ -46,8 +46,11 @@ for arch in $arches; do
 	lib="$(swift build --package-path macos --scratch-path "$scratch" -c release --arch "$arch" --show-bin-path)/libFleetdeckWindowKit.a"
 	mkdir "$work/$arch"
 	(cd "$work/$arch" && ar -x "$lib")
-	xcrun ld -r -arch "$arch" -o "$work/$arch.o" "$work/$arch"/*.o \
-		"$compat/libswiftCompatibility56.a" "$compat/libswiftCompatibilityPacks.a"
+	# Every back-deployment library the toolchain has: which ones the objects
+	# ask for depends on the Xcode (26.6 also wants Concurrency), and ld -r
+	# takes from an archive only what something refers to.
+	# shellcheck disable=SC2086 # the glob is meant to expand
+	xcrun ld -r -arch "$arch" -o "$work/$arch.o" "$work/$arch"/*.o "$compat"/libswiftCompatibility*.a
 	xcrun libtool -static -o "$work/$arch.a" "$work/$arch.o"
 	if otool -l "$work/$arch.a" | grep -q 'segname __LLVM'; then
 		echo "build-swift-layer: the $arch library still carries an __LLVM segment, which go refuses to link" >&2
