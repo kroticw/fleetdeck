@@ -28,6 +28,8 @@ extension PanelEndpoints {
     public var docs: URL { inFleet("/api/docs") }
     /// GET: one document's markdown, by the path the list handed out.
     public func docContent(path: String) -> URL { inFleet("/api/docs/content?path=\(encodeURIComponent(path))") }
+    /// GET: one card's body, for a client streaming card heads alone.
+    public func cardBody(path: String) -> URL { inFleet("/api/cards/body?path=\(encodeURIComponent(path))") }
 
     /// Where a card's link to one of its attachments is served. A card writes
     /// it as ../attachments/T-NNN/<name>, relative to itself; any other target
@@ -122,6 +124,18 @@ public struct PanelClient: Sendable {
     /// One document's markdown, frontmatter included (documentBody cuts it).
     public func document(path: String) async throws(Refusal) -> String {
         let (data, status) = try await exchange(endpoints.docContent(path: path), method: "GET", body: nil)
+        guard (200..<300).contains(status) else { throw refusal(data, status) }
+        struct Answer: Decodable { var body: String? }
+        do {
+            return try JSONDecoder().decode(Answer.self, from: data).body ?? ""
+        } catch {
+            throw Refusal(error.localizedDescription, status: status)
+        }
+    }
+
+    /// One card's body, by its path on the fleet's board.
+    public func cardBody(path: String) async throws(Refusal) -> String {
+        let (data, status) = try await exchange(endpoints.cardBody(path: path), method: "GET", body: nil)
         guard (200..<300).contains(status) else { throw refusal(data, status) }
         struct Answer: Decodable { var body: String? }
         do {

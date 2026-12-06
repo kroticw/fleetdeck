@@ -37,6 +37,9 @@ func (f *fakeNatives) openSheet(short, url, theme string, gen int) {
 	f.calls = append(f.calls, fmt.Sprintf("sheet %s %s %q %d", short, url, theme, gen))
 }
 func (f *fakeNatives) closeSheet() { f.calls = append(f.calls, "close sheet") }
+func (f *fakeNatives) openCardSheet(kind, path, doc, url, theme string, gen int) {
+	f.calls = append(f.calls, fmt.Sprintf("%s sheet %s %q %s %q %d", kind, path, doc, url, theme, gen))
+}
 func (f *fakeNatives) openDock(short, url, theme string, gen int) {
 	f.calls = append(f.calls, fmt.Sprintf("dock %s %s %q %d", short, url, theme, gen))
 }
@@ -80,6 +83,7 @@ func TestEffectsRunInTheOrderTheControllerGaveThem(t *testing.T) {
 		setDragBand{Height: 40},
 		sendBoardInsets{},
 		openSheet{Short: "abc", URL: "u", Theme: "dark", Gen: 2},
+		openCardSheet{Kind: cardSurface, Path: "/b/T-1.md", Doc: "report", URL: "u", Theme: "", Gen: 3},
 		closeSheet{},
 		openDock{Short: "abc", URL: "u", Theme: "", Gen: 1},
 		placeDock{Rect: rect{X: 1, Y: 2, W: 3, H: 4}, Attached: true},
@@ -88,7 +92,7 @@ func TestEffectsRunInTheOrderTheControllerGaveThem(t *testing.T) {
 	want := []string{
 		"destroy", "navigate u", "external https://x", "reload sessions", "page <h1>x</h1>", "appearance dark",
 		"geometry", "save", "capsules", "frame opaque", "send board insets", "focus board", "reload board", "drag band 40",
-		"board insets", `sheet abc u "dark" 2`, "close sheet", `dock abc u "" 1`, "place dock {1 2 3 4} true", "close dock",
+		"board insets", `sheet abc u "dark" 2`, `card sheet /b/T-1.md "report" u "" 3`, "close sheet", `dock abc u "" 1`, "place dock {1 2 3 4} true", "close dock",
 	}
 	if !reflect.DeepEqual(f.calls, want) {
 		t.Fatalf("calls = %v", f.calls)

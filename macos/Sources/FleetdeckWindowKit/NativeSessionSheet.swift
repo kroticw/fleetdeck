@@ -149,7 +149,7 @@ final class SessionSheetModel {
 
     func call(_ binding: String, _ args: Any) { caller.call(binding, args) }
 
-    /// A card opens in the board's card sheet; the window closes this one for it.
+    /// A card opens in the window's card sheet, in this one's place.
     func openCard(_ path: String) { call("fleetdeckOpen", ["kind": "card", "path": path]) }
     func close() { call("fleetdeckSheet", "close") }
 

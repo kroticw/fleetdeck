@@ -153,6 +153,18 @@ final class StubProtocol: URLProtocol {
         #expect(seen.first?.url == "http://127.0.0.1:7777/api/docs/content?path=%2Fd%2Fr%20r.md&fleet=work%20one")
     }
 
+    @Test func aCardsBodyIsReadByItsPathInTheFleet() async throws {
+        answer(200, ##"{"body": "# T-1\n\nText [[x]].\n"}"##)
+        #expect(try await client.cardBody(path: "/b/active/T-1.md") == "# T-1\n\nText [[x]].\n")
+        #expect(seen.first?.method == "GET")
+        #expect(seen.first?.url == "http://127.0.0.1:7777/api/cards/body?path=%2Fb%2Factive%2FT-1.md&fleet=work%20one")
+    }
+
+    @Test func aCardOffTheBoardHasNoBody() async {
+        answer(404, #"{"error": "no card at /x.md on this board"}"#)
+        await #expect(throws: Refusal("no card at /x.md on this board", status: 404)) { try await client.cardBody(path: "/x.md") }
+    }
+
     @Test func aResumeIsAPostWithAnEmptyObject() async throws {
         answer(204)
         try await client.resume(short: "ab12")

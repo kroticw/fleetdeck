@@ -50,3 +50,18 @@ func TestOnAStandTheDockReportsItsTerminalsFrame(t *testing.T) {
 		t.Fatalf("logged %q, want %q", logged, want)
 	}
 }
+
+// The native card sheet reports under the board's line, as the board page's
+// card sheet did: the stand's script and scripts/standcheck read that line.
+func TestOnAStandTheNativeCardSheetReportsAsTheBoard(t *testing.T) {
+	var logged []string
+	b := newBridge()
+	handleStandReports(b, true, func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) })
+	report := json.RawMessage(`{"report":"cardSheet","open":true,"tab":"/d/r.md"}`)
+	if _, err := b.call(surfaceName(cardSurface, 2), standReportBindingName, report); err != nil {
+		t.Fatal(err)
+	}
+	if want := "fleetdeck-window: the board reports its card sheet: " + string(report); len(logged) != 1 || logged[0] != want {
+		t.Fatalf("logged %q, want %q", logged, want)
+	}
+}

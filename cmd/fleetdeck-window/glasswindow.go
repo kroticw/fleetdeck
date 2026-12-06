@@ -100,11 +100,13 @@ func newGlassWindow(w WebView, panelURL string, askBoard func(), putUp func(page
 			Kind  string `json:"kind"`
 			Path  string `json:"path"`
 			Short string `json:"short"`
+			// Doc is the tab a card opens on: a link name or a document's path.
+			Doc string `json:"doc"`
 		}
 		if err := json.Unmarshal(args, &open); err != nil {
 			return nil, err
 		}
-		g.later(g.ctl.open(open.Kind, open.Path, open.Short))
+		g.later(g.ctl.open(open.Kind, open.Path, open.Short, open.Doc))
 		return nil, nil
 	})
 	// The orchestrator panel's wizard button: the address goes where a link to
@@ -119,9 +121,9 @@ func newGlassWindow(w WebView, panelURL string, askBoard func(), putUp func(page
 		g.later(effects)
 		return nil, nil
 	})
-	// The session sheet's ✕, and the board opening a sheet of its own (a card,
-	// a document, a review): either way the native session sheet goes. The
-	// argument says which; nothing turns on it.
+	// A native sheet's own close (✕, Esc, a press on the scrim), and the board
+	// opening a sheet of its own (a review): either way the native sheet goes.
+	// The argument says which; nothing turns on it.
 	g.bind(sheetBindingName, func(string, json.RawMessage) (any, error) {
 		g.later(g.ctl.sheetClosed())
 		return nil, nil
@@ -432,23 +434,42 @@ const sheetBindingName = "fleetdeckSheet"
 // openSheet puts the native session sheet over the board on short, in place
 // of any sheet open, and gives its terminal the keys.
 func (g *glassWindow) openSheet(short, url, theme string, gen int) {
-	if old := g.surfaces[sheetSurface]; old != nil {
-		old.close()
+	g.dropSheets()
+	g.showNativeSheet(newNativeSheet(g.frame.sheet(), gen, short, theme, hostOnStand), url)
+}
+
+// openCardSheet puts the native card sheet or the reader over the board, in
+// place of any sheet open, and gives it the keys.
+func (g *glassWindow) openCardSheet(kind, path, doc, url, theme string, gen int) {
+	g.dropSheets()
+	standOpen := ""
+	if hostOnStand {
+		standOpen = hostStandOpen
 	}
-	s := newNativeSheet(g.frame.sheet(), gen, short, theme, hostOnStand)
-	s.calls = newCallQueue(g.answerCalls(sheetSurface, s))
-	g.surfaces[sheetSurface] = s
+	g.showNativeSheet(newNativeCard(g.frame.sheet(), kind, gen, path, doc, theme, hostOnStand, standOpen), url)
+}
+
+func (g *glassWindow) showNativeSheet(s *surface, url string) {
+	s.calls = newCallQueue(g.answerCalls(s.kind, s))
+	g.surfaces[s.kind] = s
 	g.frame.showSheet(true)
 	s.load(url)
 	s.focus()
 	g.reportFrame()
 }
 
-func (g *glassWindow) closeSheet() {
-	if s := g.surfaces[sheetSurface]; s != nil {
-		s.close()
-		delete(g.surfaces, sheetSurface)
+// dropSheets takes down every native sheet: one is open at a time.
+func (g *glassWindow) dropSheets() {
+	for _, kind := range nativeSheets {
+		if s := g.surfaces[kind]; s != nil {
+			s.close()
+			delete(g.surfaces, kind)
+		}
 	}
+}
+
+func (g *glassWindow) closeSheet() {
+	g.dropSheets()
 	g.frame.showSheet(false)
 	g.reportFrame()
 }

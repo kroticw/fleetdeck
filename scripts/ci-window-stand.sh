@@ -271,11 +271,12 @@ opens_a_session() {
 	[ -n "$(opened_sheet)" ]
 }
 # sheet_said: the log line that says the sheet is open -- the native session
-# sheet's own report, or the board's word on its top band naming its sheet.
+# sheet's own report, or the native card sheet's, which it logs under the
+# board's line as the page's card sheet did.
 sheet_said() {
 	case "$(opened_sheet)" in
 		session-sheet) echo 'the session surface reports its session sheet: ' ;;
-		*) echo "the board reports its top band: .*\"sheetOpen\":\[\"$(opened_sheet)\"\]" ;;
+		*) echo 'the board reports its card sheet: .*"open":true' ;;
 	esac
 }
 # A session opens as a sheet over the dimmed board, and the sheet is what the
@@ -297,9 +298,9 @@ fi
 # says it has attached, and a moment after, for its first screen to be drawn.
 # A frame taken before showed an empty terminal (run 36341858143); the gate
 # (scripts/standcheck) holds the terminal to having attached either way. In the
-# window the terminal is native: the window tells the board when it has
-# attached, and reports its frame ("the dock surface reports its dock
-# terminal"), which the gate holds to the box the board keeps for it.
+# window the card sheet is native, its terminal a view of its own: the sheet
+# reports the terminal as drawn ("screen") in its place, under the board's
+# line, and the gate holds the one to the other.
 # Folded beside the document (carddoc-rail) there is no terminal: the frame is
 # taken once the sheet has read the document's author, whose mark the strip
 # shows.

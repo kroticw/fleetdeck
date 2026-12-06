@@ -4,6 +4,7 @@ package main
 #cgo LDFLAGS: -framework Cocoa -framework WebKit -framework SwiftUI
 #include <stdlib.h>
 #include "frame_darwin.h"
+#include "nativecard_darwin.h"
 #include "nativedock_darwin.h"
 #include "nativeorchestrator_darwin.h"
 #include "nativesessions_darwin.h"
@@ -19,8 +20,8 @@ import (
 )
 
 // surface is a panel the Swift layer draws natively inside the window: a side
-// panel (the orchestrator's column, the sessions column), the session sheet or
-// a card's dock. Every method is AppKit and runs on the main thread.
+// panel (the orchestrator's column, the sessions column), the session sheet,
+// the card sheet, the reader, or a card's dock. Every method is AppKit and runs on the main thread.
 type surface struct {
 	p    unsafe.Pointer
 	kind string
@@ -87,6 +88,26 @@ func newNativeSheet(container unsafe.Pointer, gen int, short, theme string, onSt
 	return &surface{p: p, kind: sheetSurface, gen: gen}
 }
 
+// newNativeCard makes the native card sheet (kind cardSurface) on the card
+// at path, open on the tab of doc, or the reader (kind readerSurface) on the
+// document at path, in container (the frame's sheet view), named as surface
+// kind of generation gen. On a stand it takes the place standOpen names. It
+// loads nothing: load does.
+func newNativeCard(container unsafe.Pointer, kind string, gen int, path, doc, theme string, onStand bool, standOpen string) *surface {
+	open := "card"
+	if kind == readerSurface {
+		open = "doc"
+	}
+	cs := []*C.char{C.CString(surfaceName(kind, gen)), C.CString(open), C.CString(path), C.CString(doc), C.CString(theme), C.CString(standOpen)}
+	defer func() {
+		for _, c := range cs {
+			C.free(unsafe.Pointer(c))
+		}
+	}()
+	p := C.fd_native_card_create(container, cs[0], cs[1], cs[2], cs[3], cs[4], cBool(onStand), cs[5])
+	return &surface{p: p, kind: kind, gen: gen}
+}
+
 // newNativeDock makes the native terminal of a card's docked session short in
 // container (the frame's dock view), named as surface dockSurface of
 // generation gen; the keys go back to board when it is taken down holding
@@ -117,6 +138,8 @@ func (s *surface) load(url string) {
 	cURL := C.CString(url)
 	defer C.free(unsafe.Pointer(cURL))
 	switch s.kind {
+	case cardSurface, readerSurface:
+		C.fd_native_card_load(s.p, cURL)
 	case dockSurface:
 		C.fd_native_dock_load(s.p, cURL)
 	case sheetSurface:
@@ -145,6 +168,8 @@ func (s *surface) send(message map[string]any) {
 		C.fd_native_orchestrator_receive(s.p, cText)
 	case sheetSurface:
 		C.fd_native_sheet_receive(s.p, cText)
+	case cardSurface, readerSurface:
+		C.fd_native_card_receive(s.p, cText)
 	case dockSurface:
 		C.fd_native_dock_receive(s.p, cText)
 	default:
@@ -158,6 +183,8 @@ func (s *surface) focus() {
 		C.fd_native_dock_focus(s.p)
 	case sheetSurface:
 		C.fd_native_sheet_focus(s.p)
+	case cardSurface, readerSurface:
+		C.fd_native_card_focus(s.p)
 	case "orchestrator":
 		C.fd_native_orchestrator_focus(s.p)
 	default:
@@ -175,6 +202,8 @@ func (s *surface) close() {
 		C.fd_native_dock_destroy(s.p)
 	case sheetSurface:
 		C.fd_native_sheet_destroy(s.p)
+	case cardSurface, readerSurface:
+		C.fd_native_card_destroy(s.p)
 	case "orchestrator":
 		C.fd_native_orchestrator_destroy(s.p)
 	default:
@@ -230,6 +259,8 @@ type surfaceProbe struct {
 	sheet sheetProbe
 	// A card's docked native terminal, made and taken down in the frame's dock view.
 	dock dockProbe
+	// The native card sheet and reader, made and taken down in the frame's sheet view.
+	card cardProbe
 }
 
 func probeSurfacesForTest() surfaceProbe {
@@ -249,6 +280,7 @@ func probeSurfacesForTest() surfaceProbe {
 	out.orchestrator = probeNativeOrchestratorForTest(f)
 	out.sheet = probeNativeSheetForTest(f)
 	out.dock = probeNativeDockForTest(f)
+	out.card = probeNativeCardForTest(f)
 
 	// The sessions panel is at x 1156-1504: its edge is the width strip's.
 	out.clickOnEdgeReachesStrip = C.fd_test_hit_within(f.p, 1156, 491, C.fd_test_strip(f.p, 1)) != 0

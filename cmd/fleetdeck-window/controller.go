@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"math"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -62,7 +63,16 @@ type (
 		Short, URL, Theme string
 		Gen               int
 	}
-	// closeSheet is the native session sheet taken down.
+	// openCardSheet is the native card sheet (Kind cardSurface) opened on the
+	// card at Path, on the tab of Doc ("" the card's own), or the reader
+	// (Kind readerSurface) on the document at Path, named as surface Kind of
+	// generation Gen, in the theme Theme. It replaces any sheet open.
+	openCardSheet struct {
+		Kind, Path, Doc, URL, Theme string
+		Gen                         int
+	}
+	// closeSheet is whichever native sheet is open taken down: the session's,
+	// the card's or the reader.
 	closeSheet struct{}
 	// openDock is the native terminal of a card's docked session made on
 	// Short, named as surface dockSurface of generation Gen, in the theme
@@ -101,6 +111,17 @@ type dockReport struct {
 // sheetSurface is the native session sheet's kind among the surfaces: it is
 // no side surface, has no page to watch, and comes and goes on its own.
 const sheetSurface = "session"
+
+// cardSurface and readerSurface are the native card sheet and the document
+// reader among the surfaces: like the session sheet they have no page, lie in
+// its place over the board, and only one of the three is open at a time.
+const (
+	cardSurface   = "card"
+	readerSurface = "reader"
+)
+
+// nativeSheets is every kind that lies in the sheet's place over the board.
+var nativeSheets = []string{sheetSurface, cardSurface, readerSurface}
 
 // hostVersion is the layout report's version this window frames; a page of
 // another version stays one plain web view (web/js/host.js HOST_VERSION).
@@ -150,6 +171,10 @@ type controller struct {
 	// The sheet is the window's, so a reload of the board's page keeps it.
 	sheet    string
 	sheetGen int
+	// paper is the kind of the card sheet or reader open in the sheet's
+	// place (cardSurface, readerSurface), "" with none; it counts its
+	// generations with the session sheet's.
+	paper string
 	// dock is the session whose native terminal lies over a card's dock, ""
 	// with none; dockGen counts the docks made. The dock is the board page's:
 	// a reload of the page takes it down.
@@ -219,6 +244,7 @@ func (c *controller) takeDown() {
 	c.framed = false
 	c.loads = map[string]*pageWatch{}
 	c.sheet = ""
+	c.paper = ""
 	c.dock = ""
 }
 
@@ -286,9 +312,9 @@ func (c *controller) pageLoaded(surface, state string) []effect {
 // made between them.
 func (c *controller) current(name string) (string, bool) {
 	kind, gen, ok := parseSurfaceName(name)
-	// The sheet and the dock have no page: nothing of a page's load or
+	// The sheets and the dock have no page: nothing of a page's load or
 	// navigation is theirs.
-	if !ok || kind == sheetSurface || kind == dockSurface {
+	if !ok || kind == dockSurface || slices.Contains(nativeSheets, kind) {
 		return "", false
 	}
 	c.mu.Lock()
@@ -350,19 +376,37 @@ func (c *controller) follow(surface string, v loadVerdict, waited time.Duration)
 	return nil
 }
 
-// open is opening something from any surface: cards, documents and domains
-// open in the board and close the session sheet, which would lie over them;
-// a session opens in the native sheet over the board. The orchestrator's
-// pinned session is its own panel: its callers send it there.
-func (c *controller) open(kind, path, short string) []effect {
+// open is opening something from any surface. A session opens in the native
+// session sheet over the board, a card in the native card sheet (on the tab
+// of doc, a link name or a document's path, when given), a document in the
+// native reader: one sheet at a time, each replacing the last. A domain and a
+// card's review open in the board, the sheet over it going first: the review
+// is still the board page's, and its way back opens the card here again. The
+// orchestrator's pinned session is its own panel: its callers send it there.
+func (c *controller) open(kind, path, short, doc string) []effect {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.framed {
 		return nil
 	}
 	switch kind {
-	case "card", "doc", "domain":
-		out := append(c.sheetGone(), c.to("board", map[string]any{"type": "open", "kind": kind, "path": path})...)
+	case "card", "doc":
+		if path == "" {
+			return nil
+		}
+		paper := cardSurface
+		if kind == "doc" {
+			paper, doc = readerSurface, ""
+		}
+		c.sheet, c.paper = "", paper
+		c.sheetGen++
+		return []effect{openCardSheet{Kind: paper, Path: path, Doc: doc, URL: c.pageURL(c.fleet), Theme: c.themeChoice, Gen: c.sheetGen}}
+	case "domain", "review":
+		message := map[string]any{"type": "open", "kind": kind, "path": path}
+		if doc != "" {
+			message["doc"] = doc
+		}
+		out := append(c.sheetGone(), c.to("board", message)...)
 		return append(out, focusSurface{Surface: "board"})
 	case "session":
 		if short == "" {
@@ -371,7 +415,7 @@ func (c *controller) open(kind, path, short string) []effect {
 		if short == c.sheet {
 			return []effect{focusSurface{Surface: sheetSurface}}
 		}
-		c.sheet = short
+		c.sheet, c.paper = short, ""
 		c.sheetGen++
 		return []effect{openSheet{Short: short, URL: c.pageURL(c.fleet), Theme: c.themeChoice, Gen: c.sheetGen}}
 	case "orchestrator":
@@ -380,9 +424,10 @@ func (c *controller) open(kind, path, short string) []effect {
 	return nil
 }
 
-// sheetClosed is the session sheet's own close, or the board opening a sheet
-// of its own (a card, a document, a review) that the session sheet would lie
-// over: the sheet goes, and the keys go back to the board.
+// sheetClosed is a native sheet's own close -- the session's, the card's or
+// the reader's -- or the board opening a sheet of its own (a review) that the
+// native sheet would lie over: the sheet goes, and the keys go back to the
+// board.
 func (c *controller) sheetClosed() []effect {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -393,12 +438,12 @@ func (c *controller) sheetClosed() []effect {
 	return append(out, focusSurface{Surface: "board"})
 }
 
-// sheetGone takes the session sheet down, if one is open. The caller holds c.mu.
+// sheetGone takes the native sheet down, if one is open. The caller holds c.mu.
 func (c *controller) sheetGone() []effect {
-	if c.sheet == "" {
+	if c.sheet == "" && c.paper == "" {
 		return nil
 	}
-	c.sheet = ""
+	c.sheet, c.paper = "", ""
 	return []effect{closeSheet{}}
 }
 
@@ -530,6 +575,9 @@ func (c *controller) theme(choice string) []effect {
 	}
 	if c.framed && c.sheet != "" {
 		out = append(out, sendTo{Surface: sheetSurface, Message: map[string]any{"type": "theme", "choice": choice}})
+	}
+	if c.framed && c.paper != "" {
+		out = append(out, sendTo{Surface: c.paper, Message: map[string]any{"type": "theme", "choice": choice}})
 	}
 	if c.framed && c.dock != "" {
 		out = append(out, sendTo{Surface: dockSurface, Message: map[string]any{"type": "theme", "choice": choice}})

@@ -322,3 +322,22 @@ func TestAFoldedSessionShowsNoNativeTerminal(t *testing.T) {
 		t.Fatal("a native terminal shown over a folded session passed")
 	}
 }
+
+// The window's native card sheet reports under the board's line, its terminal
+// a view of its own in the place (native false) drawn as its screen: the same
+// gates hold it, the screen to the place's width among them.
+func TestTheNativeCardSheetsReportIsHeldToTheSameGates(t *testing.T) {
+	line := func(screenW string) string {
+		return cardSheetPrefix + `{"report":"cardSheet","open":true,"stage":{"x":14,"y":82,"w":714,"h":766},` +
+			`"pane":{"x":14,"y":82,"w":714,"h":340},"dock":{"x":14,"y":426.7,"w":714,"h":421.3},` +
+			`"terminal":{"open":true,"attached":true,"native":false,"screen":{"x":22,"y":460.5,"w":` + screenW + `,"h":379.5},"x":22,"y":460.7,"w":698,"h":379.3},` +
+			`"place":"bottom","chosen":"bottom","tab":"/d/report.md","author":{"short":"ab12cd34","from":"document"},` +
+			`"control":{"x":677,"y":434.7,"w":43,"h":20},"body":"Report: the questions"}` + "\n"
+	}
+	if got := cardSheetCheck(line("698"), []string{"carddoc-bottom"}); len(got) != 0 {
+		t.Fatalf("a native sheet in its place: %q", got)
+	}
+	if got := strings.Join(cardSheetCheck(line("300"), []string{"carddoc-bottom"}), "\n"); !strings.Contains(got, "the terminal does not fill its place") {
+		t.Fatalf("a narrow screen: %q", got)
+	}
+}

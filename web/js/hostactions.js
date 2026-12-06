@@ -24,6 +24,8 @@ export function wireHostActions(win, host, targets) {
         else if (message.kind === "doc") targets.openDoc(message.path);
         else if (message.kind === "session") targets.openSession(message.short);
         else if (message.kind === "domain") targets.openDomain(message.path ?? "");
+        // The native card sheet's review icon, on the tab it was pressed on.
+        else if (message.kind === "review") targets.openReview?.(message.path, message.doc ? { doc: message.doc } : {});
         return;
       case "limits":
         targets.toggleLimits?.(Number.isFinite(message.left) ? { left: message.left, top: message.top } : undefined);

@@ -3,8 +3,9 @@
 
 // The terminal of a card's docked session drawn natively
 // (macos/Sources/FleetdeckWindowKit/NativeDock.swift), in place of the xterm
-// web/js/carddock.js makes in a browser tab. The card sheet around it stays
-// the board's page: the page keeps the terminal's box and says where it is
+// web/js/carddock.js makes in a browser tab. Only a card's review docks its
+// session this way now (the card sheet is native, nativecard_darwin.h); the
+// review around it stays the board's page: the page keeps the terminal's box and says where it is
 // (fleetdeckDockTerminal), and the window lays the frame's dock view over it
 // (fd_frame_place_dock).
 //

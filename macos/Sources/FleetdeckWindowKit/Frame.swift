@@ -139,8 +139,11 @@ final class SheetScrim: NSView {
             : NSColor(srgbRed: 20 / 255, green: 22 / 255, blue: 28 / 255, alpha: 0.16).cgColor
     }
 
-    // A press on the dimmed board goes nowhere, as one on the page's scrim did.
-    override func mouseDown(with event: NSEvent) {}
+    /// What a press on it does: nothing under the session sheet, as on the
+    /// page's scrim; the card sheet and the reader close (NativeCardSheet.swift).
+    var onPress: (() -> Void)?
+
+    override func mouseDown(with event: NSEvent) { onPress?() }
 }
 
 // --- the frame -----------------------------------------------------------------
