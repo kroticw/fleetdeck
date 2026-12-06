@@ -41,6 +41,10 @@ func TestTheCardSheetOpensOnTheDocumentItWasAskedFor(t *testing.T) {
 	if s := cardStep(t, "card docs"); !reflect.DeepEqual(s.Tabs, []string{"card", "/d/report.md"}) || s.Active != "/d/report.md" {
 		t.Errorf("documents listed: %+v, want the report's tab open", s)
 	}
+	// The list before the card (CI's stand found the sheet left on the card's tab).
+	if s := cardStep(t, "card docs first"); s.Active != "/d/report.md" {
+		t.Errorf("documents listed before the card arrived: %+v, want the report's tab open", s)
+	}
 	// A stand's carddoc-bottom opens the place: a live author has a terminal.
 	if s := cardStep(t, "card laid out"); !s.Terminal {
 		t.Errorf("laid out: %+v, want the author's terminal in the place", s)

@@ -91,6 +91,14 @@ func probeNativeCardForTest(f *frame) cardProbe {
 	out.states["card report"] = run(c, "report")
 	c.close()
 
+	// The documents' list answered before the first snapshot brought the card,
+	// as on CI's runners: the sheet still opens on the document asked for.
+	early := newNativeCard(f.sheet(), cardSurface, 3, "/b/active/T-7.md", "report", "light", false, "")
+	early.load(page)
+	run(early, "docs:"+probeCardDocs)
+	out.states["card docs first"] = run(early, "snapshot:"+probeCardSnapshot)
+	early.close()
+
 	r := newNativeCard(f.sheet(), readerSurface, 2, "/d/report.md", "", "", false, "")
 	r.load(page)
 	out.states["reader"] = run(r, "snapshot:"+probeCardSnapshot)

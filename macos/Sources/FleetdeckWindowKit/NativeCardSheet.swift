@@ -183,7 +183,9 @@ final class CardSheetModel {
         for (field, value) in pending where card.map({ Self.value(of: field, $0) == value }) ?? false {
             pending[field] = nil
         }
-        if let name = wanted, docs != nil {
+        // The tabs come from the card, so the document asked for waits for the
+        // snapshot that brings it too: the list may answer first.
+        if let name = wanted, docs != nil, card != nil {
             wanted = nil
             if let doc = docForLink(docs, name) ?? docs?.first(where: { $0.path == name }), tabs.contains(where: { $0.key == doc.path }) {
                 active = doc.path
