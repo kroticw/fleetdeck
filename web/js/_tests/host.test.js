@@ -4,7 +4,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { HOST_VERSION, readHost, callHost, onHostMessage } from "../host.js";
+import { HOST_VERSION, readHost, callHost, onHostMessage, pageDuties, pageOverOpen, watchPageOver } from "../host.js";
 
 test("a page with no host is the browser layout", () => {
   assert.equal(readHost({}), null);
@@ -57,4 +57,84 @@ test("a message from the window reaches the handler; a malformed one does not", 
   stop();
   win.fleetdeckHost.receive({ type: "show", section: "board" });
   assert.deepEqual(got, ["show"]);
+});
+
+// The window draws the board natively over the page (NativeBoard.swift) and
+// says so; a window that does not, or a browser tab, is read as before.
+test("a host that draws the board natively says so, and no other does", () => {
+  const native = { fleetdeckHost: { version: HOST_VERSION, surface: "board", glass: "glass", nativeBoard: true } };
+  assert.deepEqual(readHost(native), { surface: "board", glass: "glass", nativeBoard: true });
+  const stand = { fleetdeckHost: { ...native.fleetdeckHost, stand: true, standOpen: "newcard" } };
+  assert.deepEqual(readHost(stand), { surface: "board", glass: "glass", nativeBoard: true, stand: true, open: ["newcard"] });
+  const older = { fleetdeckHost: { version: HOST_VERSION, surface: "board", glass: "glass", nativeBoard: "yes" } };
+  assert.deepEqual(readHost(older), { surface: "board", glass: "glass" });
+});
+
+test("under the native board the page leaves the bar, the stand reports and the stand's form to it", () => {
+  const duties = pageDuties({ surface: "board", glass: "glass", nativeBoard: true, stand: true, open: ["newcard"] });
+  assert.deepEqual(duties, {
+    layout: true,
+    theme: true,
+    capsules: false,
+    standReports: false,
+    standNewCard: false,
+    sections: true,
+    pageOver: true,
+  });
+});
+
+test("a window with no native board keeps the page publishing as it did", () => {
+  assert.deepEqual(pageDuties({ surface: "board", glass: "glass", stand: true, open: ["newcard"] }), {
+    layout: true,
+    theme: true,
+    capsules: true,
+    standReports: true,
+    standNewCard: true,
+    sections: false,
+    pageOver: false,
+  });
+  assert.equal(pageDuties({ surface: "board", glass: "glass" }).standReports, false, "a person's window reports nothing");
+});
+
+test("a browser tab tells no window anything", () => {
+  assert.deepEqual(Object.values(pageDuties(null)), [false, false, false, false, false, false, false]);
+});
+
+// The page's own windows: a dialog (the domain windows) or the limits menu.
+function fakeDoc(open) {
+  return {
+    body: {},
+    querySelector: (selector) => (open.some((name) => selector.includes(name)) ? {} : null),
+  };
+}
+
+test("a dialog or the limits menu open is the page over the board", () => {
+  assert.equal(pageOverOpen(fakeDoc([])), false);
+  assert.equal(pageOverOpen(fakeDoc([".dialog-scrim"])), true);
+  assert.equal(pageOverOpen(fakeDoc([".limits-popover"])), true);
+  assert.equal(pageOverOpen(null), false);
+});
+
+test("the page says when a window of its own opens over the board and when it closes, once each", () => {
+  const open = [];
+  let changed = null;
+  const doc = { body: {}, querySelector: () => (open.length ? {} : null) };
+  const win = {
+    document: doc,
+    MutationObserver: class {
+      constructor(callback) {
+        changed = callback;
+      }
+      observe() {}
+    },
+  };
+  const said = [];
+  watchPageOver(win, (over) => said.push(over));
+  changed();
+  open.push("dialog");
+  changed();
+  changed();
+  open.pop();
+  changed();
+  assert.deepEqual(said, [false, true, false]);
 });

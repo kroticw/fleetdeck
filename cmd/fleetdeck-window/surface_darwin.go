@@ -4,6 +4,7 @@ package main
 #cgo LDFLAGS: -framework Cocoa -framework WebKit -framework SwiftUI
 #include <stdlib.h>
 #include "frame_darwin.h"
+#include "nativeboard_darwin.h"
 #include "nativecard_darwin.h"
 #include "nativeorchestrator_darwin.h"
 #include "nativereview_darwin.h"
@@ -20,8 +21,8 @@ import (
 )
 
 // surface is a panel the Swift layer draws natively inside the window: a side
-// panel (the orchestrator's column, the sessions column), the session sheet,
-// the card sheet, the reader, or a card's review. Every method is AppKit and
+// panel (the orchestrator's column, the sessions column), the board, the
+// session sheet, the card sheet, the reader, or a card's review. Every method is AppKit and
 // runs on the main thread.
 type surface struct {
 	p    unsafe.Pointer
@@ -71,6 +72,21 @@ func newNativeOrchestrator(container unsafe.Pointer, gen int, glass glassMode, o
 		stand = 1
 	}
 	return &surface{p: C.fd_native_orchestrator_create(container, name, cGlass, stand, cOpen), kind: "orchestrator", gen: gen}
+}
+
+// newNativeBoard makes the native board in container (the frame's board
+// layer), named as the nativeBoardSurface of generation gen. It loads nothing:
+// load does. On a stand it reports what the board page reported there, and
+// opens what standOpen names (newcard).
+func newNativeBoard(container unsafe.Pointer, gen int, glass glassMode, onStand bool, standOpen string) *surface {
+	cs := []*C.char{C.CString(surfaceName(nativeBoardSurface, gen)), C.CString(string(glass)), C.CString(standOpen)}
+	defer func() {
+		for _, c := range cs {
+			C.free(unsafe.Pointer(c))
+		}
+	}()
+	p := C.fd_native_board_create(container, cs[0], cs[1], cBool(onStand), cs[2])
+	return &surface{p: p, kind: nativeBoardSurface, gen: gen}
 }
 
 // newNativeSheet makes the native session sheet on short in container (the
@@ -128,6 +144,8 @@ func (s *surface) load(url string) {
 	cURL := C.CString(url)
 	defer C.free(unsafe.Pointer(cURL))
 	switch s.kind {
+	case nativeBoardSurface:
+		C.fd_native_board_load(s.p, cURL)
 	case cardSurface, readerSurface:
 		C.fd_native_card_load(s.p, cURL)
 	case reviewSurface:
@@ -154,6 +172,8 @@ func (s *surface) send(message map[string]any) {
 	cText := C.CString(string(text))
 	defer C.free(unsafe.Pointer(cText))
 	switch s.kind {
+	case nativeBoardSurface:
+		C.fd_native_board_receive(s.p, cText)
 	case "orchestrator":
 		C.fd_native_orchestrator_receive(s.p, cText)
 	case sheetSurface:
@@ -167,8 +187,14 @@ func (s *surface) send(message map[string]any) {
 	}
 }
 
-func (s *surface) focus() {
+func (s *surface) focus() { s.takeFocus() }
+
+// takeFocus gives the surface the keys: false for the native board while it
+// is hidden, when the page under it is to have them.
+func (s *surface) takeFocus() bool {
 	switch s.kind {
+	case nativeBoardSurface:
+		return C.fd_native_board_focus(s.p) != 0
 	case reviewSurface:
 		C.fd_native_review_focus(s.p)
 	case sheetSurface:
@@ -180,6 +206,7 @@ func (s *surface) focus() {
 	default:
 		C.fd_native_sessions_focus(s.p)
 	}
+	return true
 }
 
 // close takes the panel down and releases it; s is not used after.
@@ -188,6 +215,8 @@ func (s *surface) close() {
 		s.calls.close()
 	}
 	switch s.kind {
+	case nativeBoardSurface:
+		C.fd_native_board_destroy(s.p)
 	case reviewSurface:
 		C.fd_native_review_destroy(s.p)
 	case sheetSurface:
@@ -251,6 +280,8 @@ type surfaceProbe struct {
 	review reviewProbe
 	// The native card sheet and reader, made and taken down in the frame's sheet view.
 	card cardProbe
+	// The native board, made and taken down in the frame's board layer.
+	board boardProbe
 }
 
 func probeSurfacesForTest() surfaceProbe {
@@ -271,6 +302,7 @@ func probeSurfacesForTest() surfaceProbe {
 	out.sheet = probeNativeSheetForTest(f)
 	out.card = probeNativeCardForTest(f)
 	out.review = probeNativeReviewForTest(f)
+	out.board = probeNativeBoardForTest(f)
 
 	// The sessions panel is at x 1156-1504: its edge is the width strip's.
 	out.clickOnEdgeReachesStrip = C.fd_test_hit_within(f.p, 1156, 491, C.fd_test_strip(f.p, 1)) != 0

@@ -25,7 +25,8 @@ func handleStandReports(b *bridge, onStand bool, logf func(format string, args .
 		// The native card sheet lies where the board page's did, and says what
 		// it said under the board's line: scripts/ci-window-stand.sh and
 		// scripts/standcheck read that line.
-		if reportSubject(args) == "card sheet" {
+		// The native board says what the board page said, under the same line.
+		if reportSubject(args) == "card sheet" || surfaceKind(surface) == nativeBoardSurface {
 			logf("%s", boardStandReportLine(args))
 			return nil, nil
 		}

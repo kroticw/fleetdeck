@@ -24,6 +24,9 @@ func TestTheDefaultLayoutMatchesTheDesign(t *testing.T) {
 		// A session's sheet: under the bar and the board's 52 pt head, 16 pt
 		// clear of the sessions panel and the window's bottom.
 		Sheet: rect{X: 396, Y: 104, W: 742, H: 862},
+		// The native board's layer: from the orchestrator panel's edge to the
+		// sessions panel's, under the bar, down to the window's bottom.
+		Area: rect{X: 378, Y: 52, W: 776, H: 930},
 
 		OrchestratorResizable: true,
 		SessionsResizable:     true,

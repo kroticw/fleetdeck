@@ -44,13 +44,15 @@ func (f *fakeNatives) showToolbar(visible bool) {
 	f.calls = append(f.calls, fmt.Sprintf("toolbar %v", visible))
 }
 
-func TestCreatingSurfacesMakesBothColumnsOnTheSameAddress(t *testing.T) {
+func TestCreatingSurfacesMakesBothColumnsAndTheBoardOnTheSameAddress(t *testing.T) {
 	f := &fakeNatives{}
 	runEffects(f, []effect{createSurfaces{Fleet: "work", URL: "http://127.0.0.1:7777/?fleet=work", Glass: glassModeGlass, Gen: 3}})
-	// Both of a pair are of the generation the controller gave them.
+	// All three are of the generation the controller gave them: the native
+	// board between the columns, over the board's page.
 	want := []string{
 		"create orchestrator http://127.0.0.1:7777/?fleet=work glass 3",
 		"create sessions http://127.0.0.1:7777/?fleet=work glass 3",
+		"create nativeboard http://127.0.0.1:7777/?fleet=work glass 3",
 	}
 	if !reflect.DeepEqual(f.calls, want) {
 		t.Fatalf("calls = %v", f.calls)

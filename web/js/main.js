@@ -20,7 +20,7 @@ import { renderBuildBanner, pageStorage, rememberOpenSession, takeOpenSession } 
 import { rememberFleet, switchFleet, fleetEntries } from "./fleet.js";
 import { isWaiting } from "./needs.js";
 import { t, followLanguage } from "./i18n.js";
-import { readHost, callHost } from "./host.js";
+import { readHost, callHost, watchPageOver, pageDuties } from "./host.js";
 import { regionsFor, layoutReport } from "./surfaces.js";
 import { wireHostActions } from "./hostactions.js";
 import { routesFor, windowSheet } from "./hostroutes.js";
@@ -50,6 +50,11 @@ if (host) {
   document.documentElement.dataset.surface = host.surface;
   showGlass();
 }
+// In the window the board is drawn natively over this page (web/js/host.js):
+// the page keeps the settings and the domain windows, and leaves the bar, the
+// board's stand reports and its tab row's own controls to the native board.
+const duties = pageDuties(host);
+if (host?.nativeBoard) document.documentElement.dataset.nativeBoard = "true";
 const center = regions.has("center");
 const kept = {
   header: regions.has("header"),
@@ -342,7 +347,9 @@ let sections = null;
 // The settings section once built: the limits menu opens one of its sections.
 let settingsView = null;
 if (regions.has("center")) {
-  sections = createSections(document.getElementById("tabs"), [
+  sections = createSections(
+    document.getElementById("tabs"),
+    [
     { id: "board", label: t("tab_board"), root: document.getElementById("board") },
     {
       id: "docs",
@@ -358,7 +365,10 @@ if (regions.has("center")) {
         settingsView = renderSettings(document.getElementById("settings"), { onSaved: followSettings });
       },
     },
-  ]);
+    ],
+    // The native board follows the tabs pressed here, shown with the settings.
+    { onShow: duties.sections ? (id) => callHost(window, "fleetdeckSection", id) : undefined },
+  );
 
   // After the tabs, not before: createSections replaces the row's children.
   // The board island's head: "Find card" and "+ Card" beside the tabs (T-226).
@@ -374,7 +384,8 @@ if (regions.has("center")) {
   // of the centre column above the board.
   renderCommitNote(document.getElementById("center"), { before: document.getElementById("board") });
   // A stand's frame with the form open (web/js/host.js, open).
-  if (host?.open?.includes("newcard")) newCard.open();
+  // The native board opens its own on a stand.
+  if (duties.standNewCard) newCard.open();
 }
 
 // The window's bar (web/js/capsules.js), handed over by the board whenever
@@ -406,7 +417,8 @@ if (host?.surface === "board" && typeof window[UPDATE_BINDING] === "function") {
   }
 }
 function publishCapsules() {
-  if (host?.surface !== "board") return;
+  // The native board publishes the bar's model from the same snapshot.
+  if (!duties.capsules) return;
   const style = getComputedStyle(document.documentElement);
   const token = (name) => style.getPropertyValue(name).trim();
   const colors = {
@@ -450,8 +462,9 @@ subscribe(publishCapsules);
 // until that event says the page is up, and by then this is listening.
 if (host) {
   const page = document.documentElement;
-  // On a CI stand only: the board's scrolling, in the window's log.
-  const boardEl = host.stand && host.surface === "board" ? document.getElementById("board") : null;
+  // On a CI stand only: the board's scrolling, in the window's log. The native
+  // board says its own (NativeBoard.swift).
+  const boardEl = duties.standReports ? document.getElementById("board") : null;
   const reportBoardScroll = boardEl ? watchBoardScroll(window, boardEl, (report) => callHost(window, "fleetdeckStandReport", report)) : null;
   // And whether a scrolled column keeps its place while the panel's snapshots come in.
   if (boardEl) probeColumnScroll(window, boardEl, (report) => callHost(window, "fleetdeckStandReport", report), subscribe);
@@ -462,7 +475,9 @@ if (host) {
   // the window's native card sheet reports itself (NativeCardSheet.swift).
   // And how the capsules the page draws read in the window's material: the
   // board's new card form (web/js/standcontrols.js).
-  if (host.stand) watchControls(window, host.surface, (report) => callHost(window, "fleetdeckStandReport", report));
+  if (duties.standReports) watchControls(window, host.surface, (report) => callHost(window, "fleetdeckStandReport", report));
+  // A window of the page's own over the board: the native board steps aside.
+  if (duties.pageOver) watchPageOver(window, (over) => callHost(window, "fleetdeckPageOver", over));
   // The window's limits capsule opens this menu: the header's table, under
   // the capsule row, kept current with each snapshot while it is open.
   // Its Sources button: the settings' panel section, where the limits are switched on.
@@ -503,6 +518,8 @@ if (host) {
       windowGlass = glass;
       showGlass();
     },
+    // The native board's tab row chose a section.
+    showSection: (id) => sections?.show(id),
   });
 }
 

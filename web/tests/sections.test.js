@@ -131,3 +131,19 @@ test("a section whose element is missing is skipped, not fatal", () => {
   assert.equal(board.hidden, false);
   assert.match(errors.join(" "), /docs/);
 });
+
+// In the window the native board follows the page's tab row: every section
+// shown is heard, the first one too.
+test("every section shown is heard by id", () => {
+  const heard = [];
+  createSections(
+    tabs,
+    [
+      { id: "board", label: "Board", root: board },
+      { id: "docs", label: "Docs", root: docs },
+    ],
+    { onShow: (id) => heard.push(id) },
+  );
+  fireEvent(tabs.querySelector('[data-section="docs"]'), "click");
+  assert.deepEqual(heard, ["board", "docs"]);
+});

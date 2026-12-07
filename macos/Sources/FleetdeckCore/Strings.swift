@@ -368,5 +368,18 @@ public struct Strings: Sendable {
         "limits_updated": ("updated", "обновлено"),
         "resets_in": ("resets in", "сброс через"),
         "last_known": ("last known", "последнее известное"),
+        // The board's docs tab (web/js/docs.js).
+        "docs_filter": ("Filter by title", "Фильтр по названию"),
+        "docs_by_task": ("By task", "По задаче"),
+        "docs_by_date": ("By date", "По дате"),
+        "docs_newest": ("Newest", "Новые"),
+        "docs_oldest": ("Oldest", "Старые"),
+        "docs_newest_hint": ("Newest first — press for oldest first", "Новые сверху — нажмите, чтобы старые сверху"),
+        "docs_oldest_hint": ("Oldest first — press for newest first", "Старые сверху — нажмите, чтобы новые сверху"),
+        "docs_sort": ("Sort", "Сортировка"),
+        "docs_no_task": ("No task", "Без задачи"),
+        "pick_doc": ("pick a document", "выберите документ"),
+        "docs_empty": ("no documents in the configured directories", "в настроенных каталогах нет документов"),
+        "docs_list_failed": ("the documentation could not be listed", "не удалось построить список документации"),
     ]
 }

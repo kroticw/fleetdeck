@@ -8,7 +8,7 @@
 import { onHostMessage } from "./host.js";
 
 const ACCEPTS = {
-  board: new Set(["open", "limits", "limitSources", "setTheme", "insets", "glass"]),
+  board: new Set(["open", "limits", "limitSources", "setTheme", "insets", "glass", "section"]),
 };
 
 // The theme the window's bar may set: ui.theme's own values, "" the system's.
@@ -42,6 +42,11 @@ export function wireHostActions(win, host, targets) {
         return;
       case "glass":
         targets.setGlass(message.glass);
+        return;
+      case "section":
+        // The native board's tab row chose a section: Settings is the page's,
+        // the board and the documents its own drawn over the page.
+        if (typeof message.id === "string") targets.showSection?.(message.id);
         return;
     }
   });

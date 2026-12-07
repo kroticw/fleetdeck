@@ -96,6 +96,13 @@ enum Design {
         static let textMuted = dynamic(0x4a4d55, 0xaaaeb6)
         static let textFaint = dynamic(0x60636b, 0x8d929b)
         static let codeBg = dynamic(0x14161c, 0x000000, alpha: (0.045, 0.32))
+        // The grounds and the controls' material the board's stand report
+        // weighs its new card form against (BoardViews.swift FormMaterial).
+        static let bg = dynamic(0xececf1, 0x0b0c10)
+        static let surface = dynamic(0xffffff, 0x111216)
+        static let surfaceRaised = dynamic(0xffffff, 0x18191e)
+        static let surfaceOnGlass = dynamic(0xffffff, 0x1e2028, alpha: (0.74, 0.72))
+        static let glassControl = dynamic(0xffffff, 0xffffff, alpha: (0.66, 0.08))
     }
 
     /// A colour with a light and a dark value, resolved in the appearance it is
