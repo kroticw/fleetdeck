@@ -5,8 +5,8 @@ package main
 #include <stdlib.h>
 #include "frame_darwin.h"
 #include "nativecard_darwin.h"
-#include "nativedock_darwin.h"
 #include "nativeorchestrator_darwin.h"
+#include "nativereview_darwin.h"
 #include "nativesessions_darwin.h"
 #include "nativesheet_darwin.h"
 #include "testhelpers_darwin.h"
@@ -21,7 +21,8 @@ import (
 
 // surface is a panel the Swift layer draws natively inside the window: a side
 // panel (the orchestrator's column, the sessions column), the session sheet,
-// the card sheet, the reader, or a card's dock. Every method is AppKit and runs on the main thread.
+// the card sheet, the reader, or a card's review. Every method is AppKit and
+// runs on the main thread.
 type surface struct {
 	p    unsafe.Pointer
 	kind string
@@ -108,29 +109,18 @@ func newNativeCard(container unsafe.Pointer, kind string, gen int, path, doc, th
 	return &surface{p: p, kind: kind, gen: gen}
 }
 
-// newNativeDock makes the native terminal of a card's docked session short in
-// container (the frame's dock view), named as surface dockSurface of
-// generation gen; the keys go back to board when it is taken down holding
-// them. It loads and attaches nothing: load and attachDock do.
-func newNativeDock(container, board unsafe.Pointer, gen int, short, theme string, onStand bool) *surface {
-	name := C.CString(surfaceName(dockSurface, gen))
-	cShort := C.CString(short)
-	cTheme := C.CString(theme)
+// newNativeReview makes the native review sheet of the card at path in
+// container (the frame's sheet view), named as surface reviewSurface of
+// generation gen; its way back opens the card on the tab of doc. It loads
+// nothing: load does.
+func newNativeReview(container unsafe.Pointer, gen int, path, doc, theme string) *surface {
+	cs := []*C.char{C.CString(surfaceName(reviewSurface, gen)), C.CString(path), C.CString(doc), C.CString(theme)}
 	defer func() {
-		C.free(unsafe.Pointer(name))
-		C.free(unsafe.Pointer(cShort))
-		C.free(unsafe.Pointer(cTheme))
+		for _, c := range cs {
+			C.free(unsafe.Pointer(c))
+		}
 	}()
-	p := C.fd_native_dock_create(container, board, name, cShort, cTheme, cBool(onStand))
-	return &surface{p: p, kind: dockSurface, gen: gen}
-}
-
-// attachDock attaches the dock's terminal, or lets it go; any other surface
-// has no such thing.
-func (s *surface) attachDock(attached bool) {
-	if s.kind == dockSurface {
-		C.fd_native_dock_attach(s.p, cBool(attached))
-	}
+	return &surface{p: C.fd_native_review_create(container, cs[0], cs[1], cs[2], cs[3]), kind: reviewSurface, gen: gen}
 }
 
 func (s *surface) load(url string) {
@@ -140,8 +130,8 @@ func (s *surface) load(url string) {
 	switch s.kind {
 	case cardSurface, readerSurface:
 		C.fd_native_card_load(s.p, cURL)
-	case dockSurface:
-		C.fd_native_dock_load(s.p, cURL)
+	case reviewSurface:
+		C.fd_native_review_load(s.p, cURL)
 	case sheetSurface:
 		C.fd_native_sheet_load(s.p, cURL)
 	case "orchestrator":
@@ -170,8 +160,8 @@ func (s *surface) send(message map[string]any) {
 		C.fd_native_sheet_receive(s.p, cText)
 	case cardSurface, readerSurface:
 		C.fd_native_card_receive(s.p, cText)
-	case dockSurface:
-		C.fd_native_dock_receive(s.p, cText)
+	case reviewSurface:
+		C.fd_native_review_receive(s.p, cText)
 	default:
 		C.fd_native_sessions_receive(s.p, cText)
 	}
@@ -179,8 +169,8 @@ func (s *surface) send(message map[string]any) {
 
 func (s *surface) focus() {
 	switch s.kind {
-	case dockSurface:
-		C.fd_native_dock_focus(s.p)
+	case reviewSurface:
+		C.fd_native_review_focus(s.p)
 	case sheetSurface:
 		C.fd_native_sheet_focus(s.p)
 	case cardSurface, readerSurface:
@@ -198,8 +188,8 @@ func (s *surface) close() {
 		s.calls.close()
 	}
 	switch s.kind {
-	case dockSurface:
-		C.fd_native_dock_destroy(s.p)
+	case reviewSurface:
+		C.fd_native_review_destroy(s.p)
 	case sheetSurface:
 		C.fd_native_sheet_destroy(s.p)
 	case cardSurface, readerSurface:
@@ -257,8 +247,8 @@ type surfaceProbe struct {
 	orchestrator orchestratorProbe
 	// The native session sheet, made and taken down in the frame's sheet view.
 	sheet sheetProbe
-	// A card's docked native terminal, made and taken down in the frame's dock view.
-	dock dockProbe
+	// The native review sheet, made and taken down in the frame's sheet view.
+	review reviewProbe
 	// The native card sheet and reader, made and taken down in the frame's sheet view.
 	card cardProbe
 }
@@ -279,8 +269,8 @@ func probeSurfacesForTest() surfaceProbe {
 	surfaceEvents.Unlock()
 	out.orchestrator = probeNativeOrchestratorForTest(f)
 	out.sheet = probeNativeSheetForTest(f)
-	out.dock = probeNativeDockForTest(f)
 	out.card = probeNativeCardForTest(f)
+	out.review = probeNativeReviewForTest(f)
 
 	// The sessions panel is at x 1156-1504: its edge is the width strip's.
 	out.clickOnEdgeReachesStrip = C.fd_test_hit_within(f.p, 1156, 491, C.fd_test_strip(f.p, 1)) != 0

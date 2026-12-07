@@ -7,14 +7,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { routesFor, announceSheet, windowSheet, SHEET_BINDING } from "../js/hostroutes.js";
+import { routesFor, windowSheet } from "../js/hostroutes.js";
 
 // A window with its bindings recorded, and the page's own actions recorded.
 function harness(surface) {
   const calls = [];
   const win = {
     fleetdeckOpen: (payload) => calls.push(["window open", payload]),
-    [SHEET_BINDING]: (kind) => calls.push(["window sheet", kind]),
   };
   const local = {
     openCard: (path) => calls.push(["page card", path]),
@@ -75,21 +74,6 @@ test("in a browser tab a session opens in the page's own sheet", () => {
   assert.deepEqual(calls, [["page session", "ab12cd34"]]);
 });
 
-test("in the window a sheet of the board's own tells the window before it opens", () => {
-  const { calls, win, host } = harness("board");
-  const sheet = { open: (path, how) => calls.push(["page opens", path, how]), close: () => calls.push(["page closes"]) };
-  const told = announceSheet(win, host, sheet, "card");
-  told.open("/b/T-1.md", { doc: "x" });
-  told.close();
-  assert.deepEqual(calls, [["window sheet", "card"], ["page opens", "/b/T-1.md", { doc: "x" }], ["page closes"]]);
-});
-
-test("in a browser tab a sheet is left as it is, with nobody to tell", () => {
-  const { win } = harness(null);
-  const sheet = { open() {}, close() {} };
-  assert.equal(announceSheet(win, null, sheet, "card"), sheet);
-});
-
 // main.js cannot be imported in a test (it connects a socket as it loads), so
 // its wiring is read as text: in the window the page builds neither the card
 // panel nor the reader, and hands both to the window; a browser tab builds
@@ -98,6 +82,9 @@ test("in the window the page builds neither the card sheet nor the reader", () =
   const main = readFileSync(new URL("../js/main.js", import.meta.url), "utf8");
   assert.match(main, /host\s*\?\s*windowSheet\(\(path, how\) => routes\.openCard\(path, how\)\)\s*:\s*createCardPanel\(/);
   assert.match(main, /host\s*\?\s*windowSheet\(\(path\) => routes\.openDoc\(path\)\)\s*:\s*createReader\(/);
+  // Nor the review: the window draws it, and nothing tells it the page opened one.
+  assert.match(main, /reviewPanel = !center \|\| host\s*\?\s*noOverlay\s*:\s*createReviewPanel\(/);
+  assert.doesNotMatch(main, /fleetdeckDockTerminal|nativeTerminal/);
   // Nor does it report a card sheet of its own on a stand: the window's does.
   assert.doesNotMatch(main, /watchCardSheetOnStand\(/);
 });

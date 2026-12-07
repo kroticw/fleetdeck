@@ -21,7 +21,7 @@ import SwiftUI
 nonisolated(unsafe) private var liveCardSheets: Int32 = 0
 
 /// The type size the docked terminal remembers (FONT_KEYS.screen).
-private let dockFontKey = "fleetdeck-terminal-font-screen"
+let dockFontKey = "fleetdeck-terminal-font-screen"
 
 enum BodyState: Equatable {
     case loading
@@ -542,8 +542,8 @@ final class CardSheetModel {
 
     func toOrchestrator() { call("fleetdeckOpen", ["kind": "orchestrator"]) }
 
-    /// The review is still the board page's: the window closes this sheet for
-    /// it, and its way back opens this card again on this tab.
+    /// The review is the window's sheet in this one's place
+    /// (NativeReviewSheet.swift); its way back opens this card again on this tab.
     func openReview() {
         var args: [String: Any] = ["kind": "review", "path": current]
         if active != "card" { args["doc"] = active }
@@ -593,7 +593,7 @@ struct CardSheetRoot: View {
 }
 
 /// A round icon button of the sheet's head (.btn .btn-icon .btn-md).
-private struct HeadButton: View {
+struct HeadButton: View {
     let glyph: String
     var symbol = false
     let words: String
@@ -635,7 +635,7 @@ private struct CardHead: View {
 
 /// The dot of a document's author (.card-tab-dot, .card-dock-dot): a hollow
 /// ring for a session that is gone or not known.
-private struct StateDot: View {
+struct StateDot: View {
     let state: AuthorState
     @Environment(\.accent) private var accent
 
@@ -1478,7 +1478,7 @@ private final class NativeCardSheet {
         let shown = model.author != nil && b["dock"] != nil
         var terminal: Any = NSNull()
         if shown, let term = b["term"] ?? (model.dockOpen ? nil : CGRect.zero) {
-            var t: [(String, Any)] = [("open", model.dockOpen), ("attached", model.attached), ("native", false)]
+            var t: [(String, Any)] = [("open", model.dockOpen), ("attached", model.attached)]
             var screen: Any = NSNull()
             if let view = model.terminal?.terminal, view.window != nil { screen = boxJSON(view.convert(view.bounds, to: host)) }
             t.append(("screen", screen))

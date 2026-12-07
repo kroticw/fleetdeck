@@ -162,9 +162,6 @@ final class Frame {
     /// The session sheet's view and the scrim under it, hidden until a sheet opens.
     let scrim: SheetScrim
     let sheet: NSView
-    /// The view a card's docked native terminal goes into (NativeDock.swift),
-    /// hidden until the board's page places one.
-    let dock: NSView
     var mode = ""
     /// Whether the board took the navigation delegate.
     let boardObserved: Bool
@@ -204,11 +201,6 @@ final class Frame {
             board.autoresizingMask = [.width, .height]
             root.addSubview(board)
         }
-        // Right over the board, as part of it: the card sheet the dock lies in
-        // is the board's page, which the session sheet's scrim dims.
-        dock = NSView(frame: .zero)
-        dock.isHidden = true
-        root.addSubview(dock)
         // Over the board and under everything else: the scrim dims the board
         // around the sheet, never the band the window is dragged by, the
         // panels or the capsules, which all go in above them.
@@ -325,19 +317,6 @@ final class Frame {
         sheet.isHidden = !shown
     }
 
-    /// Lays the dock over box, given in the board page's CSS px from its top
-    /// left, through the board's own place and page zoom; shows it or hides it.
-    func placeDock(_ box: NSRect, shown: Bool) {
-        if let board {
-            let zoom = (board as? WKWebView)?.pageZoom ?? 1
-            let local = PageBox.inView(box, zoom: zoom, viewHeight: board.bounds.height, flipped: board.isFlipped)
-            dock.frame = NSIntegralRectWithOptions(root.convert(local, from: board), .alignAllEdgesNearest)
-        } else {
-            dock.frame = box
-        }
-        dock.isHidden = !shown
-    }
-
     func setDragBand(_ height: Double) {
         band.frame = NSRect(x: 0, y: 0, width: root.bounds.width, height: max(height, 0))
         band.isHidden = !(height > 0)
@@ -397,20 +376,6 @@ public func frameSheet(_ pointer: UnsafeMutableRawPointer) -> UnsafeMutableRawPo
 public func frameShowSheet(_ pointer: UnsafeMutableRawPointer, _ shown: Int32) {
     nonisolated(unsafe) let pointer = pointer
     MainActor.assumeIsolated { frame(pointer).showSheet(shown != 0) }
-}
-
-@_cdecl("fd_frame_dock")
-public func frameDock(_ pointer: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? {
-    nonisolated(unsafe) let pointer = pointer
-    return mainPointer { frame(pointer).dock }
-}
-
-@_cdecl("fd_frame_place_dock")
-public func framePlaceDock(_ pointer: UnsafeMutableRawPointer, _ box: fd_rect, _ shown: Int32) {
-    nonisolated(unsafe) let pointer = pointer
-    // The dock's terminal resized here lays itself out: what that autoreleases
-    // would hold it past its end, as fd_frame_layout's panels.
-    autoreleasepool { MainActor.assumeIsolated { frame(pointer).placeDock(nsRect(box), shown: shown != 0) } }
 }
 
 @_cdecl("fd_test_scrim")

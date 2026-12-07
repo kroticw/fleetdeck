@@ -168,7 +168,6 @@ export function renderReview(root, cardPath, onClose, options = {}) {
     observe: options.observe,
     storage: options.storage,
     resume: options.resume,
-    nativeTerminal: options.nativeTerminal,
   });
   const unsubscribe = subscribe((snap) => {
     if (disposed) return;

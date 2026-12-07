@@ -16,6 +16,8 @@ final class StubProtocol: URLProtocol {
         var url: String
         var contentType: String?
         var body: [String: String]?
+        /// The body as sent, for one whose values are not all strings.
+        var raw: Data?
     }
 
     static let state = Mutex<(answer: Answer?, failure: URLError.Code?, seen: [Seen])>((nil, nil, []))
@@ -40,7 +42,7 @@ final class StubProtocol: URLProtocol {
         }
         let seen = Seen(method: request.httpMethod ?? "", url: request.url?.absoluteString ?? "",
                         contentType: request.value(forHTTPHeaderField: "Content-Type"),
-                        body: data.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) })
+                        body: data.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }, raw: data)
         let (answer, failure) = StubProtocol.state.withLock { state in
             state.seen.append(seen)
             return (state.answer, state.failure)

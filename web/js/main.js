@@ -4,7 +4,6 @@ import { renderHeader, HEADER_PARTS, limitsOf, limitsMenuOf, createStalledTracke
 import { renderBoard } from "./board.js";
 import { renderOrchestrator } from "./orchestrator.js";
 import { createCardPanel, cardPathForLink } from "./card.js";
-import { markDockAttached } from "./carddock.js";
 import { createReader } from "./reader.js";
 import { createReviewPanel } from "./review.js";
 import { createSections } from "./sections.js";
@@ -24,7 +23,7 @@ import { t, followLanguage } from "./i18n.js";
 import { readHost, callHost } from "./host.js";
 import { regionsFor, layoutReport } from "./surfaces.js";
 import { wireHostActions } from "./hostactions.js";
-import { routesFor, announceSheet, windowSheet } from "./hostroutes.js";
+import { routesFor, windowSheet } from "./hostroutes.js";
 import { mountDomainDialogs } from "./domains.js";
 import { currentTheme, initTheme, setConfiguredLook, setConfiguredTheme } from "./theme.js";
 import { refreshTerminalThemes } from "./liveterminal.js";
@@ -114,11 +113,8 @@ const sessionPanel = document.getElementById("session-panel");
 // Only where the board is: a side surface has neither overlay to open. In the
 // window both are the window's own, drawn natively over the board
 // (windowSheet): the page draws neither, and hands every card and document to
-// the window, its review's way back included.
+// the window.
 const noOverlay = { open() {}, close() {} };
-// In the window a review's docked terminal is the window's own, drawn natively
-// over the place the dock keeps for it (web/js/carddock.js).
-const dockTerminal = host ? (report) => callHost(window, "fleetdeckDockTerminal", report) : undefined;
 const cardPanel = !center
   ? noOverlay
   : host
@@ -138,7 +134,6 @@ const cardPanel = !center
       // to the orchestrator's own terminal (web/js/carddock.js): through the
       // window in the fleetdeck window, in the page in a browser tab.
       toOrchestrator: () => routes.openOrchestrator(),
-      nativeTerminal: dockTerminal,
       // A [[link]] in the author's terminal opens a card the way a link in any
       // session's terminal does. Read when a card opens, not now: the links
       // are defined further down.
@@ -160,20 +155,20 @@ const reader = !center
 // The review overlay: a third overlay over the same column as the card panel
 // and the reader, so only one of the three may be up at a time. The way back
 // reopens the card it came from; the card's session in it is wired as the
-// card's own.
-const reviewPanel = announceSheet(window, host, center
-  ? createReviewPanel(document.getElementById("review-panel"), {
+// card's own. In the window the review is the window's own sheet
+// (NativeReviewSheet.swift), opened from its card sheet: the page draws none.
+const reviewPanel = !center || host
+  ? noOverlay
+  : createReviewPanel(document.getElementById("review-panel"), {
       onBack: (path, how) => {
         reviewPanel.close();
         cardPanel.open(path, how);
       },
       toOrchestrator: () => routes.openOrchestrator(),
-      nativeTerminal: dockTerminal,
       get links() {
         return terminalLinks;
       },
-    })
-  : noOverlay, "review");
+    });
 
 // Exactly one session panel at a time, and its stop function held here.
 //
@@ -486,9 +481,6 @@ if (host) {
     },
     openSession: showSession,
     openDomain,
-    // The native card sheet's review icon: the review is still this page's.
-    openReview: (path, how) => reviewPanel.open(path, how),
-    dockAttached: (short) => markDockAttached(document, short),
     toggleLimits: (at) => limitsPopover?.toggle(at),
     // "Sources…" in the bar's limits menu: the settings the limits come from.
     openLimitSources,

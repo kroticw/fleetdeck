@@ -8,7 +8,7 @@
 import { onHostMessage } from "./host.js";
 
 const ACCEPTS = {
-  board: new Set(["open", "limits", "limitSources", "setTheme", "insets", "glass", "dockAttached"]),
+  board: new Set(["open", "limits", "limitSources", "setTheme", "insets", "glass"]),
 };
 
 // The theme the window's bar may set: ui.theme's own values, "" the system's.
@@ -24,8 +24,6 @@ export function wireHostActions(win, host, targets) {
         else if (message.kind === "doc") targets.openDoc(message.path);
         else if (message.kind === "session") targets.openSession(message.short);
         else if (message.kind === "domain") targets.openDomain(message.path ?? "");
-        // The native card sheet's review icon, on the tab it was pressed on.
-        else if (message.kind === "review") targets.openReview?.(message.path, message.doc ? { doc: message.doc } : {});
         return;
       case "limits":
         targets.toggleLimits?.(Number.isFinite(message.left) ? { left: message.left, top: message.top } : undefined);
@@ -44,11 +42,6 @@ export function wireHostActions(win, host, targets) {
         return;
       case "glass":
         targets.setGlass(message.glass);
-        return;
-      // The native terminal over a card's session place has attached
-      // (web/js/carddock.js markDockAttached).
-      case "dockAttached":
-        if (typeof message.short === "string") targets.dockAttached?.(message.short);
         return;
     }
   });

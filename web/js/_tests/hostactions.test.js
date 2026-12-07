@@ -20,7 +20,6 @@ const TARGETS = [
   "setInsets",
   "setGlass",
   "setTitlebar",
-  "dockAttached",
   "openReview",
 ];
 
@@ -56,17 +55,11 @@ test("the board opens what the window asks it to open", () => {
   assert.deepEqual(calls, [["openCard", "cards/T-1.md"], ["openDoc", "/docs/r.md"], ["openSession", "abc12345"], ["openDomain", "VPN"]]);
 });
 
-// The review is still the board's: the native card sheet's review icon asks
-// the window, which closes the sheet and has the board open the review on the
-// tab it was pressed on.
-test("the board opens a card's review the window asks for, on its tab", () => {
+// The review is the window's own sheet now: the board opens none for it.
+test("the board opens no review for the window", () => {
   const { send, calls } = setup("board");
   send({ type: "open", kind: "review", path: "cards/T-1.md", doc: "/docs/r.md" });
-  send({ type: "open", kind: "review", path: "cards/T-2.md" });
-  assert.deepEqual(calls, [
-    ["openReview", "cards/T-1.md", { doc: "/docs/r.md" }],
-    ["openReview", "cards/T-2.md", {}],
-  ]);
+  assert.deepEqual(calls, []);
 });
 
 // The theme is a setting (web/js/settings.js): the window has no capsule to
@@ -137,11 +130,10 @@ test("an unknown message is skipped", () => {
   assert.deepEqual(calls, []);
 });
 
-// The native terminal over a card's session place has attached: the board says
-// so on the place (web/js/carddock.js markDockAttached).
-test("the board hears that a dock's native terminal attached", () => {
+// No native terminal lies over a box of the page's any more: a word about one
+// is nobody's.
+test("the board takes no word about a dock's terminal", () => {
   const { send, calls } = setup("board");
   send({ type: "dockAttached", short: "ab12cd34" });
-  send({ type: "dockAttached" });
-  assert.deepEqual(calls, [["dockAttached", "ab12cd34"]]);
+  assert.deepEqual(calls, []);
 });
