@@ -15,7 +15,8 @@ type natives interface {
 	navigateBoard(url string)
 	openExternal(url string)
 	reloadSurface(surface string)
-	showWindowPage(page string)
+	// showWindowPage puts up one of the window's own pages (owner.go).
+	showWindowPage(page *ownPage)
 	setAppearance(choice string)
 	applyGeometry(g geometry)
 	saveWidths(w panelWidths)
@@ -64,7 +65,7 @@ func runEffects(n natives, effects []effect) {
 		case reloadSurface:
 			n.reloadSurface(e.Surface)
 		case showWindowPage:
-			n.showWindowPage(e.HTML)
+			n.showWindowPage(e.Page)
 		case setAppearance:
 			n.setAppearance(e.Choice)
 		case applyGeometry:

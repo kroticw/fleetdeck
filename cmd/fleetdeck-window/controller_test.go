@@ -95,12 +95,12 @@ func framedOnClock() (*controller, *time.Time) {
 	return c, clock
 }
 
-// windowPage is the heading of the page of the window's own effects put up, ""
+// windowPage is what the page of the window's own effects put up is of, ""
 // for none.
 func windowPage(effects []effect) string {
 	for _, e := range effects {
 		if p, ok := e.(showWindowPage); ok {
-			return pageHeading(p.HTML)
+			return p.Page.String()
 		}
 	}
 	return ""
@@ -130,7 +130,7 @@ func TestABrokenSurfaceIsAskedForAgainAfterAPauseAndThenTheWindowSaysSo(t *testi
 	c.pageLoaded("orchestrator", "broken")
 	*clock = clock.Add(300 * time.Millisecond)
 	got := c.tick()
-	if len(got) == 0 || got[0] != (destroySurfaces{}) || windowPage(got) != "Страница панели не загрузилась" {
+	if len(got) == 0 || got[0] != (destroySurfaces{}) || windowPage(got) != ownNotLoaded {
 		t.Fatalf("after %d broken pages: %#v, want the frame down and the failure page", pageLoadTries, got)
 	}
 }

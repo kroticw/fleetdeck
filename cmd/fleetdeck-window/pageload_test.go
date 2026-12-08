@@ -46,7 +46,7 @@ func TestTheNewWindowOpensThePanelOnlyOnceTheHandoverIsDone(t *testing.T) {
 		if navigate {
 			t.Fatalf("on(%v) during the handover navigates to the panel; want the handover page kept", e.State)
 		}
-		if e.State == supervisor.Answering && html != "" {
+		if e.State == supervisor.Answering && html != nil {
 			t.Fatalf("on(%v) during the handover replaces the page: %q", e.State, html)
 		}
 	}
@@ -71,11 +71,11 @@ func TestTheNewWindowOpensThePanelWhenItAnswersAfterTheHandoverIsDone(t *testing
 // covering it again would start its count of seconds from zero.
 func TestTheHandoverPageIsNotPutUpAgainForTheSecondStart(t *testing.T) {
 	s, _ := newScreen(true)
-	if _, html := s.on(supervisor.Event{State: supervisor.Starting, PID: 7439}); !strings.Contains(html, "Принимаю пульт") {
+	if _, html := s.on(supervisor.Event{State: supervisor.Starting, PID: 7439}); html.String() != ownTakingOver {
 		t.Fatalf("the first start shows %q, want the handover page", html)
 	}
 	s.on(supervisor.Event{State: supervisor.Answering, Ours: true, PID: 7439})
-	if _, html := s.on(supervisor.Event{State: supervisor.Starting, PID: 7449}); html != "" {
+	if _, html := s.on(supervisor.Event{State: supervisor.Starting, PID: 7449}); html != nil {
 		t.Fatalf("the second start puts a page up again: %q", html)
 	}
 }
@@ -100,10 +100,10 @@ func TestALoadedPageIsLeftAloneWhenThePanelRestarts(t *testing.T) {
 	s, _ := newScreen(false)
 	s.on(supervisor.Event{State: supervisor.Answering, Ours: true, PID: 1})
 	s.pageSays(pagePanel, testURL)
-	if navigate, html := s.on(supervisor.Event{State: supervisor.Starting, PID: 2}); navigate || html != "" {
+	if navigate, html := s.on(supervisor.Event{State: supervisor.Starting, PID: 2}); navigate || html != nil {
 		t.Fatalf("on(Starting) over a loaded page = %v, %q; want nothing", navigate, html)
 	}
-	if navigate, html := s.on(supervisor.Event{State: supervisor.Answering, Ours: true, PID: 2}); navigate || html != "" {
+	if navigate, html := s.on(supervisor.Event{State: supervisor.Answering, Ours: true, PID: 2}); navigate || html != nil {
 		t.Fatalf("on(Answering) over a loaded page = %v, %q; want nothing", navigate, html)
 	}
 }
@@ -114,23 +114,23 @@ func TestAPageThatDoesNotLoadIsAskedForAgainAndThenSaidToHaveFailed(t *testing.T
 	s, c := newScreen(false)
 	s.on(supervisor.Event{State: supervisor.Answering, Ours: true, PID: 1})
 	c.t = c.t.Add(navSilentWait - time.Millisecond)
-	if navigate, html := s.tick(); navigate || html != "" {
+	if navigate, html := s.tick(); navigate || html != nil {
 		t.Fatalf("tick before the wait is over = %v, %q; want nothing", navigate, html)
 	}
 	for try := 2; try <= pageLoadTries; try++ {
 		c.t = c.t.Add(navSilentWait)
-		if navigate, html := s.tick(); !navigate || html != "" {
+		if navigate, html := s.tick(); !navigate || html != nil {
 			t.Fatalf("try %d: tick after the wait = %v, %q; want the page asked for again", try, navigate, html)
 		}
 	}
 	c.t = c.t.Add(navSilentWait)
 	navigate, html := s.tick()
-	if navigate || !strings.Contains(html, "Страница панели не загрузилась") || !strings.Contains(html, testURL) {
+	if navigate || html.String() != ownNotLoaded || html.URL != testURL {
 		t.Fatalf("after %d tries, tick = %v, %q; want a page saying the panel's page did not load", pageLoadTries, navigate, html)
 	}
 	// Said once, not again at every tick.
 	c.t = c.t.Add(navSilentWait)
-	if navigate, html := s.tick(); navigate || html != "" {
+	if navigate, html := s.tick(); navigate || html != nil {
 		t.Fatalf("tick after the failure was shown = %v, %q; want nothing", navigate, html)
 	}
 	// And a panel answering again is opened again, with the tries counted afresh.
@@ -162,7 +162,7 @@ func TestAPageThatHasBegunLoadingIsLeftToLoadForPageLoadingWait(t *testing.T) {
 	s.on(supervisor.Event{State: supervisor.Answering, Ours: true, PID: 1})
 	s.pageSays(pageLoading, testURL)
 	c.t = c.t.Add(pageLoadingWait - pageLoadTick)
-	if navigate, html := s.tick(); navigate || html != "" {
+	if navigate, html := s.tick(); navigate || html != nil {
 		t.Fatalf("tick short of pageLoadingWait over a page that has begun = %v, %q; want it left to load", navigate, html)
 	}
 	c.t = s.askedAt.Add(pageLoadingWait)
@@ -188,7 +188,7 @@ func TestALoadedPageIsNotAskedForAgainByTime(t *testing.T) {
 	s.on(supervisor.Event{State: supervisor.Answering, Ours: true, PID: 1})
 	s.pageSays(pagePanel, testURL)
 	c.t = c.t.Add(10 * navSilentWait)
-	if navigate, html := s.tick(); navigate || html != "" {
+	if navigate, html := s.tick(); navigate || html != nil {
 		t.Fatalf("tick over a loaded page = %v, %q; want nothing", navigate, html)
 	}
 }
@@ -257,8 +257,8 @@ func TestAPageLeftForAnotherIsNotAskedForAtTheWindowsOwnURL(t *testing.T) {
 		c.t = c.t.Add(navSilentWait)
 		if navigate, html := s.tick(); navigate {
 			t.Fatalf("tick %d after the page left navigated to %q; want no navigation", i, s.target())
-		} else if html != "" {
-			if !strings.Contains(html, "Страница панели не загрузилась") {
+		} else if html != nil {
+			if html.String() != ownNotLoaded {
 				t.Fatalf("tick %d after the page left put up %q", i, html)
 			}
 			return
@@ -292,9 +292,9 @@ func TestThePageFailurePageNamesTheWaitThatRanOut(t *testing.T) {
 	for try := 1; try <= pageLoadTries; try++ {
 		s.pageSays(pageLoading, testURL)
 		c.t = c.t.Add(pageLoadingWait)
-		if _, html := s.tick(); html != "" {
-			if !strings.Contains(html, pageLoadingWait.String()) || strings.Contains(html, navSilentWait.String()) {
-				t.Fatalf("the failure page after a page that began names the wrong wait:\n%s", html)
+		if _, html := s.tick(); html != nil {
+			if html.WaitedMs != pageLoadingWait.Milliseconds() {
+				t.Fatalf("the failure page after a page that began names the wrong wait: %+v", html)
 			}
 			return
 		}
@@ -319,22 +319,10 @@ func TestWhatAPageSaysAfterTheWindowCoveredItIsIgnored(t *testing.T) {
 		t.Fatalf("after the window covered its page, that page's word left showing = %v, asked = %v", s.showingPanel, s.asked)
 	}
 	c.t = c.t.Add(10 * navSilentWait)
-	if navigate, html := s.tick(); navigate || html != "" {
+	if navigate, html := s.tick(); navigate || html != nil {
 		t.Fatalf("tick after a covered page spoke = %v, %q; want nothing", navigate, html)
 	}
 	if navigate, _ := s.on(supervisor.Event{State: supervisor.Answering, Ours: true, PID: 2}); !navigate {
 		t.Fatal("a panel answering after the covered page spoke is not opened")
-	}
-}
-
-// A page of the window's is named in the log by its heading: on a runner a
-// window asked three times for the panel's page and then showed nothing for a
-// minute, and whether the failure page had been put up the log could not say.
-func TestTheWindowsOwnPagesAreNamedByTheirHeading(t *testing.T) {
-	if got := pageHeading(pageFailedPage(testURL, navSilentWait)); got != "Страница панели не загрузилась" {
-		t.Fatalf("pageHeading(the failure page) = %q", got)
-	}
-	if got := pageHeading(blankPage); got != "" {
-		t.Fatalf("pageHeading(a page with no heading) = %q, want empty", got)
 	}
 }

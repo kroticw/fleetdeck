@@ -12,7 +12,7 @@ import (
 // The native board is the board: it is made with the side surfaces when the
 // panel answers for a fleet's board, and the band the window is dragged by is
 // its word while the frame is up, the word of the page in the board's web
-// view -- the start page, the wizard, the window's own -- otherwise.
+// view -- the start page, the wizard -- otherwise.
 
 func TestTheBandIsTheNativeBoardsWhileTheFrameIsUpAndThePagesOtherwise(t *testing.T) {
 	c := started()

@@ -258,6 +258,16 @@ jobs:
           FLEETDECK_STAND_CAPSULES: glass
           FLEETDECK_STAND_SYSTEM: light
         run: scripts/ci-window-stand.sh new/fleetdeck.app 7797 out/dark exec content
+      # A panel that does not start: the stand's configuration carries a key
+      # the panel refuses, and the window's own page -- drawn natively -- has
+      # to say why, show the panel's log and offer to start it again
+      # (scripts/standcheck -panel-state). A short stand: no frame, no daemon.
+      - name: This build's window when its panel does not start, dark
+        if: ${{ !cancelled() }}
+        env:
+          FLEETDECK_STAND_WINDOW_SIZE: 1000x700
+          FLEETDECK_STAND_APPEARANCE: dark
+        run: scripts/ci-window-stand.sh new/fleetdeck.app 7871 out/failed-start-dark exec failed
       # With the new card form open: frosted glass over content, and the
       # capsules around it are held to the window's material by
       # scripts/standcheck, from what the pages measure of themselves

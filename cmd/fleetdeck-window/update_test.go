@@ -76,7 +76,7 @@ func TestAnUpdatesEndIsToldToThePageInItsOwnWords(t *testing.T) {
 func TestTheNewWindowSaysItIsTakingOverNotStartingFromNothing(t *testing.T) {
 	s := &screen{url: testURL, logPath: "/log", takingOver: true}
 	_, html := s.on(supervisor.Event{State: supervisor.Starting, PID: 9})
-	if !strings.Contains(html, "Принимаю пульт") || strings.Contains(html, "никто не отвечал") {
+	if html.String() != ownTakingOver {
 		t.Fatalf("taking over, the starting page reads: %q", html)
 	}
 }

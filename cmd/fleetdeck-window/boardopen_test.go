@@ -211,7 +211,4 @@ func TestTheWallFollowsTheAppearanceAndTheGlass(t *testing.T) {
 	if strings.Contains(opaque, "radial-gradient") || !strings.Contains(opaque, "#0b0c10") || !strings.Contains(opaque, "#ececf1") {
 		t.Fatalf("the opaque wall: %s", opaque)
 	}
-	if pageHeading(glass) != "" {
-		t.Fatal("the wall has a heading: the log would name it a page of the window's")
-	}
 }

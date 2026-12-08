@@ -41,6 +41,14 @@
 #                    sessions panel, the selected tab a capsule, the window's
 #                    buttons concentric in the orchestrator panel's corner with
 #                    the header's row on their line.
+#             failed   the panel the window starts does not start: the stand's
+#                    configuration carries a key the panel does not know, so it
+#                    refuses it and exits. The window has to put its own page up
+#                    natively, saying so (cmd/fleetdeck-window/panelstate_darwin.go):
+#                    its report has to say "failed", and scripts/standcheck holds
+#                    it to saying why, what the panel last wrote and where its log
+#                    is, with a button to start the panel again. There is no
+#                    frame, and the panel never gets as far as the daemon.
 #
 # FLEETDECK_STAND_OPEN=session, for content: the board asks the window to open
 # the first session the panel lists, and the window opens its native session
@@ -108,7 +116,7 @@ set -eu
 . "$(dirname "$0")/stand-column-scroll.sh"
 
 if [ "$#" -ne 4 ] && [ "$#" -ne 5 ]; then
-	echo "usage: $0 <app> <port> <out-dir> <exec|open> [page|frame|content]" >&2
+	echo "usage: $0 <app> <port> <out-dir> <exec|open> [page|frame|content|failed]" >&2
 	exit 2
 fi
 
@@ -120,7 +128,7 @@ out=$3
 how=$4
 expect=${5:-page}
 case $expect in
-	page | frame | content) ;;
+	page | frame | content | failed) ;;
 	*)
 		echo "unknown expectation: $expect" >&2
 		exit 2
@@ -161,6 +169,12 @@ case $expect in
 			cat "$out/standdaemon.log"
 			exit 1
 		fi
+		;;
+	failed)
+		# A key the panel does not know: it refuses the whole file and exits.
+		printf 'server:\n  port: %s\nthe_stand_breaks_the_panel: true\n' "$port" >"$stand/home/.config/fleetdeck/config.yaml"
+		url="http://127.0.0.1:$port/"
+		(cd "$(dirname "$0")/.." && go build -o "$stand/standcheck" ./scripts/standcheck)
 		;;
 	*)
 		printf 'server:\n  port: %s\n' "$port" >"$stand/home/.config/fleetdeck/config.yaml"
@@ -211,9 +225,13 @@ for _ in $(seq 60); do
 	# A page in the board's web view says "panel"; a fleet's board is the
 	# panel's answer, its page not loaded (cmd/fleetdeck-window/main.go).
 	board_said="the panel's page says \"panel\""
-	[ "$expect" = page ] || board_said="the panel answers with the fleet's board"
+	case $expect in
+		frame | content) board_said="the panel answers with the fleet's board" ;;
+		# The window's own page, drawn natively, says the start failed.
+		failed) board_said='the panel state screen reports: .*"state":"failed"' ;;
+	esac
 	grep -q "$board_said" "$out/window.log" 2>/dev/null || missing="the board"
-	if [ "$expect" != page ]; then
+	if [ "$expect" = frame ] || [ "$expect" = content ]; then
 		grep -q "the orchestrator surface's page says \"panel\"" "$out/window.log" 2>/dev/null ||
 			missing="${missing:+$missing, }the orchestrator surface"
 		grep -q "the sessions surface's page says \"panel\"" "$out/window.log" 2>/dev/null ||
@@ -409,7 +427,8 @@ done
 
 cp "$stand/home/Library/Logs/fleetdeck.log" "$out/panel.log" 2>/dev/null || echo "(no panel log)" >"$out/panel.log"
 discovery=no
-if grep -q 'daemon discovery disabled' "$out/panel.log"; then
+# A panel that refused its configuration never looks for anything.
+if [ "$expect" = failed ] || grep -q 'daemon discovery disabled' "$out/panel.log"; then
 	discovery=yes
 fi
 
@@ -487,6 +506,13 @@ if [ "$expect" = content ]; then
 	# find reported open: the new card form, the fleet menu's list.
 	"$stand/standcheck" -log "$out/window.log" -fullscreen-trips "$trips" -open "${FLEETDECK_STAND_OPEN:-}" >"$out/standcheck.txt" 2>&1 || frame=no
 	echo "--- the frame's properties (scripts/standcheck)"
+	cat "$out/standcheck.txt"
+fi
+
+# For failed, the window's own page as scripts/standcheck reads its report.
+if [ "$expect" = failed ]; then
+	"$stand/standcheck" -log "$out/window.log" -panel-state failed >"$out/standcheck.txt" 2>&1 || frame=no
+	echo "--- the window's page for a panel that did not start (scripts/standcheck)"
 	cat "$out/standcheck.txt"
 fi
 

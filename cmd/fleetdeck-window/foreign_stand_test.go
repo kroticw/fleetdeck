@@ -13,8 +13,9 @@ import (
 
 // The acceptance for the notice about a panel of another build, on a built
 // app and a real panel of another build: a window started as a separate
-// process, a page loaded in it, and the window's log as the record of what
-// the page painted -- a test cannot look at the screen.
+// process, and the window's log as the record of what its notice showed (the
+// notice's own report, panelNoticeReportPrefix) -- a test cannot look at the
+// screen.
 //
 // It needs two builds made for it, and it is skipped without them: an app
 // built the way a release is, and the panel of some other commit.
@@ -47,22 +48,21 @@ func TestAStandWindowNamesAPanelOfAnotherBuildAndIsQuietOverItsOwn(t *testing.T)
 		w := startStandWindow(t, window, url)
 
 		w.waitFor(t, "is not this app's build")
-		w.waitFor(t, "the page shows the notice about the panel")
+		w.waitFor(t, panelNoticeReportPrefix)
 		log := w.text()
 		for _, want := range []string{other, launchAgentLabel + ` ("` + agent + `") keeps it running`, "launchctl bootout gui/$(id -u)/" + launchAgentLabel} {
 			if !strings.Contains(log, want) {
 				t.Errorf("the window's log lacks %q", want)
 			}
 		}
-		if strings.Contains(log, "Заменить панелью приложения") {
-			t.Error("the page offers to replace a panel the launch agent keeps")
+		if strings.Contains(log, `"buttonEnabled":true`) {
+			t.Error("the notice offers to replace a panel the launch agent keeps")
 		}
 
 		// The agent removed, the panel goes: the window starts its own, of its
 		// own build, and takes the notice down.
 		_ = panel.Process.Kill()
 		w.waitFor(t, "the notice about the panel at "+url+" is taken down")
-		w.waitFor(t, "the page took the notice about the panel down")
 		w.waitFor(t, "answering (pid")
 	})
 
@@ -72,10 +72,10 @@ func TestAStandWindowNamesAPanelOfAnotherBuildAndIsQuietOverItsOwn(t *testing.T)
 		w := startStandWindow(t, window, url)
 
 		w.waitFor(t, "is not this app's build")
-		w.waitFor(t, "the page shows the notice about the panel")
+		w.waitFor(t, panelNoticeReportPrefix)
 		log := w.text()
-		if !strings.Contains(log, "Заменить панелью приложения") {
-			t.Error("the page does not offer to replace a panel started from a terminal")
+		if !strings.Contains(log, `"buttonEnabled":true`) {
+			t.Error("the notice does not offer to replace a panel started from a terminal")
 		}
 		if strings.Contains(log, launchAgentLabel) {
 			t.Error("the notice names a launch agent where there is none")
@@ -92,10 +92,10 @@ func TestAStandWindowNamesAPanelOfAnotherBuildAndIsQuietOverItsOwn(t *testing.T)
 		w := startStandWindow(t, window, url)
 
 		w.waitFor(t, "panel answering (not started by this window)")
-		// Time for the page to load and ask the window for a notice.
+		// Time for the window to have put a notice up.
 		time.Sleep(5 * time.Second)
 		log := w.text()
-		if strings.Contains(log, "is not this app's build") || strings.Contains(log, "shows the notice") {
+		if strings.Contains(log, "is not this app's build") || strings.Contains(log, panelNoticeReportPrefix) {
 			t.Errorf("the window put up a notice over a panel of its own build:\n%s", log)
 		}
 	})

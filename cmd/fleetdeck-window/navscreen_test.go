@@ -3,7 +3,6 @@
 package main
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -35,7 +34,7 @@ func TestANavigationUnderWayIsNotAskedForAgain(t *testing.T) {
 	// The measured start, and then some: every tick short of navSilentWait.
 	for c.t.Sub(s.askedAt)+pageLoadTick < navSilentWait {
 		c.t = c.t.Add(pageLoadTick)
-		if navigate, html := s.tick(); navigate || html != "" {
+		if navigate, html := s.tick(); navigate || html != nil {
 			t.Fatalf("%s after the navigation began, tick = %v, %q; want it left to go on", c.t.Sub(s.askedAt), navigate, html)
 		}
 	}
@@ -53,24 +52,24 @@ func TestANavigationThatFailsBeforeItCommitsIsAskedForAgainAfterAPause(t *testin
 	refused := navEvent{kind: navFailedProvisional, href: testURL, errDomain: "NSURLErrorDomain", errCode: -1004}
 	for try := 1; try < pageLoadTries; try++ {
 		s.navSays(navEvent{kind: navStarted, href: testURL})
-		if navigate, html := s.navSays(refused); navigate || html != "" {
+		if navigate, html := s.navSays(refused); navigate || html != nil {
 			t.Fatalf("try %d failed before it committed: navSays = %v, %q; want nothing yet", try, navigate, html)
 		}
 		// Fixed times, not ones worked out from navFailedRetryPause: a test
 		// that derives them passes with no pause at all.
 		failedAt := c.t
 		c.t = failedAt.Add(100 * time.Millisecond)
-		if navigate, html := s.tick(); navigate || html != "" {
+		if navigate, html := s.tick(); navigate || html != nil {
 			t.Fatalf("try %d: tick 100 ms after the failure = %v, %q; want nothing yet", try, navigate, html)
 		}
 		c.t = failedAt.Add(300 * time.Millisecond)
-		if navigate, html := s.tick(); !navigate || html != "" {
+		if navigate, html := s.tick(); !navigate || html != nil {
 			t.Fatalf("try %d: tick after the pause = %v, %q; want the page asked for again", try, navigate, html)
 		}
 	}
 	s.navSays(navEvent{kind: navStarted, href: testURL})
 	navigate, html := s.navSays(refused)
-	if navigate || !strings.Contains(html, "Страница панели не загрузилась") {
+	if navigate || html.String() != ownNotLoaded {
 		t.Fatalf("after %d failed navigations, navSays = %v, %q; want the failure page", pageLoadTries, navigate, html)
 	}
 }
@@ -87,7 +86,7 @@ func TestADocumentThatTakesNearlyASecondFromCommitToPanelIsNotAskedForAgain(t *t
 	s.pageSays(pageLoading, testURL)
 	for c.t.Sub(committed) < 950*time.Millisecond {
 		c.t = c.t.Add(pageLoadTick)
-		if navigate, html := s.tick(); navigate || html != "" {
+		if navigate, html := s.tick(); navigate || html != nil {
 			t.Fatalf("tick %s after the commit = %v, %q; want the document left to load", c.t.Sub(committed), navigate, html)
 		}
 	}
@@ -109,11 +108,11 @@ func TestASlowlyCommittedNavigationGetsItsLoadingWaitFromTheCommit(t *testing.T)
 	s.navSays(navEvent{kind: navCommitted, href: testURL})
 	s.pageSays(pageLoading, testURL)
 	c.t = start.Add(1300 * time.Millisecond)
-	if navigate, html := s.tick(); navigate || html != "" {
+	if navigate, html := s.tick(); navigate || html != nil {
 		t.Fatalf("tick 100 ms after the commit = %v, %q; want the document left to load", navigate, html)
 	}
 	c.t = start.Add(1200*time.Millisecond + pageLoadingWait - pageLoadTick)
-	if navigate, html := s.tick(); navigate || html != "" {
+	if navigate, html := s.tick(); navigate || html != nil {
 		t.Fatalf("tick short of pageLoadingWait after the commit = %v, %q; want it left to load", navigate, html)
 	}
 	c.t = start.Add(1200*time.Millisecond + pageLoadingWait)
@@ -160,7 +159,7 @@ func TestAWebContentProcessGoneUnderAShownPanelAsksForItAgain(t *testing.T) {
 	s, _ := asked(t)
 	s.navSays(navEvent{kind: navCommitted, href: testURL})
 	s.pageSays(pagePanel, testURL)
-	if navigate, html := s.navSays(navEvent{kind: navProcessGone}); !navigate || html != "" {
+	if navigate, html := s.navSays(navEvent{kind: navProcessGone}); !navigate || html != nil {
 		t.Fatalf("the web content process went away under the shown panel: navSays = %v, %q; want the page asked for again", navigate, html)
 	}
 	if !s.asked || s.tries != 1 {
@@ -196,11 +195,11 @@ func TestAWebContentProcessLostAgainSoonAfterAReloadPutsUpTheFailurePage(t *test
 	shown(t, s)
 	c.t = c.t.Add(time.Second)
 	navigate, html := s.navSays(navEvent{kind: navProcessGone})
-	if navigate || pageHeading(html) != "Страница панели падает" {
-		t.Fatalf("a second loss 1 s after the reloaded page loaded: navSays = %v, %q; want the page saying the panel's page keeps going down", navigate, pageHeading(html))
+	if navigate || html.String() != ownProcessLost {
+		t.Fatalf("a second loss 1 s after the reloaded page loaded: navSays = %v, %q; want the page saying the panel's page keeps going down", navigate, html)
 	}
 	for i := 0; i < 5; i++ {
-		if navigate, html := s.navSays(navEvent{kind: navProcessGone}); navigate || html != "" {
+		if navigate, html := s.navSays(navEvent{kind: navProcessGone}); navigate || html != nil {
 			t.Fatalf("a further loss with the failure page up: navSays = %v, %q; want nothing", navigate, html)
 		}
 	}
@@ -225,7 +224,7 @@ func TestAWebContentProcessLostLongAfterTheLastLossIsReloadedAgain(t *testing.T)
 func TestACancelledNavigationIsNotTakenForAFailure(t *testing.T) {
 	s, _ := asked(t)
 	s.navSays(navEvent{kind: navStarted, href: testURL})
-	if navigate, html := s.navSays(navEvent{kind: navFailedProvisional, errDomain: "NSURLErrorDomain", errCode: nsURLErrorCancelled}); navigate || html != "" {
+	if navigate, html := s.navSays(navEvent{kind: navFailedProvisional, errDomain: "NSURLErrorDomain", errCode: nsURLErrorCancelled}); navigate || html != nil {
 		t.Fatalf("a cancelled navigation: navSays = %v, %q; want nothing", navigate, html)
 	}
 }
@@ -235,7 +234,7 @@ func TestACancelledNavigationIsNotTakenForAFailure(t *testing.T) {
 func TestAnInterruptedNavigationIsNotTakenForAFailure(t *testing.T) {
 	s, _ := asked(t)
 	s.navSays(navEvent{kind: navStarted, href: testURL})
-	if navigate, html := s.navSays(navEvent{kind: navFailedProvisional, href: testURL, errDomain: "WebKitErrorDomain", errCode: webKitErrorFrameLoadInterrupted}); navigate || html != "" {
+	if navigate, html := s.navSays(navEvent{kind: navFailedProvisional, href: testURL, errDomain: "WebKitErrorDomain", errCode: webKitErrorFrameLoadInterrupted}); navigate || html != nil {
 		t.Fatalf("an interrupted navigation: navSays = %v, %q; want nothing", navigate, html)
 	}
 }
@@ -243,7 +242,7 @@ func TestAnInterruptedNavigationIsNotTakenForAFailure(t *testing.T) {
 func TestAWebContentProcessGoneIsAskedForAgainAfterAPause(t *testing.T) {
 	s, c := asked(t)
 	s.navSays(navEvent{kind: navStarted, href: testURL})
-	if navigate, html := s.navSays(navEvent{kind: navProcessGone}); navigate || html != "" {
+	if navigate, html := s.navSays(navEvent{kind: navProcessGone}); navigate || html != nil {
 		t.Fatalf("the web content process went away under the page asked for: navSays = %v, %q; want nothing yet", navigate, html)
 	}
 	c.t = c.t.Add(navFailedRetryPause)
@@ -259,7 +258,7 @@ func TestACommittedNavigationIsLoading(t *testing.T) {
 	s.navSays(navEvent{kind: navStarted, href: testURL})
 	s.navSays(navEvent{kind: navCommitted, href: testURL})
 	c.t = c.t.Add(pageLoadingWait - pageLoadTick)
-	if navigate, html := s.tick(); navigate || html != "" {
+	if navigate, html := s.tick(); navigate || html != nil {
 		t.Fatalf("tick short of pageLoadingWait over a committed navigation = %v, %q; want it left to load", navigate, html)
 	}
 	c.t = s.askedAt.Add(pageLoadingWait)
@@ -272,11 +271,11 @@ func TestACommittedNavigationIsLoading(t *testing.T) {
 // up with SetHtml -- say nothing about the panel's page.
 func TestNavigationEventsWithNothingAskedForAreIgnored(t *testing.T) {
 	s, c := newScreen(false)
-	if navigate, html := s.navSays(navEvent{kind: navFailedProvisional, href: "about:blank", errDomain: "NSURLErrorDomain", errCode: -1004}); navigate || html != "" {
+	if navigate, html := s.navSays(navEvent{kind: navFailedProvisional, href: "about:blank", errDomain: "NSURLErrorDomain", errCode: -1004}); navigate || html != nil {
 		t.Fatalf("navSays with nothing asked for = %v, %q", navigate, html)
 	}
 	c.t = c.t.Add(navSilentWait)
-	if navigate, html := s.tick(); navigate || html != "" {
+	if navigate, html := s.tick(); navigate || html != nil {
 		t.Fatalf("tick with nothing asked for = %v, %q", navigate, html)
 	}
 }
@@ -287,7 +286,7 @@ func TestNavigationEventsWithNothingAskedForAreIgnored(t *testing.T) {
 func TestANavigationWebKitSaysNothingOfIsAskedForAgainOnlyAfterItsWait(t *testing.T) {
 	s, c := asked(t)
 	c.t = c.t.Add(measuredWebContentStart)
-	if navigate, html := s.tick(); navigate || html != "" {
+	if navigate, html := s.tick(); navigate || html != nil {
 		t.Fatalf("tick at the measured start with no word from WebKit = %v, %q; want it left alone", navigate, html)
 	}
 	c.t = s.askedAt.Add(navSilentWait)

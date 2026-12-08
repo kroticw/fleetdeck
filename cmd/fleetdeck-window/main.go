@@ -278,7 +278,7 @@ func main() {
 	// the panel and comes up natively, anything else is loaded (boardopen.go).
 	// Its answers are taken on the UI thread, once the frame below is made.
 	var glass *glassWindow
-	var show func(navigate bool, page string)
+	var show func(navigate bool, page *ownPage)
 	askClient := &http.Client{Timeout: boardAskTimeout}
 	opener := &boardOpener{
 		panelURL: *url,
@@ -323,12 +323,12 @@ func main() {
 		}
 		log.Printf("fleetdeck-window: asked for the panel's page again at %s", scr.target())
 		opener.open(scr.target())
-	}, goTo, func(page string) {
-		// A side surface's page given up on: said in the board, as its own is.
+	}, goTo, func(page *ownPage) {
+		// A side surface's page given up on: said over the board, as its own is.
 		opener.drop()
 		scr.cover()
-		log.Printf("fleetdeck-window: put up the window's page %q for a side surface", pageHeading(page))
-		w.SetHTML(page)
+		log.Printf("fleetdeck-window: put up the window's page %q for a side surface", page.State)
+		glass.showState(page)
 	})
 	startupStep("the glass frame is made")
 	// A link on the start page to a fleet, or the wizard done: the board's
@@ -341,20 +341,22 @@ func main() {
 		return true
 	})
 	// show does what the screen says, on the UI thread.
-	show = func(navigate bool, page string) {
+	show = func(navigate bool, page *ownPage) {
 		switch {
 		case navigate:
 			log.Printf("fleetdeck-window: asked for the panel's page at %s (try %d)", scr.target(), scr.tries)
 			opener.open(scr.target())
-		case page != "":
-			// In the log by its heading: a page of the window's put up over a
-			// web view that never draws it looks, from outside, like none.
-			log.Printf("fleetdeck-window: put up the window's page %q", pageHeading(page))
+		case page != nil:
+			// In the log by its state: a page of the window's put up that
+			// never draws looks, from outside, like none.
+			log.Printf("fleetdeck-window: put up the window's page %q", page.State)
 			// A page of the window's own is no board: the frame goes, and an
-			// answer about one still to come is not wanted.
+			// answer about one still to come is not wanted. The page is drawn
+			// natively over the board's web view, which keeps what it had
+			// until the panel's page replaces it.
 			opener.drop()
 			glass.boardShowsOwnPage()
-			w.SetHTML(page)
+			glass.showState(page)
 		}
 	}
 	// What WKWebView says of each navigation, in the log with the time since
@@ -365,6 +367,11 @@ func main() {
 			log.Printf("fleetdeck-window: navigation %s, %s after the page was asked for", e, time.Since(scr.askedAt).Round(time.Millisecond))
 		} else {
 			log.Printf("fleetdeck-window: navigation %s", e)
+		}
+		// A document of the panel's in the board's web view is what the
+		// window's own page was up until: the page that replaces it.
+		if e.kind == navCommitted && e.href != "about:blank" {
+			glass.showState(nil)
 		}
 		// WebKit calls its delegate on the UI thread, where the screen lives.
 		show(scr.navSays(e))
@@ -384,8 +391,7 @@ func main() {
 				} else {
 					log.Printf("fleetdeck-window: the notice about the panel at %s is taken down: %s", *url, describeEvent(e))
 				}
-				// The board's page repaints the notice (noticeScript).
-				glass.w.Eval("window." + noticeRepaintFunction + " && window." + noticeRepaintFunction + "()")
+				glass.showNotice(n)
 			}
 			show(scr.on(e))
 		})
@@ -401,11 +407,12 @@ func main() {
 	// screen counts, like the keeper's.
 	// The page it was on, not the window's own URL: a reload from a fleet's
 	// page stays on that fleet.
-	if err := w.Bind(reloadBindingName, reloadBinding(w.Dispatch, func(string) {
+	reopen := func(asker string) {
 		scr.reopen()
-		log.Printf("fleetdeck-window: asked for the panel's page again at %s, as the page asked", scr.target())
+		log.Printf("fleetdeck-window: asked for the panel's page again at %s, as %s asked", scr.target(), asker)
 		opener.open(scr.target())
-	}, *url)); err != nil {
+	}
+	if err := w.Bind(reloadBindingName, reloadBinding(w.Dispatch, func(string) { reopen("the page") }, *url)); err != nil {
 		log.Printf("fleetdeck-window: the page will not be able to reload itself: %v", err)
 	}
 	// From a surface: the native surfaces read the panel afresh.
@@ -425,49 +432,47 @@ func main() {
 	}); err != nil {
 		log.Printf("fleetdeck-window: the window will not know whether the panel's page loaded: %v", err)
 	}
-	if err := w.Bind(startBindingName, keeper.Retry); err != nil {
-		log.Printf("fleetdeck-window: the failure page will not be able to start the panel again: %v", err)
-	}
 	if err := w.Bind(chooseFolderBindingName, chooseFolder); err != nil {
 		log.Printf("fleetdeck-window: the setup page will offer no folder chooser: %v", err)
 	}
 	if err := w.Bind(revealBindingName, revealFile); err != nil {
 		log.Printf("fleetdeck-window: the documents will offer no Finder button: %v", err)
 	}
-	if err := w.Bind(noticeBindingName, notices.page); err != nil {
-		log.Printf("fleetdeck-window: a panel of another build will be shown without a word: %v", err)
-	}
-	glass.share(noticeBindingName, func() (any, error) { return notices.page(), nil })
-	if err := w.Bind(noticeShownBindingName, func(text string) {
-		if text == "" {
-			log.Printf("fleetdeck-window: the page took the notice about the panel down")
-			return
-		}
-		log.Printf("fleetdeck-window: the page shows the notice about the panel: %q", text)
-	}); err != nil {
-		log.Printf("fleetdeck-window: the log will not say whether the notice reached the page: %v", err)
-	}
-	// The press names the panel it was shown -- by the PID on the port when the
-	// notice was drawn -- and is taken only for the notice shown now. The page
-	// belongs to the panel, and its own script can call this as well as the
-	// button can; the keeper checks the port again before anything is stopped.
-	if err := w.Bind(replaceBindingName, func(pid int) {
-		want, ok := replaceRequest(notices.current(), pid)
-		if !ok {
-			log.Printf("fleetdeck-window: a press to replace the panel at %s (pid %d) is not for the notice shown now; ignored", *url, pid)
-			return
-		}
-		log.Printf("fleetdeck-window: replacing the panel at %s (pid %d), as asked from the notice", *url, pid)
-		keeper.Replace(want)
-	}); err != nil {
-		log.Printf("fleetdeck-window: the notice's button will not replace the panel: %v", err)
-	}
+	// The buttons of the window's own pages and of the notice
+	// (panelstate_darwin.h), on the UI thread after the press has returned.
+	// The replace press names the panel it was shown -- by the PID on the port
+	// when the notice was drawn -- and is taken only for the notice shown now;
+	// the keeper checks the port again before anything is stopped.
+	setPanelStateEvents(func(m panelStateMessage, raw string) {
+		w.Dispatch(func() {
+			switch m.Action {
+			case "":
+				// The notice's word is the one record, short of a person
+				// looking, that it reached the screen; a page's is a stand's.
+				if line := panelStateReportLine(m, raw); line != "" && (hostOnStand || m.Report == "panelNotice") {
+					log.Print(line)
+				}
+			case panelActionRetry:
+				log.Printf("fleetdeck-window: starting the panel again, as the window's page asked")
+				keeper.Retry()
+			case panelActionReload:
+				reopen("the window's page")
+			case panelActionReplace:
+				want, ok := replaceRequest(notices.current(), m.PID)
+				if !ok {
+					log.Printf("fleetdeck-window: a press to replace the panel at %s (pid %d) is not for the notice shown now; ignored", *url, m.PID)
+					return
+				}
+				log.Printf("fleetdeck-window: replacing the panel at %s (pid %d), as asked from the notice", *url, m.PID)
+				keeper.Replace(want)
+			}
+		})
+	})
 	// After the bindings, so the scripts find them; before the first
 	// navigation, so they run in the first page too. Every page the board's
 	// web view shows tells the window the empty band at its top, which the
 	// window is dragged by (web/js/topband.js).
 	w.Init(topBandScript())
-	w.Init(noticeScript)
 	w.Init(pageLoadScript(*url))
 	// The update button is on screen only while there is something to update
 	// to, and its appearing is the notice (watch.go). A build that cannot
@@ -635,7 +640,7 @@ func main() {
 		dispatch: w.Dispatch,
 		handedOver: func() {
 			if scr.handedOver() {
-				show(true, "")
+				show(true, nil)
 			}
 		},
 		terminate: w.Terminate,

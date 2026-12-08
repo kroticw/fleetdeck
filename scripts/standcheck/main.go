@@ -30,7 +30,13 @@
 // page was sent -- is not read: in v0.10.1 it said true while the insets were
 // stale. The board is held to the native panels' frames.
 //
+// With -panel-state it holds the window's own page instead, drawn natively
+// while the panel's page is not up: a stand on which the panel fails to start
+// has no frame (panelstate.go).
+//
 // Usage: standcheck -log <window.log> [-fullscreen-trips <n>] [-open <names>]
+//
+//	standcheck -log <window.log> -panel-state failed
 package main
 
 import (
@@ -283,11 +289,23 @@ func main() {
 	logPath := flag.String("log", "", "the window's log")
 	trips := flag.Int("fullscreen-trips", 0, "how many times the stand took the window into full screen and out (FLEETDECK_STAND_FULLSCREEN)")
 	open := flag.String("open", "", "what the stand opened, comma-separated (FLEETDECK_STAND_OPEN)")
+	panelState := flag.String("panel-state", "", "the window's own page the stand put up instead of the frame (failed)")
 	flag.Parse()
 	raw, err := os.ReadFile(*logPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "standcheck: %v\n", err)
 		os.Exit(2)
+	}
+	if *panelState != "" {
+		problems := panelStateCheck(string(raw), *panelState)
+		for _, p := range problems {
+			fmt.Println("panel state: " + p)
+		}
+		if len(problems) > 0 {
+			os.Exit(1)
+		}
+		fmt.Println("panel state: the screen says everything it should")
+		return
 	}
 	for _, n := range revealedNotes(string(raw)) {
 		fmt.Println("frame: " + n)

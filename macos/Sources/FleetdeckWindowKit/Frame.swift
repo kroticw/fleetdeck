@@ -168,6 +168,13 @@ final class Frame {
     var mode = ""
     /// Whether the board took the navigation delegate.
     let boardObserved: Bool
+    /// The window's own screen over the board's web view, and the notice strip
+    /// over everything (PanelState.swift); nil while none is up.
+    var stateScreen: PanelStateHost?
+    var noticeHolder: NoticeHolder?
+    /// The band the page last said (setDragBand); a state screen keeps at least
+    /// the title bar's (applyBand).
+    var pageBand: Double = 0
 
     init(window: NSWindow) {
         self.window = window
@@ -328,8 +335,8 @@ final class Frame {
     }
 
     func setDragBand(_ height: Double) {
-        band.frame = NSRect(x: 0, y: 0, width: root.bounds.width, height: max(height, 0))
-        band.isHidden = !(height > 0)
+        pageBand = height
+        applyBand()
     }
 }
 

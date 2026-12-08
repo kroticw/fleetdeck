@@ -20,16 +20,14 @@ package main
 //
 // The notice is drawn by the window, not by the page. The page is the other
 // build's -- the operator's was from before any of this existed -- so nothing
-// in it can be relied on to say anything. The window puts a script of its own
-// into every page it loads (webview's Init, a user script the page's
-// Content-Security-Policy does not apply to), and the script asks the window
-// what to show.
+// in it can be relied on to say anything. It is a native strip across the
+// bottom of the window (panelstate_darwin.h), over whatever is up: the start
+// page, the wizard, the native board.
 
 import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"html"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,25 +43,6 @@ import (
 // before 2026-09-11 (launchAgentLabel in cmd/fleetdeck, which still recognises
 // such a file and prints how to remove it).
 const launchAgentLabel = "dev.fleetdeck.panel"
-
-// The names the notice script and the window share: a contract across two
-// languages, checked by TestTheNoticeScriptCallsTheBindingsTheWindowBinds.
-const (
-	// noticeBindingName answers the page with the notice's markup, "" for none.
-	noticeBindingName = "fleetdeckPanelNotice"
-	// noticeShownBindingName is how the page tells the window what it painted:
-	// the notice's text, or "" once it has taken a notice down. The window
-	// writes it to its log -- the one record, short of a person looking, that
-	// the notice reached the screen.
-	noticeShownBindingName = "fleetdeckPanelNoticeShown"
-	// replaceBindingName is what the notice's button calls, with the PID the
-	// notice names.
-	replaceBindingName = "fleetdeckReplacePanel"
-	// noticeRepaintFunction is what the window calls when the notice changes
-	// under a page already loaded.
-	noticeRepaintFunction = "fleetdeckRepaintPanelNotice"
-	noticeElementID       = "fleetdeck-window-notice"
-)
 
 // build is what a window knows of its own build.
 type build struct {
@@ -291,141 +270,68 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-const (
-	noticeBoxStyle  = "position:fixed;left:0;right:0;bottom:0;z-index:2147483647;max-height:45vh;overflow:auto;box-sizing:border-box;padding:10px 16px;background:#3b2f14;color:#f5ead0;border-top:1px solid #a07a2c;box-shadow:0 -4px 16px rgba(0,0,0,.35);font:13px/1.5 system-ui,-apple-system,sans-serif;text-align:left"
-	noticeTextStyle = "margin:4px 0"
-	noticeCodeStyle = "font-family:ui-monospace,Menlo,monospace;font-size:12px;background:rgba(0,0,0,.3);padding:0 .3em;border-radius:3px;user-select:text"
-	noticePreStyle  = "margin:4px 0;padding:6px 8px;font-family:ui-monospace,Menlo,monospace;font-size:12px;background:rgba(0,0,0,.3);border-radius:4px;white-space:pre-wrap;user-select:text"
-	noticeBtnStyle  = "font:inherit;margin-top:4px;padding:3px 12px;border-radius:5px;border:1px solid #a07a2c;background:#5a4518;color:#f5ead0;cursor:pointer"
-	// The header is the panel's page, and names the panel's build. The page
-	// may be of any age, so it is marked from outside it: by the markup every
-	// header has carried since the build was first shown there. In the glass
-	// window the header's brand row is in the orchestrator's surface, which is
-	// given the same rule (noticescript.go).
-	noticeHeaderRule  = `#header .build-rev::before{content:"панель ";opacity:.75}`
-	noticeHeaderStyle = `<style>` + noticeHeaderRule + `</style>`
-)
-
-// noticeHTML is the notice as the page shows it, "" for none. Everything a
-// panel says of itself is escaped: it is another program's word.
-func noticeHTML(n *notice) string {
-	if n == nil {
-		return ""
-	}
-	code := func(s string) string {
-		return `<code style="` + noticeCodeStyle + `">` + html.EscapeString(s) + `</code>`
-	}
-	para := func(s string) string { return `<p style="` + noticeTextStyle + `">` + s + `</p>` }
-	name := func(s string) string {
-		if s == "" {
-			return "неизвестна"
-		}
-		return "<b>" + html.EscapeString(s) + "</b>"
-	}
-	// Quoted for the shell first, and the result escaped for the page: the
-	// person copies what the page shows.
-	removeAgent := func(a *launchAgent) string {
-		return `<pre style="` + noticePreStyle + `">` + html.EscapeString("launchctl bootout gui/$(id -u)/"+launchAgentLabel+"\nrm "+shellQuote(a.Path)) + `</pre>`
-	}
-
-	var b strings.Builder
-	b.WriteString(`<div id="` + noticeElementID + `" role="alert" style="` + noticeBoxStyle + `">`)
-	if n.NotAPanel {
-		b.WriteString(`<strong>На ` + code(n.URL) + ` отвечает не панель fleetdeck.</strong>`)
-		b.WriteString(para("Окно показывает то, что там отвечает, как есть: чужие программы оно не останавливает. Освободите порт, и окно запустит свою панель."))
-		b.WriteString(`</div>`)
-		return b.String()
-	}
-	b.WriteString(noticeHeaderStyle)
-	b.WriteString(`<strong>На ` + code(n.URL) + ` отвечает панель другой сборки.</strong>`)
-	panel := "Панель: " + name(n.Panel)
-	if n.Executable != "" {
-		panel += ", запущена из " + code(n.Executable)
-	}
-	b.WriteString(para(panel + ". Приложение: " + name(n.Window) + ". Сборка в шапке — сборка панели, а не приложения."))
-	switch {
-	case n.OtherWindow != 0:
-		b.WriteString(para(fmt.Sprintf("Это панель другого окна fleetdeck (pid %d), которое ещё открыто. Закройте то окно, и это запустит свою панель.", n.OtherWindow)))
-	case n.Agent != nil && n.Agent.Holds:
-		b.WriteString(para("Панель держит launch agent " + code(launchAgentLabel) + " — его записал прежний " + code("fleetdeck init") + ". Он запускает её при входе в систему и снова, как только она остановится, поэтому окно её не заменяет. Снимите агента в Терминале:"))
-		b.WriteString(removeAgent(n.Agent))
-		b.WriteString(para("Панель остановится, и окно запустит свою."))
-	case n.CanReplace:
-		b.WriteString(para("Её запустило не окно — например, Терминал. Остановите её, и окно запустит свою, или замените её сейчас:"))
-	default:
-		b.WriteString(para("Её запустило не окно — например, Терминал. Остановите её, и окно запустит свою."))
-	}
-	if n.Agent != nil && !n.Agent.Holds {
-		b.WriteString(para("Кроме того, есть launch agent " + code(launchAgentLabel) + " от прежнего " + code("fleetdeck init") + ": при каждом входе в систему он запускает " + code(orUnknown(n.Agent.Program)) + " раньше приложения. Снять его:"))
-		b.WriteString(removeAgent(n.Agent))
-	}
-	if n.CanReplace {
-		fmt.Fprintf(&b, `<button type="button" style="%s" data-fleetdeck-call="%s" data-fleetdeck-arg="%d">Заменить панелью приложения</button>`, noticeBtnStyle, replaceBindingName, n.Holder.PID)
-	}
-	b.WriteString(`</div>`)
-	return b.String()
+// noticeView is the notice as the native strip draws it
+// (macos/Sources/FleetdeckCore/PanelScreens.swift): the words are the Swift
+// layer's, and everything a panel says of itself is drawn as text, never
+// read as markup -- it is another program's word.
+type noticeView struct {
+	NotAPanel   bool   `json:"notAPanel,omitempty"`
+	URL         string `json:"url"`
+	Panel       string `json:"panel,omitempty"`
+	Window      string `json:"window,omitempty"`
+	Executable  string `json:"executable,omitempty"`
+	OtherWindow int    `json:"otherWindow,omitempty"`
+	// AgentLabel names the launch agent an earlier init wrote, "" for none;
+	// AgentHolds says it keeps this panel running, AgentProgram what it
+	// starts at login otherwise. RemoveAgent is the commands that take it
+	// away, quoted for the shell: the person copies them into a terminal.
+	AgentLabel   string `json:"agentLabel,omitempty"`
+	AgentHolds   bool   `json:"agentHolds,omitempty"`
+	AgentProgram string `json:"agentProgram,omitempty"`
+	RemoveAgent  string `json:"removeAgent,omitempty"`
+	// PID is the panel a press on the replace button names, 0 when the notice
+	// offers none (CanReplace).
+	PID int `json:"pid,omitempty"`
+	// Language is the window's, as for its own pages (ownPage).
+	Language string `json:"language,omitempty"`
 }
 
-// noticeScript is put into every page the window loads. It asks the window
-// for the notice and paints it, takes it down when there is none, and wires
-// the notice's button: an inline handler would be refused by the panel's
-// Content-Security-Policy, a listener added from here is not. The button
-// hands back the PID the notice names, for the window to check the press
-// against the notice it shows now.
-const noticeScript = `(() => {
-  const repaint = () => {
-    if (typeof window.` + noticeBindingName + ` !== "function" || !document.body) return;
-    window.` + noticeBindingName + `().then((markup) => {
-      const shown = document.getElementById("` + noticeElementID + `");
-      if (!markup) {
-        if (shown) {
-          shown.remove();
-          window.` + noticeShownBindingName + `("");
-        }
-        return;
-      }
-      const box = document.createElement("div");
-      box.innerHTML = markup;
-      const next = box.firstElementChild;
-      if (shown) shown.replaceWith(next);
-      else document.body.appendChild(next);
-      next.querySelectorAll("[data-fleetdeck-call]").forEach((button) => {
-        button.addEventListener("click", () => {
-          button.disabled = true;
-          const call = window[button.dataset.fleetdeckCall];
-          if (typeof call === "function") call(Number(button.dataset.fleetdeckArg));
-        });
-      });
-      window.` + noticeShownBindingName + `(next.innerText);
-    });
-  };
-  window.` + noticeRepaintFunction + ` = repaint;
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", repaint);
-  else repaint();
-})();`
+// view is n as the native strip draws it, nil for none.
+func (n *notice) view() *noticeView {
+	if n == nil {
+		return nil
+	}
+	v := &noticeView{NotAPanel: n.NotAPanel, URL: n.URL, Panel: n.Panel, Window: n.Window, Executable: n.Executable, OtherWindow: n.OtherWindow}
+	if a := n.Agent; a != nil {
+		v.AgentLabel, v.AgentHolds, v.AgentProgram = launchAgentLabel, a.Holds, orUnknown(a.Program)
+		v.RemoveAgent = "launchctl bootout gui/$(id -u)/" + launchAgentLabel + "\nrm " + shellQuote(a.Path)
+	}
+	if n.CanReplace && n.Holder != nil {
+		v.PID = n.Holder.PID
+	}
+	return v
+}
 
 // panelNotice is the notice the window shows now, shared between the keeper's
 // events, the page's questions and the button's press.
 type panelNotice struct {
-	mu     sync.Mutex
-	shown  *notice
-	markup string
+	mu    sync.Mutex
+	shown *notice
+	// drawn is what the strip shows of it, compared to tell a change.
+	drawn noticeView
 }
 
 // set makes n the notice, and says whether that changed what is shown.
 func (p *panelNotice) set(n *notice) bool {
-	markup := noticeHTML(n)
+	var drawn noticeView
+	if v := n.view(); v != nil {
+		drawn = *v
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	changed := markup != p.markup
-	p.shown, p.markup = n, markup
+	changed := drawn != p.drawn
+	p.shown, p.drawn = n, drawn
 	return changed
-}
-
-func (p *panelNotice) page() string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.markup
 }
 
 func (p *panelNotice) current() *notice {

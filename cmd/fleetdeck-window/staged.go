@@ -100,6 +100,22 @@ func goToInstalled(w runWhere) error {
 	return nil
 }
 
+// stagedStyle is the staged page's look: the window's own pages' before they
+// were drawn natively (panelstate_darwin.h). This window makes no frame to
+// draw a native one in.
+const stagedStyle = `<style>
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex; align-items: center; justify-content: center;
+    font-family: system-ui, -apple-system, sans-serif;
+    background: #14161a; color: #e7e9ec;
+  }
+  main { max-width: 40rem; padding: 2rem; }
+  h1 { font-size: 1.1rem; font-weight: 600; margin: 0 0 0.75rem; }
+  p { color: #9aa1ac; font-size: 0.9rem; line-height: 1.5; margin: 0 0 0.75rem; }
+  code { background: #21252c; padding: 0.1em 0.4em; border-radius: 4px; }
+</style>`
+
 // stagedPage is what a window in a staging directory shows when it cannot
 // open the installed app.
 func stagedPage(w runWhere) string {
@@ -122,5 +138,5 @@ func stagedPage(w runWhere) string {
   <p>Поэтому окно не запускает панель и не обновляется. Откройте установленный fleetdeck или установите его заново.</p>
 </main>
 </body>
-</html>`, pageStyle, html.EscapeString(w.staged), why)
+</html>`, stagedStyle, html.EscapeString(w.staged), why)
 }

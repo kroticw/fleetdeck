@@ -23,22 +23,22 @@ func TestAReloadDuringTheHandoverAsksForNothing(t *testing.T) {
 		t.Fatal("a reload during the handover asked for the panel's page, which the old window still holds")
 	}
 	c.t = c.t.Add(navSilentWait * pageLoadTries)
-	if navigate, html := s.tick(); navigate || html != "" {
-		t.Fatalf("after a reload during the handover, tick = %v, %q; want nothing until the handover is done", navigate, pageHeading(html))
+	if navigate, html := s.tick(); navigate || html != nil {
+		t.Fatalf("after a reload during the handover, tick = %v, %q; want nothing until the handover is done", navigate, html)
 	}
 }
 
 func TestAReloadOverTheKeepersFailurePageAsksForNothing(t *testing.T) {
 	s, c := newScreen(false)
-	if _, page := s.on(supervisor.Event{State: supervisor.Failed}); page == "" {
+	if _, page := s.on(supervisor.Event{State: supervisor.Failed}); page == nil {
 		t.Fatal("the keeper's failure is not put up")
 	}
 	if s.reload() {
 		t.Fatal("a reload over the keeper's failure page asked for a panel that does not answer")
 	}
 	c.t = c.t.Add(navSilentWait * pageLoadTries)
-	if navigate, html := s.tick(); navigate || html != "" {
-		t.Fatalf("after a reload over the keeper's failure page, tick = %v, %q; want its page left up", navigate, pageHeading(html))
+	if navigate, html := s.tick(); navigate || html != nil {
+		t.Fatalf("after a reload over the keeper's failure page, tick = %v, %q; want its page left up", navigate, html)
 	}
 }
 

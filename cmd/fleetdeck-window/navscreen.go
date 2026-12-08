@@ -3,8 +3,6 @@
 package main
 
 import (
-	"fmt"
-	"html"
 	"time"
 )
 
@@ -178,23 +176,29 @@ func (p *pageWatch) navSays(e navEvent, now time.Time) (loadVerdict, time.Durati
 
 // navSays takes WebKit's word about the board's navigation. It says whether to
 // ask for the page again now, or the failure page to put up.
-func (s *screen) navSays(e navEvent) (navigate bool, page string) {
+func (s *screen) navSays(e navEvent) (navigate bool, page *ownPage) {
 	return s.follow(s.pageWatch.navSays(e, s.time()))
 }
 
 // follow does for the board what its page watch says.
-func (s *screen) follow(v loadVerdict, waited time.Duration) (navigate bool, page string) {
+func (s *screen) follow(v loadVerdict, waited time.Duration) (navigate bool, page *ownPage) {
 	switch v {
 	case loadAskAgain:
-		return s.ask(), ""
+		return s.ask(), nil
 	case loadFailed:
 		s.cover()
 		return false, pageFailedPage(s.target(), waited)
 	case loadKeepsFalling:
 		s.cover()
-		return false, processLostPage(s.target())
+		return false, &ownPage{State: ownProcessLost, URL: s.target()}
 	}
-	return false, ""
+	return false, nil
+}
+
+// pageFailedPage says the panel answers but its page at pageURL never loaded,
+// after the last wait, and offers to ask for it again.
+func pageFailedPage(pageURL string, wait time.Duration) *ownPage {
+	return &ownPage{State: ownNotLoaded, URL: pageURL, WaitedMs: wait.Milliseconds()}
 }
 
 // processLost is the web content process gone under the shown panel. With a
@@ -218,34 +222,6 @@ func (p *pageWatch) processLost(now time.Time) loadVerdict {
 	// Asked for afresh, the way a person's reload is.
 	p.tries = 0
 	return loadAskAgain
-}
-
-// processLostPage says the panel's page at pageURL took its web content process
-// down again right after it was reloaded, and offers to ask for it again.
-func processLostPage(pageURL string) string {
-	return fmt.Sprintf(`<!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-<title>fleetdeck</title>
-%s
-</head>
-<body>
-<main>
-  <h1>Страница панели падает</h1>
-  <p>Процесс, который показывает страницу <code>%s</code>, завершился снова вскоре после того, как окно открыло её заново. Окно больше не открывает её само.</p>
-  <button id="again">Открыть снова</button>
-</main>
-<script>
-  const again = document.getElementById("again");
-  again.addEventListener("click", () => {
-    again.disabled = true;
-    again.textContent = "Открываю…";
-    window.%s();
-  });
-</script>
-</body>
-</html>`, pageStyle, html.EscapeString(pageURL), reloadBindingName)
 }
 
 // replaced is a navigation that failed because another took its place -- a page

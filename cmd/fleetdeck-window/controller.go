@@ -37,7 +37,7 @@ type (
 	navigateBoard  struct{ URL string }
 	openExternal   struct{ URL string }
 	reloadSurface  struct{ Surface string }
-	showWindowPage struct{ HTML string }
+	showWindowPage struct{ Page *ownPage }
 	setAppearance  struct{ Choice string }
 	applyGeometry  struct{ G geometry }
 	saveWidths     struct{ W panelWidths }
@@ -305,11 +305,11 @@ func (c *controller) follow(surface string, v loadVerdict, waited time.Duration)
 	case loadFailed:
 		page := pageFailedPage(c.pageURL(c.fleet), waited)
 		c.takeDown()
-		return []effect{destroySurfaces{}, showWindowPage{HTML: page}}
+		return []effect{destroySurfaces{}, showWindowPage{Page: page}}
 	case loadKeepsFalling:
-		page := processLostPage(c.pageURL(c.fleet))
+		page := &ownPage{State: ownProcessLost, URL: c.pageURL(c.fleet)}
 		c.takeDown()
-		return []effect{destroySurfaces{}, showWindowPage{HTML: page}}
+		return []effect{destroySurfaces{}, showWindowPage{Page: page}}
 	}
 	return nil
 }

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log"
 	"time"
+
+	appconfig "github.com/kroticw/fleetdeck/internal/config"
 )
 
 // glassWindow is the glass frame at work in the running window: the controller
@@ -31,11 +33,11 @@ type glassWindow struct {
 	// askBoard asks for the page in the board's web view again, the way a
 	// page's own reload does; goTo takes the board's web view to an address,
 	// a fleet's board asked of the panel rather than loaded (boardopen.go);
-	// putUp puts a page of the window's own in the board, the way the
+	// putUp puts a page of the window's own up over the board, the way the
 	// screen's are put up (main.go).
 	askBoard func()
 	goTo     func(url string)
-	putUp    func(page string)
+	putUp    func(page *ownPage)
 
 	// The drag on a panel's edge under way: which panel, the width it began
 	// at, and the pointer's x at the press.
@@ -49,7 +51,7 @@ type glassWindow struct {
 	frameSaid string
 }
 
-func newGlassWindow(w WebView, panelURL string, askBoard func(), goTo func(url string), putUp func(page string)) *glassWindow {
+func newGlassWindow(w WebView, panelURL string, askBoard func(), goTo func(url string), putUp func(page *ownPage)) *glassWindow {
 	mode := currentGlassMode()
 	g := &glassWindow{
 		w:        w,
@@ -81,7 +83,7 @@ func newGlassWindow(w WebView, panelURL string, askBoard func(), goTo func(url s
 		return nil, nil
 	})
 	// The empty band at the top of whatever page the board's web view shows
-	// -- the start page, the wizard, the window's own -- which the window is
+	// -- the start page, the wizard -- which the window is
 	// dragged by (web/js/topband.js), and the native board's word on the room
 	// above it: the band is the one shown's.
 	g.bindBoardOrNative(topBandBindingName, func(surface string, args json.RawMessage) (any, error) {
@@ -204,7 +206,35 @@ func (g *glassWindow) boardShowsOwnPage() { g.run(g.ctl.boardShowsOwnPage()) }
 // web view shows the window's wall under the frame, and the frame comes up.
 func (g *glassWindow) boardUp(fleet string) {
 	g.w.SetHTML(wallPage(g.mode))
+	g.showState(nil)
 	g.run(g.ctl.boardUp(fleet))
+}
+
+// showState puts one of the window's own pages up natively over the board's
+// web view (panelstate_darwin.h), in the operator's language; nil takes it
+// down. The web view under it keeps whatever it had.
+func (g *glassWindow) showState(p *ownPage) {
+	if p == nil {
+		g.frame.showState("")
+		return
+	}
+	shown := *p
+	shown.Language = uiLanguage(appconfig.DefaultPath())
+	raw, _ := json.Marshal(shown)
+	g.frame.showState(string(raw))
+}
+
+// showNotice puts the notice about the panel up across the window's bottom,
+// over whatever is up; nil takes it down.
+func (g *glassWindow) showNotice(n *notice) {
+	v := n.view()
+	if v == nil {
+		g.frame.showNotice("")
+		return
+	}
+	v.Language = uiLanguage(appconfig.DefaultPath())
+	raw, _ := json.Marshal(v)
+	g.frame.showNotice(string(raw))
 }
 
 // tick is time going by for the surfaces' pages asked for (main.go's ticker).
@@ -493,7 +523,7 @@ func (g *glassWindow) reloadSurface(surface string) {
 	}
 }
 
-func (g *glassWindow) showWindowPage(page string) { g.putUp(page) }
+func (g *glassWindow) showWindowPage(page *ownPage) { g.putUp(page) }
 
 // setAppearance is the app's theme changing: the capsules are drawn again in it,
 // whether or not the native board has sent their model again first.

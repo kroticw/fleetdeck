@@ -24,12 +24,12 @@ func TestAPanelThatFailedBeforeTheWindowWasReadyShowsTheFailure(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go events.Run(ctx, func(e supervisor.Event) {
-		if _, page := scr.on(e); page != "" {
-			pages <- pageHeading(page)
+		if _, page := scr.on(e); page != nil {
+			pages <- page.State
 		}
 	})
 
-	want := []string{pageHeading(startingPage(scr.url, false)), pageHeading(failedPage(scr.url, failure, scr.logPath))}
+	want := []string{ownStarting, ownFailed}
 	for i, heading := range want {
 		select {
 		case got := <-pages:

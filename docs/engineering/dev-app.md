@@ -74,7 +74,7 @@ Why a copy: a panel reads its config once, at its start, and changes it by readi
 
 ## Several trees at once
 
-Every tree builds its dev app under the same identifier and, by default, the same port. A second dev app on a port where another one's panel answers uses that panel as it is, and names it over its page as a panel of another build. Give each tree its own `DEV_PORT`; each port has its own config copy. `dev.fleetdeck.dev` may open any of the trees' bundles by name; open a dev app by its path, as `make dev-app` does. To have LaunchServices forget a dev bundle that is gone or no longer wanted:
+Every tree builds its dev app under the same identifier and, by default, the same port. A second dev app on a port where another one's panel answers uses that panel as it is, and names it in a strip across the window's bottom as a panel of another build. Give each tree its own `DEV_PORT`; each port has its own config copy. `dev.fleetdeck.dev` may open any of the trees' bundles by name; open a dev app by its path, as `make dev-app` does. To have LaunchServices forget a dev bundle that is gone or no longer wanted:
 
 ```bash
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u /path/to/bin/fleetdeck-dev.app

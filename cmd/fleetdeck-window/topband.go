@@ -15,7 +15,7 @@ import (
 const topBandBindingName = "fleetdeckTopBand"
 
 // topBandScript is web/js/topband.js as a user script for every page the
-// board's web view shows -- the board, the start page, the window's own pages
+// board's web view shows -- the start page, the wizard, the wall under the frame
 // -- telling the window through topBandBindingName. A user script is not a
 // module, so the file's exports are taken off; it is the same file the page's
 // tests run.
