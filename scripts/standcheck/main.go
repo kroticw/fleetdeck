@@ -37,6 +37,10 @@
 // Usage: standcheck -log <window.log> [-fullscreen-trips <n>] [-open <names>]
 //
 //	standcheck -log <window.log> -panel-state failed
+//	standcheck -log <window.log> -start <fleet>,<fleet>
+//
+// With -start it holds the start screen instead, drawn natively on a stand
+// that opens the window on / (start.go).
 package main
 
 import (
@@ -290,11 +294,23 @@ func main() {
 	trips := flag.Int("fullscreen-trips", 0, "how many times the stand took the window into full screen and out (FLEETDECK_STAND_FULLSCREEN)")
 	open := flag.String("open", "", "what the stand opened, comma-separated (FLEETDECK_STAND_OPEN)")
 	panelState := flag.String("panel-state", "", "the window's own page the stand put up instead of the frame (failed)")
+	start := flag.String("start", "", "the fleets the start screen has to list, in order, comma-separated")
 	flag.Parse()
 	raw, err := os.ReadFile(*logPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "standcheck: %v\n", err)
 		os.Exit(2)
+	}
+	if *start != "" {
+		problems := startCheck(string(raw), strings.Split(*start, ","))
+		for _, p := range problems {
+			fmt.Println("start: " + p)
+		}
+		if len(problems) > 0 {
+			os.Exit(1)
+		}
+		fmt.Println("start: the screen lists every fleet with its counts and offers a new one")
+		return
 	}
 	if *panelState != "" {
 		problems := panelStateCheck(string(raw), *panelState)

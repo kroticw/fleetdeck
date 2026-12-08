@@ -17,9 +17,11 @@ import (
 // it was a fleet's board (the layout report). Now an address that is a fleet's
 // board -- "/?fleet=<name>" on the panel's origin, asked for by the screen, a
 // switch of fleet, or a link on the start page -- is asked of the panel's API
-// instead (askBoard), and the frame comes up on its answer. Every other page
-// still loads in the board's web view: the start page, the wizard, the
-// window's own.
+// instead (askBoard), and the frame comes up on its answer. The start address,
+// "/" naming no fleet, is asked of the panel the same way since phase 5b
+// (askStart): a panel that is set up has its start screen drawn natively
+// (startscreen_darwin.go), and one being set up answers 503 and has its page,
+// the wizard, loaded. Every other page still loads in the board's web view.
 
 // boardAnswer is what the panel said when asked for a fleet's board.
 type boardAnswer int
@@ -34,6 +36,11 @@ const (
 	// boardUnreachable: nothing answered in time. Asked again as a page that
 	// did not load is (navscreen.go).
 	boardUnreachable
+	// startFound: asked for the start address, a panel that is set up
+	// answered with its snapshot: the start screen comes up natively
+	// (startscreen_darwin.go). A panel being set up answers 503, which is
+	// boardNone: its page at that address is the wizard.
+	startFound
 )
 
 func (a boardAnswer) String() string {
@@ -44,6 +51,8 @@ func (a boardAnswer) String() string {
 		return "no board"
 	case boardUnreachable:
 		return "nothing"
+	case startFound:
+		return "the start screen"
 	}
 	return fmt.Sprintf("boardAnswer(%d)", int(a))
 }
@@ -69,6 +78,49 @@ func boardFleet(panelURL, target string) (string, bool) {
 		return "", false
 	}
 	return q.Get("fleet"), true
+}
+
+// startAddress says whether target is the panel's start address -- "/" on
+// the panel's origin naming no fleet at all, which the panel serves its start
+// page at (internal/server/static.go) -- and whether it asks for the new fleet
+// form, "#new" (the bar's "New fleet…").
+func startAddress(panelURL, target string) (openNew, ok bool) {
+	p, err := url.Parse(panelURL)
+	if err != nil {
+		return false, false
+	}
+	t, err := url.Parse(target)
+	if err != nil || t.Scheme != p.Scheme || t.Host != p.Host || (t.Path != "/" && t.Path != "") || t.Query().Has("fleet") {
+		return false, false
+	}
+	return t.Fragment == "new", true
+}
+
+// askStart asks the panel at panelURL for its snapshot, the one the start
+// screen reads (its first fleet's, every session tagged with the fleets
+// claiming it): a panel that is set up answers with one, even before its first
+// collect cycle; one being set up answers 503, and anything else that answers
+// is no panel's start page either.
+func askStart(ctx context.Context, client *http.Client, panelURL string) boardAnswer {
+	u, err := url.Parse(panelURL)
+	if err != nil {
+		return boardNone
+	}
+	u.Path, u.RawQuery, u.Fragment = "/api/snapshot", "", ""
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return boardNone
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return boardUnreachable
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var snap map[string]json.RawMessage
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&snap) != nil {
+		return boardNone
+	}
+	return startFound
 }
 
 // askBoard asks the panel at panelURL for fleet's snapshot, the one the
@@ -150,6 +202,9 @@ type boardOpener struct {
 	panelURL string
 	// ask asks the panel for fleet's board, off the UI thread (askBoard).
 	ask func(fleet string) (string, boardAnswer)
+	// askStart asks the panel whether its start screen is to come up, off the
+	// UI thread (askStart); nil loads the start address as a page.
+	askStart func() boardAnswer
 	// dispatch runs on the UI thread; navigate loads an address in the web view.
 	dispatch func(func())
 	navigate func(string)
@@ -164,18 +219,19 @@ type boardOpener struct {
 	through string
 }
 
-// open takes the web view to target.
+// open takes the web view to target: a fleet's board and the start screen are
+// asked of the panel, anything else loaded.
 func (o *boardOpener) open(target string) {
 	o.asks++
-	fleet, ok := boardFleet(o.panelURL, target)
-	if !ok {
+	ask := o.asker(target)
+	if ask == nil {
 		o.navigate(target)
 		return
 	}
 	n := o.asks
 	go func() {
 		defer panics.in("in the goroutine asking the panel for a board").guard()
-		name, a := o.ask(fleet)
+		name, a := ask()
 		o.dispatch(func() {
 			if n != o.asks {
 				return
@@ -189,18 +245,29 @@ func (o *boardOpener) open(target string) {
 	}()
 }
 
+// asker is how target is asked of the panel: a fleet's board, or the start
+// screen; nil for an address that is loaded as a page.
+func (o *boardOpener) asker(target string) func() (string, boardAnswer) {
+	if fleet, ok := boardFleet(o.panelURL, target); ok {
+		return func() (string, boardAnswer) { return o.ask(fleet) }
+	}
+	if _, ok := startAddress(o.panelURL, target); ok && o.askStart != nil {
+		return func() (string, boardAnswer) { return "", o.askStart() }
+	}
+	return nil
+}
+
 // drop is the web view given something else to show: an answer still to come
 // is no longer wanted.
 func (o *boardOpener) drop() { o.asks++ }
 
-// takes says whether the web view's own navigation to target -- a link on the
-// start page, the wizard done -- is the opener's: a fleet's board, other than
-// the one let through. The caller opens it instead.
+// takes says whether the web view's own navigation to target -- the wizard
+// done -- is the opener's: a fleet's board or the start screen, other than the
+// one let through. The caller opens it instead.
 func (o *boardOpener) takes(target string) bool {
 	if target == o.through {
 		o.through = ""
 		return false
 	}
-	_, ok := boardFleet(o.panelURL, target)
-	return ok
+	return o.asker(target) != nil
 }

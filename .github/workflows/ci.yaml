@@ -268,6 +268,16 @@ jobs:
           FLEETDECK_STAND_WINDOW_SIZE: 1000x700
           FLEETDECK_STAND_APPEARANCE: dark
         run: scripts/ci-window-stand.sh new/fleetdeck.app 7871 out/failed-start-dark exec failed
+      # The start screen, drawn natively: two fleets over the stand daemon's
+      # sessions, the window opened on /, which names no fleet. Its report has
+      # to list both fleets with their counts and offer a new fleet
+      # (scripts/standcheck -start). No frame.
+      - name: This build's start screen, light
+        if: ${{ !cancelled() }}
+        env:
+          FLEETDECK_STAND_WINDOW_SIZE: 1000x700
+          FLEETDECK_STAND_APPEARANCE: light
+        run: scripts/ci-window-stand.sh new/fleetdeck.app 7873 out/start-light exec start
       # With the new card form open: frosted glass over content, and the
       # capsules around it are held to the window's material by
       # scripts/standcheck, from what the pages measure of themselves

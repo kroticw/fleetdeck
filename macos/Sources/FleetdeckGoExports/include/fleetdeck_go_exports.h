@@ -18,5 +18,6 @@ void fleetdeckCapsulePressed(char *action);
 void fleetdeckBoardMessage(char *message);
 void fleetdeckBoardDispatch(uintptr_t id);
 void fleetdeckPanelState(char *message);
+void fleetdeckStartScreen(char *message);
 
 #endif

@@ -285,6 +285,7 @@ func main() {
 		ask: func(fleet string) (string, boardAnswer) {
 			return askBoard(context.Background(), askClient, *url, fleet, boardAskTimeout)
 		},
+		askStart: func() boardAnswer { return askStart(context.Background(), askClient, *url) },
 		dispatch: w.Dispatch,
 		navigate: w.Navigate,
 	}
@@ -299,6 +300,10 @@ func main() {
 		case boardFound:
 			scr.boardShown(target)
 			glass.boardUp(fleet)
+		case startFound:
+			// Shown, as a board is: the screen reads the panel itself.
+			scr.boardShown(target)
+			glass.startUp(target)
 		case boardNone:
 			// Loaded as the page it is: no board, no frame.
 			glass.boardShowsOwnPage()
@@ -371,7 +376,7 @@ func main() {
 		// A document of the panel's in the board's web view is what the
 		// window's own page was up until: the page that replaces it.
 		if e.kind == navCommitted && e.href != "about:blank" {
-			glass.showState(nil)
+			glass.pageCommitted()
 		}
 		// WebKit calls its delegate on the UI thread, where the screen lives.
 		show(scr.navSays(e))
@@ -465,6 +470,25 @@ func main() {
 				}
 				log.Printf("fleetdeck-window: replacing the panel at %s (pid %d), as asked from the notice", *url, m.PID)
 				keeper.Replace(want)
+			}
+		})
+	})
+	// The start screen's word (startscreen_darwin.h), on the UI thread after
+	// the press has returned: a fleet chosen is its board, opened as a switch
+	// of fleet is; what it shows goes to a stand's log.
+	setStartScreenEvents(func(m startScreenMessage, raw string) {
+		w.Dispatch(func() {
+			switch m.Action {
+			case "":
+				if hostOnStand && m.Report != "" {
+					log.Print(startScreenReportPrefix + raw)
+				}
+			case startActionOpen:
+				if m.Fleet == "" {
+					return
+				}
+				log.Printf("fleetdeck-window: the start screen opens the fleet %q", m.Fleet)
+				glass.run(glass.ctl.switchFleet(m.Fleet))
 			}
 		})
 	})

@@ -49,6 +49,13 @@
 #                    it to saying why, what the panel last wrote and where its log
 #                    is, with a button to start the panel again. There is no
 #                    frame, and the panel never gets as far as the daemon.
+#             start    the start screen, drawn natively: the stand configures two
+#                    fleets over scripts/standdaemon's sessions and opens the
+#                    window on /, which names no fleet. The window asks the panel
+#                    and puts its start screen up (cmd/fleetdeck-window/startscreen_darwin.go);
+#                    scripts/standcheck -start holds its last report to listing
+#                    both fleets in order with their running sessions counted,
+#                    the first not deletable, and offering "Start a fleet".
 #
 # FLEETDECK_STAND_OPEN=session, for content: the board asks the window to open
 # the first session the panel lists, and the window opens its native session
@@ -116,7 +123,7 @@ set -eu
 . "$(dirname "$0")/stand-column-scroll.sh"
 
 if [ "$#" -ne 4 ] && [ "$#" -ne 5 ]; then
-	echo "usage: $0 <app> <port> <out-dir> <exec|open> [page|frame|content|failed]" >&2
+	echo "usage: $0 <app> <port> <out-dir> <exec|open> [page|frame|content|failed|start]" >&2
 	exit 2
 fi
 
@@ -128,7 +135,7 @@ out=$3
 how=$4
 expect=${5:-page}
 case $expect in
-	page | frame | content | failed) ;;
+	page | frame | content | failed | start) ;;
 	*)
 		echo "unknown expectation: $expect" >&2
 		exit 2
@@ -147,13 +154,19 @@ case $expect in
 		printf 'server:\n  port: %s\nfleets:\n  - name: stand\n    board:\n      path: "%s"\n' "$port" "$stand/board" >"$stand/home/.config/fleetdeck/config.yaml"
 		url="http://127.0.0.1:$port/?fleet=stand"
 		;;
-	content)
+	content | start)
 		# The orchestrator pinned is standdaemon's orchestratorShort, the session
 		# whose attach shows a terminal. The documents are the board's docs
 		# directory, where standdaemon writes the ones a card's tabs open.
 		mkdir -p "$stand/board"
 		printf 'server:\n  port: %s\nfleets:\n  - name: stand\n    board:\n      path: "%s"\n    docs:\n      paths:\n        - "%s/docs"\n    orchestrator:\n      session: 0c7e1a2b\n' "$port" "$stand/board" "$stand/board" >"$stand/home/.config/fleetdeck/config.yaml"
 		url="http://127.0.0.1:$port/?fleet=stand"
+		if [ "$expect" = start ]; then
+			# A second fleet, with an empty board, and the window on /.
+			mkdir -p "$stand/other/cards"
+			printf '  - name: other\n    board:\n      path: "%s"\n' "$stand/other" >>"$stand/home/.config/fleetdeck/config.yaml"
+			url="http://127.0.0.1:$port/"
+		fi
 		(cd "$(dirname "$0")/.." && go build -o "$stand/standdaemon" ./scripts/standdaemon)
 		(cd "$(dirname "$0")/.." && go build -o "$stand/standcheck" ./scripts/standcheck)
 		(cd "$(dirname "$0")/.." && go build -o "$stand/standpointer" ./scripts/standpointer)
@@ -229,6 +242,8 @@ for _ in $(seq 60); do
 		frame | content) board_said="the panel answers with the fleet's board" ;;
 		# The window's own page, drawn natively, says the start failed.
 		failed) board_said='the panel state screen reports: .*"state":"failed"' ;;
+		# The start screen, drawn natively, once it lists the panel's fleets.
+		start) board_said='the start screen reports: .*"name":"other"' ;;
 	esac
 	grep -q "$board_said" "$out/window.log" 2>/dev/null || missing="the board"
 	if [ "$expect" = frame ] || [ "$expect" = content ]; then
@@ -513,6 +528,13 @@ fi
 if [ "$expect" = failed ]; then
 	"$stand/standcheck" -log "$out/window.log" -panel-state failed >"$out/standcheck.txt" 2>&1 || frame=no
 	echo "--- the window's page for a panel that did not start (scripts/standcheck)"
+	cat "$out/standcheck.txt"
+fi
+
+# For start, the start screen as scripts/standcheck reads its report.
+if [ "$expect" = start ]; then
+	"$stand/standcheck" -log "$out/window.log" -start stand,other >"$out/standcheck.txt" 2>&1 || frame=no
+	echo "--- the start screen (scripts/standcheck)"
 	cat "$out/standcheck.txt"
 fi
 

@@ -215,9 +215,9 @@ extension Frame {
     private var titleBand: Double { max(0, root.bounds.height - window.contentLayoutRect.height) }
 
     /// The band the window is dragged by: the page's, and at least the title
-    /// bar's while a state screen covers the page.
+    /// bar's while a state screen or the start screen covers the page.
     func applyBand() {
-        let height = stateScreen == nil ? pageBand : max(pageBand, titleBand)
+        let height = stateScreen == nil && startScreen == nil ? pageBand : max(pageBand, titleBand)
         band.frame = NSRect(x: 0, y: 0, width: root.bounds.width, height: max(height, 0))
         band.isHidden = !(height > 0)
     }

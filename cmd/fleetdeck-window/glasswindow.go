@@ -200,14 +200,43 @@ func (g *glassWindow) run(effects []effect) { runEffects(g, effects) }
 
 // boardShowsOwnPage is main.go's show putting a page into the board's web
 // view: one of the window's own, or a panel page that is no fleet's board.
-func (g *glassWindow) boardShowsOwnPage() { g.run(g.ctl.boardShowsOwnPage()) }
+// The start screen goes with the frame.
+func (g *glassWindow) boardShowsOwnPage() {
+	g.frame.showStart("")
+	g.run(g.ctl.boardShowsOwnPage())
+}
+
+// pageCommitted is a document of the panel's committed in the board's web
+// view -- the wizard: what the window's own screens were up until.
+func (g *glassWindow) pageCommitted() {
+	g.showState(nil)
+	g.frame.showStart("")
+}
 
 // boardUp is the panel answering for fleet's board (boardopen.go): the board's
 // web view shows the window's wall under the frame, and the frame comes up.
+// The fleet is the one the start screen marks from now on.
 func (g *glassWindow) boardUp(fleet string) {
 	g.w.SetHTML(wallPage(g.mode))
 	g.showState(nil)
+	g.frame.showStart("")
+	setDefaultsString(lastFleetKey, fleet)
 	g.run(g.ctl.boardUp(fleet))
+}
+
+// startUp is the panel answering for its start address at target
+// (boardopen.go): the start screen comes up natively on the window's wall,
+// with no frame, or, up already, reads the panel afresh.
+func (g *glassWindow) startUp(target string) {
+	openNew, _ := startAddress(g.panelURL, target)
+	g.w.SetHTML(wallPage(g.mode))
+	g.showState(nil)
+	g.run(g.ctl.boardShowsOwnPage())
+	raw, _ := json.Marshal(startPage{
+		URL: target, OpenNew: openNew, Last: defaultsString(lastFleetKey),
+		Language: uiLanguage(appconfig.DefaultPath()), Glass: string(g.mode),
+	})
+	g.frame.showStart(string(raw))
 }
 
 // showState puts one of the window's own pages up natively over the board's

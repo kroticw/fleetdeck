@@ -202,6 +202,95 @@ func TestAnAnswerNoLongerWantedIsDropped(t *testing.T) {
 	}
 }
 
+func TestTheStartAddressIsSlashNamingNoFleetOnThePanelsOrigin(t *testing.T) {
+	const panel = "http://127.0.0.1:7777/"
+	for target, want := range map[string]struct{ openNew, ok bool }{
+		"http://127.0.0.1:7777/":               {false, true},
+		"http://127.0.0.1:7777":                {false, true},
+		"http://127.0.0.1:7777/#new":           {true, true},
+		"http://127.0.0.1:7777/#other":         {false, true},
+		"http://127.0.0.1:7777/?fleet=":        {},
+		"http://127.0.0.1:7777/?fleet=work":    {},
+		"http://127.0.0.1:7777/setup.html":     {},
+		"http://127.0.0.1:7778/":               {},
+		"https://127.0.0.1:7777/":              {},
+		"about:blank":                          {},
+		"https://github.com/kroticw/fleetdeck": {},
+	} {
+		openNew, ok := startAddress(panel, target)
+		if openNew != want.openNew || ok != want.ok {
+			t.Errorf("%s: %v %v, want %v %v", target, openNew, ok, want.openNew, want.ok)
+		}
+	}
+}
+
+// A panel that is set up answers its snapshot, and the start screen comes up;
+// one being set up answers 503, and its page -- the wizard -- is loaded.
+func TestThePanelIsAskedWhetherItsStartScreenComesUp(t *testing.T) {
+	var asked []string
+	status, body := http.StatusOK, `{"sessions":[]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.RequestURI())
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	ask := func() boardAnswer { return askStart(context.Background(), srv.Client(), srv.URL+"/#new") }
+	// A snapshot of no fleet yet is a panel just started: still its start screen.
+	if a := ask(); a != startFound {
+		t.Fatalf("a snapshot: %v", a)
+	}
+	if strings.Join(asked, " ") != "/api/snapshot" {
+		t.Fatalf("asked %q", asked)
+	}
+	for _, c := range []struct {
+		status int
+		body   string
+	}{
+		{http.StatusServiceUnavailable, `{"error":"this panel is not set up yet"}`},
+		{http.StatusOK, `<!doctype html><title>something else</title>`},
+	} {
+		status, body = c.status, c.body
+		if a := ask(); a != boardNone {
+			t.Errorf("%d %s: %v, want no start screen", c.status, c.body, a)
+		}
+	}
+	srv.Close()
+	if a := ask(); a != boardUnreachable {
+		t.Fatalf("nothing answering: %v", a)
+	}
+}
+
+// The start address is asked of the panel, the screen comes up on its answer,
+// and the web view's own navigation there is taken; a panel being set up has
+// the address loaded, let through once.
+func TestTheStartAddressIsAskedOfThePanel(t *testing.T) {
+	const start = "http://127.0.0.1:7777/#new"
+	answer := startFound
+	r := newOpened(func(string) (string, boardAnswer) { return "", boardNone })
+	r.o.askStart = func() boardAnswer { return answer }
+	if !r.o.takes(start) {
+		t.Fatal("the start address from the page is not taken")
+	}
+	r.o.open(start)
+	r.wait(t)
+	if len(r.navigated) != 0 || len(r.answers) != 1 || r.answers[0] != start+"  the start screen" {
+		t.Fatalf("a set-up panel: navigated %q, answers %q", r.navigated, r.answers)
+	}
+	answer = boardNone
+	r.o.open(start)
+	r.wait(t)
+	if len(r.navigated) != 1 || r.navigated[0] != start {
+		t.Fatalf("a panel being set up: navigated %q", r.navigated)
+	}
+	if r.o.takes(start) {
+		t.Fatal("the address let through was taken again")
+	}
+	if r.o.takes("http://127.0.0.1:7777/setup.html") {
+		t.Fatal("the wizard's own page was taken")
+	}
+}
+
 func TestTheWallFollowsTheAppearanceAndTheGlass(t *testing.T) {
 	glass := wallPage(glassModeGlass)
 	if !strings.Contains(glass, "radial-gradient") || !strings.Contains(glass, "prefers-color-scheme: dark") {

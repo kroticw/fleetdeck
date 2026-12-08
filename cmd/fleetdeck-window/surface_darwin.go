@@ -286,6 +286,8 @@ type surfaceProbe struct {
 	settings settingsProbe
 	// The window's own pages and the notice, put up in the frame.
 	panelScreens panelScreensProbe
+	// The start screen, put up in the frame.
+	startScreen startScreenProbe
 }
 
 func probeSurfacesForTest() surfaceProbe {
@@ -309,6 +311,7 @@ func probeSurfacesForTest() surfaceProbe {
 	out.board = probeNativeBoardForTest(f)
 	out.settings = probeNativeSettingsForTest()
 	out.panelScreens = probePanelScreensForTest(f)
+	out.startScreen = probeStartScreenForTest(f)
 
 	// The sessions panel is at x 1156-1504: its edge is the width strip's.
 	out.clickOnEdgeReachesStrip = C.fd_test_hit_within(f.p, 1156, 491, C.fd_test_strip(f.p, 1)) != 0

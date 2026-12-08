@@ -7,7 +7,7 @@ import SwiftUI
 // domain" and a domain's repositories, the board dimmed under them. The model
 // is the board's (NativeBoard.swift, the domain windows).
 
-private let dialogScrim = Design.pair(0x14161c, 0x050608, alpha: (0.28, 0.58))
+let dialogScrim = Design.pair(0x14161c, 0x050608, alpha: (0.28, 0.58))
 
 struct DomainDialog: View {
     @Bindable var model: BoardModel
@@ -42,7 +42,7 @@ struct DomainDialog: View {
 
 /// .dialog: a frosted panel on glass, solid with none, its title and ✕ over
 /// the body, and the actions under it.
-private struct DialogPanel<Content: View>: View {
+struct DialogPanel<Content: View>: View {
     let title: String
     let opaque: Bool
     let close: String

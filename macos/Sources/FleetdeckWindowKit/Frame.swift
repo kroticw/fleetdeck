@@ -171,6 +171,9 @@ final class Frame {
     /// The window's own screen over the board's web view, and the notice strip
     /// over everything (PanelState.swift); nil while none is up.
     var stateScreen: PanelStateHost?
+    /// The start screen over the board's web view, under a state screen
+    /// (StartScreen.swift); nil while it is not up.
+    var startScreen: StartScreenHost?
     var noticeHolder: NoticeHolder?
     /// The band the page last said (setDragBand); a state screen keeps at least
     /// the title bar's (applyBand).
