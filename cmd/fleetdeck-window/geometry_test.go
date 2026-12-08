@@ -20,7 +20,7 @@ func TestTheDefaultLayoutMatchesTheDesign(t *testing.T) {
 		Capsules: rect{X: 10, Y: 10, W: 1492, H: 32},
 		// The board starts under the bar; a card, a session or a document opens
 		// clear of the sessions panel.
-		Board: insets{Top: 52, Left: 396, Right: 0, ContentRight: 358},
+		Board: insets{Top: 52, Left: 396, ContentRight: 358},
 		// A session's sheet: under the bar and the board's 52 pt head, 16 pt
 		// clear of the sessions panel and the window's bottom.
 		Sheet: rect{X: 396, Y: 104, W: 742, H: 862},
@@ -58,7 +58,7 @@ func TestAFoldedSessionsPanelIsTheStripOfMarks(t *testing.T) {
 	if g.Sessions.W != 48 || g.Sessions.X != 1512-10-48 {
 		t.Fatalf("folded sessions = %+v", g.Sessions)
 	}
-	if g.Board.Right != 0 || g.Board.ContentRight != 58 {
+	if g.Board.ContentRight != 58 {
 		t.Fatalf("board insets = %+v, want content clear of the strip", g.Board)
 	}
 }

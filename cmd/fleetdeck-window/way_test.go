@@ -191,16 +191,16 @@ func TestARefusalCarriesWhatItIsAbout(t *testing.T) {
 	}
 }
 
-// The page reads one JSON argument, and the reason has to be in it or the
-// page cannot translate anything.
-func TestTheReasonReachesThePageBesideTheStep(t *testing.T) {
-	script := reportScript(progressReport(supervisor.Progress{Step: "failed", Detail: "x"}, reasonOffline))
-	open := strings.Index(script, "(")
-	var got map[string]string
-	if err := json.Unmarshal([]byte(script[open+1:len(script)-1]), &got); err != nil {
-		t.Fatalf("the argument is not JSON: %v (%s)", err, script)
+// A native surface reads the report's fields, and the reason has to be among
+// them or it cannot translate anything.
+func TestTheReasonTravelsBesideTheStep(t *testing.T) {
+	r := progressReport(supervisor.Progress{Step: "failed", Detail: "x"}, reasonOffline)
+	text, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got["reason"] != reasonOffline {
-		t.Fatalf("the page would get reason %q, want %q", got["reason"], reasonOffline)
+	var got map[string]string
+	if err := json.Unmarshal(text, &got); err != nil || got["reason"] != reasonOffline || got["step"] != "failed" {
+		t.Fatalf("the surface would get %s, want reason %q", text, reasonOffline)
 	}
 }

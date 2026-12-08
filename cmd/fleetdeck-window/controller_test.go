@@ -15,49 +15,20 @@ func started() *controller {
 	return c
 }
 
-// loadedFrame is a window whose board reported the panel and whose surfaces both loaded.
+// loadedFrame is a window the panel answered for a board in, whose surfaces both loaded.
 func loadedFrame() *controller {
 	c := started()
-	c.layout(1, "panel", "work")
+	c.boardUp("work")
 	c.pageLoaded("orchestrator", "panel")
 	c.pageLoaded("sessions", "panel")
 	return c
 }
 
-// boardInsets is the board told its insets once the effects before it have
-// been carried out; insetsMessage the message that then goes to the board.
-func boardInsets() effect { return sendBoardInsets{} }
-
-func insetsMessage(left, contentRight float64) []effect {
-	return []effect{sendTo{Surface: "board", Message: map[string]any{"type": "insets", "top": 52.0, "left": left, "right": 0.0, "contentRight": contentRight}}}
-}
-
-// The insets go to the board as the frame is when they are sent, and not at
-// all while the frame is down.
-func TestTheBoardsInsetsAreThoseOfTheFrameAsItIsNow(t *testing.T) {
-	c := started()
-	if got := c.boardInsetsNow(); len(got) != 0 {
-		t.Fatalf("before the frame is up: %#v, want nothing", got)
-	}
-	c.layout(1, "panel", "work")
-	if got, want := c.boardInsetsNow(), insetsMessage(396, 358); !reflect.DeepEqual(got, want) {
-		t.Fatalf("the frame up: %#v, want %#v", got, want)
-	}
-	// A window made narrower after the insets were asked for narrows the panels.
-	c.resized(1000, 700, false)
-	g := c.geometry()
-	if got, want := c.boardInsetsNow(), insetsMessage(g.Board.Left, g.Board.ContentRight); !reflect.DeepEqual(got, want) || g.Board.Left == 396 {
-		t.Fatalf("after the window narrowed the panels: %#v, want %#v", got, want)
-	}
-}
-
-func TestAPageThatReportsTheCurrentVersionGetsItsSurfaces(t *testing.T) {
-	got := started().layout(1, "panel", "work")
+func TestThePanelAnsweringForABoardBringsTheSurfacesUp(t *testing.T) {
+	got := started().boardUp("work")
 	want := []effect{
 		createSurfaces{Fleet: "work", URL: "http://127.0.0.1:7777/?fleet=work", Glass: glassModeGlass, Gen: 1},
 		applyGeometry{G: layoutFor(1512, 982, panelWidths{Orchestrator: 368, Sessions: 348})},
-		boardInsets(),
-		sendTo{Surface: "board", Message: map[string]any{"type": "glass", "glass": "glass"}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("effects = %#v\nwant      %#v", got, want)
@@ -70,31 +41,15 @@ func TestAPageThatReportsTheCurrentVersionGetsItsSurfaces(t *testing.T) {
 func TestAWindowOpenedOnAFleetsPageGivesItsSurfacesTheirOwnAddress(t *testing.T) {
 	c := newController("http://127.0.0.1:7791/?fleet=stand", panelWidths{Orchestrator: 368, Sessions: 348}, glassModeVibrancy)
 	c.resized(1512, 982, false)
-	got := c.layout(1, "panel", "stand")
+	got := c.boardUp("stand")
 	if len(got) == 0 || got[0] != (createSurfaces{Fleet: "stand", URL: "http://127.0.0.1:7791/?fleet=stand", Glass: glassModeVibrancy, Gen: 1}) {
 		t.Fatalf("effects = %#v", got)
 	}
 }
 
-func TestAPageOfAnUnknownVersionStaysOnePlainWebView(t *testing.T) {
-	if got := started().layout(2, "panel", "work"); len(got) != 0 {
-		t.Fatalf("effects = %#v, want none", got)
-	}
-}
-
-func TestABoardPageThatIsNotAPanelTakesTheFrameDown(t *testing.T) {
-	c := loadedFrame()
-	if got := c.layout(1, "setup", ""); !reflect.DeepEqual(got, []effect{destroySurfaces{}}) {
-		t.Fatalf("effects = %#v", got)
-	}
-	if got := c.layout(1, "setup", ""); len(got) != 0 {
-		t.Fatalf("second time: %#v, want none", got)
-	}
-}
-
 func TestNothingIsSentToASurfaceBeforeItSaysItLoaded(t *testing.T) {
 	c := started()
-	c.layout(1, "panel", "work")
+	c.boardUp("work")
 	// The native board has no page to wait for: it is told at once.
 	early := []effect{setAppearance{Choice: "dark"}, sendTo{Surface: nativeBoardSurface, Message: map[string]any{"type": "theme", "choice": "dark"}}}
 	if got := c.theme("dark"); !reflect.DeepEqual(got, early) {
@@ -131,12 +86,12 @@ func onClock(c *controller) *time.Time {
 	return &now
 }
 
-// framedOnClock is a window whose board reported the panel, on a clock the test
+// framedOnClock is a window the panel answered for a board in, on a clock the test
 // moves from the moment the surfaces were asked for.
 func framedOnClock() (*controller, *time.Time) {
 	c := started()
 	clock := onClock(c)
-	c.layout(1, "panel", "work")
+	c.boardUp("work")
 	return c, clock
 }
 
@@ -210,15 +165,15 @@ func TestTheTakeoverSequenceCreatesSurfacesOnce(t *testing.T) {
 			t.Fatalf("the window's own page %d before any panel page: %#v, want nothing", i, got)
 		}
 	}
-	// Handed over: the board loads and reports, then loads again once the panel
-	// is restarted from the canonical bundle.
-	count(c.layout(1, "panel", "work"))
-	again := count(c.layout(1, "panel", "work"))
+	// Handed over: the panel answers for the board, then again once it is
+	// restarted from the canonical bundle.
+	count(c.boardUp("work"))
+	again := count(c.boardUp("work"))
 	if creates != 1 {
 		t.Fatalf("surfaces created %d times, want once", creates)
 	}
-	if len(again) == 0 || !reflect.DeepEqual(again[0], boardInsets()) {
-		t.Fatalf("a repeated report must give the new board page its insets again: %#v", again)
+	if len(again) != 0 {
+		t.Fatalf("the same board again: %#v, want nothing", again)
 	}
 	// The next update replacing the panel under the frame: its page takes the
 	// frame down once, and a second page of the window's finds nothing to take.
@@ -228,11 +183,11 @@ func TestTheTakeoverSequenceCreatesSurfacesOnce(t *testing.T) {
 	if got := count(c.boardShowsOwnPage()); len(got) != 0 {
 		t.Fatalf("a second own page: %#v, want nothing", got)
 	}
-	count(c.layout(1, "panel", "work"))
+	count(c.boardUp("work"))
 	if creates != 2 {
 		t.Fatalf("the panel page after the update must bring the surfaces back once: created %d times", creates)
 	}
-	count(c.layout(1, "panel", "home"))
+	count(c.boardUp("home"))
 	if creates != 3 {
 		t.Fatalf("another fleet must bring the surfaces back on it: created %d times", creates)
 	}
@@ -334,7 +289,7 @@ func TestTheReviewOpensTheNativeSheetAndADomainTheBoard(t *testing.T) {
 	got = c.open("domain", "VPN", "", "")
 	want = []effect{
 		closeSheet{},
-		sendTo{Surface: "board", Message: map[string]any{"type": "open", "kind": "domain", "path": "VPN"}},
+		sendTo{Surface: nativeBoardSurface, Message: map[string]any{"type": "domain", "name": "VPN"}},
 		focusSurface{Surface: "board"},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -396,14 +351,15 @@ func TestTheSheetsCloseAndTheBoardsOwnSheetCloseIt(t *testing.T) {
 	}
 }
 
-// The sheet is the window's: a reload of the board's page keeps it, and the
-// theme reaches its terminal; a switch of fleet takes it down with the frame.
+// The sheet is the window's: the panel answering for the same board again
+// keeps it, and the theme reaches its terminal; a switch of fleet takes it
+// down with the frame.
 func TestTheSheetOutlivesABoardReloadAndNotAFleetSwitch(t *testing.T) {
 	c := loadedFrame()
 	c.open("session", "", "abc12345", "")
-	for _, e := range c.layout(1, "panel", "work") {
+	for _, e := range c.boardUp("work") {
 		if _, ok := e.(closeSheet); ok {
-			t.Fatalf("the board's page reloaded closed the sheet: %#v", e)
+			t.Fatalf("the same board again closed the sheet: %#v", e)
 		}
 	}
 	if got := c.theme("light"); !reflect.DeepEqual(got[len(got)-1], sendTo{Surface: sheetSurface, Message: map[string]any{"type": "theme", "choice": "light"}}) {
@@ -433,16 +389,40 @@ func TestTheSheetsNameIsNoPagesSurface(t *testing.T) {
 	}
 }
 
-// A domain's window is drawn by the board over the whole window, whichever
-// panel asked for it; its name rides in path.
-func TestOpeningADomainFromASideSurfaceGoesToTheBoardAndFocusesIt(t *testing.T) {
-	got := loadedFrame().open("domain", "VPN", "", "")
-	want := []effect{
-		sendTo{Surface: "board", Message: map[string]any{"type": "open", "kind": "domain", "path": "VPN"}},
-		focusSurface{Surface: "board"},
+// A domain's window is drawn by the native board, whichever panel asked for
+// it; its name rides in path, "" for a new domain. The page is not asked.
+func TestOpeningADomainFromASideSurfaceGoesToTheNativeBoardAndFocusesIt(t *testing.T) {
+	for _, name := range []string{"VPN", ""} {
+		got := loadedFrame().open("domain", name, "", "")
+		want := []effect{
+			sendTo{Surface: nativeBoardSurface, Message: map[string]any{"type": "domain", "name": name}},
+			focusSurface{Surface: "board"},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("%q: effects = %#v", name, got)
+		}
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("effects = %#v", got)
+}
+
+// Settings are a window of their own: the app menu's Settings… opens it, with
+// or without a frame up, as does the limits menu's Sources… and a page's ask,
+// on the section named. The page's settings section is never shown.
+func TestSettingsOpenTheirOwnWindow(t *testing.T) {
+	if got, want := started().settings(), []effect{openSettings{URL: "http://127.0.0.1:7777/"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Cmd+, with no frame: %#v, want %#v", got, want)
+	}
+	c := loadedFrame()
+	if got, want := c.capsuleAction("settings"), []effect{openSettings{URL: "http://127.0.0.1:7777/"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the gear by the theme: %#v, want %#v", got, want)
+	}
+	if got, want := c.capsuleAction("limitSources"), []effect{openSettings{URL: "http://127.0.0.1:7777/", Section: "panel"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Sources…: %#v, want %#v", got, want)
+	}
+	if got, want := c.open("settings", "look", "", ""), []effect{openSettings{URL: "http://127.0.0.1:7777/", Section: "look"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("a page's ask: %#v, want %#v", got, want)
+	}
+	if !c.framed {
+		t.Fatal("the frame went down: the board stays")
 	}
 }
 
@@ -494,18 +474,14 @@ func TestFoldingSavesTheWidthsAndTellsTheSurface(t *testing.T) {
 	want := []effect{
 		saveWidths{W: w},
 		applyGeometry{G: layoutFor(1512, 982, w)},
-		boardInsets(),
 		sendTo{Surface: "sessions", Message: map[string]any{"type": "folded", "folded": true}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("effects = %#v", got)
 	}
-	if got, want := c.boardInsetsNow(), insetsMessage(396, 58); !reflect.DeepEqual(got, want) {
-		t.Fatalf("the board's insets once folded: %#v, want %#v", got, want)
-	}
 }
 
-func TestDraggingAPanelsEdgeMovesTheFrameAndGivesTheBoardItsInsetsOnRelease(t *testing.T) {
+func TestDraggingAPanelsEdgeMovesTheFrameAndKeepsTheWidthOnRelease(t *testing.T) {
 	c := loadedFrame()
 	start, ok := c.resizeStart("orchestrator")
 	if !ok || start != 368 {
@@ -517,12 +493,9 @@ func TestDraggingAPanelsEdgeMovesTheFrameAndGivesTheBoardItsInsetsOnRelease(t *t
 		t.Fatalf("during the drag: %#v; want only the frame laid out again", got)
 	}
 	got = c.resizeEnd()
-	want := []effect{saveWidths{W: w}, boardInsets()}
+	want := []effect{saveWidths{W: w}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("on release: %#v", got)
-	}
-	if got, want := c.boardInsetsNow(), insetsMessage(436, 358); !reflect.DeepEqual(got, want) {
-		t.Fatalf("the board's insets on release: %#v, want %#v", got, want)
 	}
 	if got := c.resizeEnd(); len(got) != 0 {
 		t.Fatalf("a release with no drag: %#v, want none", got)
@@ -540,7 +513,7 @@ func TestAFoldedPanelHasNoEdgeToDrag(t *testing.T) {
 	}
 }
 
-func TestAThemeReportedByTheBoardReachesTheOthersAndTheWindow(t *testing.T) {
+func TestTheThemeReachesTheSurfacesAndTheWindow(t *testing.T) {
 	got := loadedFrame().theme("dark")
 	want := []effect{
 		setAppearance{Choice: "dark"},
@@ -557,7 +530,6 @@ func TestReducedTransparencyRebuildsTheFrameAndTellsEverySurface(t *testing.T) {
 	got := loadedFrame().glassChanged(glassModeOpaque)
 	want := []effect{
 		setFrameMode{Mode: glassModeOpaque},
-		sendTo{Surface: "board", Message: map[string]any{"type": "glass", "glass": "opaque"}},
 		sendTo{Surface: "orchestrator", Message: map[string]any{"type": "glass", "glass": "opaque"}},
 		sendTo{Surface: "sessions", Message: map[string]any{"type": "glass", "glass": "opaque"}},
 		sendTo{Surface: nativeBoardSurface, Message: map[string]any{"type": "glass", "glass": "opaque"}},
@@ -567,30 +539,29 @@ func TestReducedTransparencyRebuildsTheFrameAndTellsEverySurface(t *testing.T) {
 	}
 }
 
-func TestACapsulePressBecomesAMessageToTheBoard(t *testing.T) {
+// The bar's theme segments are saved by the native board as ui.theme ("" the
+// system's); the limits capsule opens its own menu and asks the window nothing.
+func TestACapsulePressBecomesAMessageToTheNativeBoard(t *testing.T) {
 	c := loadedFrame()
 	cases := map[string]map[string]any{
-		"limits":       {"type": "limits"},
-		"limitSources": {"type": "limitSources"},
 		"theme:light":  {"type": "setTheme", "choice": "light"},
 		"theme:system": {"type": "setTheme", "choice": ""},
 		"theme:dark":   {"type": "setTheme", "choice": "dark"},
 	}
 	for action, msg := range cases {
-		if got := c.capsuleAction(action); !reflect.DeepEqual(got, []effect{sendTo{Surface: "board", Message: msg}}) {
+		if got := c.capsuleAction(action); !reflect.DeepEqual(got, []effect{sendTo{Surface: nativeBoardSurface, Message: msg}}) {
 			t.Fatalf("%s: effects = %#v", action, got)
 		}
-	}
-	// The limits capsule says where it is: the menu opens under it (T-226).
-	if got, want := c.capsuleAction("limits:221.5,42"), []effect{sendTo{Surface: "board", Message: map[string]any{"type": "limits", "left": 221.5, "top": 42.0}}}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("limits with its place: effects = %#v", got)
+		if got := started().capsuleAction(action); len(got) != 0 {
+			t.Fatalf("%s with no frame: %#v, want none", action, got)
+		}
 	}
 	// The update goes to the orchestrator's page: it asks about text unsent in
 	// its terminal first, and shows the update's progress over it.
 	if got, want := c.capsuleAction("update"), []effect{sendTo{Surface: "orchestrator", Message: map[string]any{"type": "update"}}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("update: effects = %#v", got)
 	}
-	for _, action := range []string{"theme:sepia", "tab:docs", "newCard", "nonsense"} {
+	for _, action := range []string{"theme:sepia", "tab:docs", "newCard", "nonsense", "limits", "limits:221.5,42"} {
 		if got := c.capsuleAction(action); len(got) != 0 {
 			t.Errorf("%s: effects = %#v, want none", action, got)
 		}
@@ -673,13 +644,44 @@ func TestTheCapsuleModelIsDrawnAsTheBoardGaveIt(t *testing.T) {
 	}
 }
 
-func TestReloadReloadsEveryWebView(t *testing.T) {
-	want := []effect{reloadBoard{}, reloadSurface{Surface: "orchestrator"}, reloadSurface{Surface: "sessions"}}
+// The theme comes with the bar's model, from the panel's snapshot: the app
+// and every surface follow it when it changes, and only then. "system" is the
+// surfaces' "auto".
+func TestTheBarsModelBringsTheTheme(t *testing.T) {
+	c := loadedFrame()
+	model := []byte(`{"version":1,"theme":{"choice":"dark"}}`)
+	want := []effect{
+		setCapsules{Model: model},
+		setAppearance{Choice: "dark"},
+		sendTo{Surface: "orchestrator", Message: map[string]any{"type": "theme", "choice": "dark"}},
+		sendTo{Surface: "sessions", Message: map[string]any{"type": "theme", "choice": "dark"}},
+		sendTo{Surface: nativeBoardSurface, Message: map[string]any{"type": "theme", "choice": "dark"}},
+	}
+	if got := c.capsules(model); !reflect.DeepEqual(got, want) {
+		t.Fatalf("a new theme: %#v\nwant %#v", got, want)
+	}
+	if got := c.capsules(model); !reflect.DeepEqual(got, []effect{setCapsules{Model: model}}) {
+		t.Fatalf("the same theme again: %#v, want the row drawn only", got)
+	}
+	system := []byte(`{"version":1,"theme":{"choice":"system"}}`)
+	if got := c.capsules(system); len(got) < 2 || got[1] != (setAppearance{Choice: "auto"}) || c.themeChoice != "auto" {
+		t.Fatalf("the system's: %#v", got)
+	}
+	// The sheets opened after it take it too.
+	if got := c.open("session", "", "abc12345", ""); got[0].(openSheet).Theme != "auto" {
+		t.Fatalf("a sheet opened after: %#v", got)
+	}
+}
+
+// With the frame up a reload is the native surfaces reading the panel afresh;
+// with it down, the page in the board's web view asked for again.
+func TestReloadReloadsTheNativeSurfacesOrThePage(t *testing.T) {
+	want := []effect{reloadSurface{Surface: "orchestrator"}, reloadSurface{Surface: "sessions"}, reloadSurface{Surface: nativeBoardSurface}}
 	if got := loadedFrame().reload(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("effects = %#v", got)
 	}
 	if got := started().reload(); !reflect.DeepEqual(got, []effect{reloadBoard{}}) {
-		t.Fatalf("with no frame: %#v, want only the board", got)
+		t.Fatalf("with no frame: %#v, want only the board's web view", got)
 	}
 }
 
@@ -689,7 +691,7 @@ func TestAReloadAsksForTheSurfacesAfresh(t *testing.T) {
 	c := loadedFrame()
 	clock := onClock(c)
 	c.pageLoaded("sessions", "leaving")
-	c.reloadSurfaces()
+	c.reload()
 	for _, e := range c.panel("sessions", true) {
 		if msg, ok := e.(sendTo); ok && msg.Surface == "sessions" {
 			t.Fatalf("sent to a surface asked for again: %#v", msg)
@@ -756,23 +758,20 @@ func TestANarrowWindowNarrowsThePanelsOnlyOnScreen(t *testing.T) {
 	}
 }
 
-// The board's layout decides the frame before the window's buttons are
+// The panel's answer decides the frame before the window's buttons are
 // measured; laid out after they moved the row, that geometry is stale, and the
 // frame as it is now follows it whatever order the effects ran in.
 func TestAFrameLaidOutBeforeTheButtonsWereMeasuredIsLaidOutAgain(t *testing.T) {
 	c := started()
 	c.resized(1000, 700, false)
-	effects := c.layout(1, "panel", "work")
+	effects := c.boardUp("work")
 	stale := geometryOf(t, effects)
 	c.titlebarButtons(79)
 	c.pageLoaded("orchestrator", "panel")
 	now := layoutPastButtons(1000, 700, panelWidths{Orchestrator: 368, Sessions: 348}, 79)
-	want := []effect{applyGeometry{G: now}, boardInsets()}
+	want := []effect{applyGeometry{G: now}}
 	if got := c.laidOut(stale); !reflect.DeepEqual(got, want) {
 		t.Fatalf("after the stale geometry: %#v\nwant %#v", got, want)
-	}
-	if got, want := c.boardInsetsNow(), insetsMessage(now.Board.Left, now.Board.ContentRight); !reflect.DeepEqual(got, want) {
-		t.Fatalf("the board's insets after the stale geometry: %#v, want %#v", got, want)
 	}
 	if got := c.laidOut(now); len(got) != 0 {
 		t.Fatalf("after the frame as it is: %#v, want none", got)
@@ -809,7 +808,6 @@ func TestThePagesOpaqueSettingRebuildsTheFrameAsReducedTransparencyDoes(t *testi
 	opaque := []effect{
 		setCapsules{Model: json.RawMessage(`{"version":1,"opaque":true}`)},
 		setFrameMode{Mode: glassModeOpaque},
-		sendTo{Surface: "board", Message: map[string]any{"type": "glass", "glass": "opaque"}},
 		sendTo{Surface: "orchestrator", Message: map[string]any{"type": "glass", "glass": "opaque"}},
 		sendTo{Surface: "sessions", Message: map[string]any{"type": "glass", "glass": "opaque"}},
 		sendTo{Surface: nativeBoardSurface, Message: map[string]any{"type": "glass", "glass": "opaque"}},

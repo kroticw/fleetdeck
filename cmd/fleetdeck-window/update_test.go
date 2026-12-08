@@ -3,31 +3,34 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/kroticw/fleetdeck/internal/supervisor"
-	"github.com/kroticw/fleetdeck/web"
 )
 
-// The two names are a contract across two languages: the window binds one and
-// calls the other, the page looks for the first and defines the second.
-func TestThePageUsesTheUpdateNamesTheWindowGivesIt(t *testing.T) {
-	src, err := os.ReadFile(filepath.Join("..", "..", "web", "js", "update.js"))
-	if err != nil {
-		t.Fatal(err)
+// The two names are a contract across two languages: the window binds both,
+// the native orchestrator panel presses the one and the native surfaces ask
+// the other as they load.
+func TestTheNativeSurfacesUseTheUpdateNamesTheWindowBinds(t *testing.T) {
+	read := func(name string) string {
+		src, err := os.ReadFile(filepath.Join("..", "..", "macos", "Sources", "FleetdeckWindowKit", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(src)
 	}
-	for _, want := range []string{
-		`UPDATE_BINDING = "` + updateBindingName + `"`,
-		`PROGRESS_FUNCTION = "` + progressFunction + `"`,
+	orchestrator, board := read("NativeOrchestrator.swift"), read("NativeBoard.swift")
+	for _, c := range []struct{ src, name, file string }{
+		{orchestrator, updateBindingName, "NativeOrchestrator.swift"},
+		{orchestrator, knownBindingName, "NativeOrchestrator.swift"},
+		{board, knownBindingName, "NativeBoard.swift"},
 	} {
-		if !strings.Contains(string(src), want) {
-			t.Errorf("web/js/update.js does not say %s", want)
+		if !strings.Contains(c.src, `"`+c.name+`"`) {
+			t.Errorf("%s never calls %q, which the window binds", c.file, c.name)
 		}
 	}
 }
@@ -59,45 +62,12 @@ func TestTheCanonicalBundleIsTheOneTheWindowWasToldAfterAHandover(t *testing.T) 
 	}
 }
 
-func TestProgressReachesThePageAsOneCallWithItsTextQuoted(t *testing.T) {
-	script := reportScript(progressReport(supervisor.Progress{Step: "failed", Detail: `a "quoted" </script> detail`}, ""))
-	prefix := "window." + progressFunction + " && window." + progressFunction + "("
-	if !strings.HasPrefix(script, prefix) || !strings.HasSuffix(script, ")") {
-		t.Fatalf("script %q is not one guarded call", script)
-	}
-	var got map[string]string
-	if err := json.Unmarshal([]byte(strings.TrimSuffix(strings.TrimPrefix(script, prefix), ")")), &got); err != nil {
-		t.Fatalf("the argument is not JSON: %v (%s)", err, script)
-	}
-	if got["step"] != "failed" || got["detail"] != `a "quoted" </script> detail` {
-		t.Fatalf("the page would get %v", got)
-	}
-}
-
 func TestAnUpdatesEndIsToldToThePageInItsOwnWords(t *testing.T) {
 	if p := resultProgress(supervisor.ErrBusy); p.Step != "busy" {
 		t.Fatalf("ErrBusy -> %+v, want busy", p)
 	}
 	if p := resultProgress(errors.New("the source tree has uncommitted edits (a.go)")); p.Step != "failed" || !strings.Contains(p.Detail, "a.go") {
 		t.Fatalf("an error -> %+v, want it failed with the error's words", p)
-	}
-}
-
-// The page and the window have to spell the two binding names the same way,
-// or the page silently loses the ability to ask about updating at all -- the
-// same class of defect this change is about.
-func TestThePageAsksAboutUpdatingByTheNameTheWindowBindsIt(t *testing.T) {
-	src, err := fs.ReadFile(web.FS, "js/update.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if knownBindingName != "fleetdeckUpdateKnown" {
-		t.Errorf("knownBindingName = %q, want fleetdeckUpdateKnown", knownBindingName)
-	}
-	for _, name := range []string{updateBindingName, knownBindingName, progressFunction} {
-		if !strings.Contains(string(src), name) {
-			t.Errorf("web/js/update.js never mentions %q, which the window binds", name)
-		}
 	}
 }
 

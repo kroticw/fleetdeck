@@ -26,18 +26,6 @@ func TestAMessageThatIsNotACallIsRefused(t *testing.T) {
 	}
 }
 
-func TestAMessageForThePageIsHandedToItsHost(t *testing.T) {
-	got := receiveScript(map[string]any{"type": "folded", "folded": true})
-	want := `window.fleetdeckHost&&window.fleetdeckHost.receive({"folded":true,"type":"folded"})`
-	if got != want {
-		t.Fatalf("script = %s", got)
-	}
-	var back map[string]any
-	if err := json.Unmarshal([]byte(got[len("window.fleetdeckHost&&window.fleetdeckHost.receive("):len(got)-1]), &back); err != nil {
-		t.Fatalf("the message is not JSON: %v", err)
-	}
-}
-
 // A call with an answer is answered with a reply message naming the call, and
 // one with nothing to say is not answered at all.
 func TestANativePanelIsRepliedToOnlyWhenThereIsAnAnswer(t *testing.T) {

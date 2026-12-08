@@ -330,6 +330,8 @@ public struct CapsuleModel: Encodable, Sendable, Equatable {
         public var light: String
         public var system: String
         public var dark: String
+        /// The gear beside the segments, which opens the Settings window.
+        public var settings: String
     }
 
     public var version = 1
@@ -381,7 +383,7 @@ public func capsuleModel(build: Build?, fleet: String, fleets: [FleetEntry], lim
                 : .init(text: "0 \(t["stalled_count"])", color: colors.muted, hollow: true),
         ],
         theme: .init(label: t["set_theme"], choice: theme ?? "system", light: t["set_theme_light"], system: t["set_theme_auto"],
-                     dark: t["set_theme_dark"]),
+                     dark: t["set_theme_dark"], settings: t["tab_settings"]),
         accent: accent,
         opaque: opaque ? true : nil)
 }

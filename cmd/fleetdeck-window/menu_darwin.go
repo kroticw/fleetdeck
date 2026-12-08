@@ -59,6 +59,30 @@ func fleetdeckMenuCheckForUpdates() {
 	}
 }
 
+// menuSettings is what the app menu's Settings… (Cmd+,) does: glasswindow.go
+// sets it to open the native Settings window. Until it is set, the item does
+// nothing.
+var menuSettings = struct {
+	sync.Mutex
+	run func()
+}{}
+
+func setMenuSettings(run func()) {
+	menuSettings.Lock()
+	defer menuSettings.Unlock()
+	menuSettings.run = run
+}
+
+//export fleetdeckMenuSettings
+func fleetdeckMenuSettings() {
+	menuSettings.Lock()
+	run := menuSettings.run
+	menuSettings.Unlock()
+	if run != nil {
+		run()
+	}
+}
+
 // installMenu builds the app's menu bar. Call it any time after
 // newBoard() returns -- by then the app has already finished launching
 // (see main.go's package doc for why that is already true, not assumed).

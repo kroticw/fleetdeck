@@ -5,18 +5,19 @@ import UniformTypeIdentifiers
 
 // The board drawn natively in the window, in place of the board page's
 // #center (web/js/board.js, boardhead.js, sections.js, boardmove.js,
-// newcard.js, commitnote.js, docs.js), behind the C interface of
+// newcard.js, commitnote.js, docs.js) and the domain windows (domains.js,
+// DomainViews.swift), behind the C interface of
 // cmd/fleetdeck-window/nativeboard_darwin.h. Go calls every entry point on
 // the main thread. The frame gives it a layer of its own over the board's web
-// view and under the scrim and the sheets (Frame.swift). The page still loads
-// under it: it keeps the settings section and the domain windows, and the
-// board hides itself while the page shows them.
+// view and under the scrim and the sheets (Frame.swift). The window does not
+// load the board's page: it shows a wall of its own under the frame.
 //
 // Calls to the window go out as a page's do, through fleetdeckSurfaceMessage:
-// fleetdeckOpen for a card, fleetdeckSection when its tab row changes the
-// section, fleetdeckCapsules with the bar's model on every snapshot,
-// fleetdeckTopBand with the room above it, fleetdeckUpdateKnown once, and on a
-// stand fleetdeckStandReport with what the board page reported.
+// fleetdeckOpen for a card (and, on a stand, the session or the card it is to
+// open), fleetdeckCapsules with the bar's model -- the panel's theme and glass
+// with it -- on every snapshot, fleetdeckTopBand with the room above it,
+// fleetdeckUpdateKnown once, and on a stand fleetdeckStandReport with what the
+// board page reported. The bar's theme segments are saved here as ui.theme.
 
 nonisolated(unsafe) private var liveBoards: Int32 = 0
 
@@ -48,15 +49,15 @@ final class BoardModel {
     private(set) var section: BoardSection = .board {
         didSet { if section != oldValue { shownChanged?() } }
     }
-    /// The page shows a window of its own over the board (a domain's, the limits').
-    private(set) var pageOver = false {
-        didSet { if pageOver != oldValue { shownChanged?() } }
-    }
-    /// Called when the board is to be shown or hidden: the layer follows.
+    /// Called when the section shown changes: the band follows.
     @ObservationIgnored var shownChanged: (() -> Void)?
-    var hidden: Bool { section == .settings || pageOver }
 
     var form = NewCardForm()
+    /// The domain windows (DomainViews.swift): "New domain", or a domain's
+    /// repositories; one at a time.
+    var newDomain: NewDomainForm?
+    var domainRepos: DomainRepos?
+    var domainOpen: Bool { newDomain != nil || domainRepos != nil }
     private(set) var note = CommitNote()
     private(set) var asking: MoveQuestion?
     var told: BoardTold?
@@ -98,6 +99,8 @@ final class BoardModel {
     @ObservationIgnored private var docToken = 0
     @ObservationIgnored private var memo: (key: String, body: NSAttributedString)?
     @ObservationIgnored private var opened = false
+    /// What of standOpen has been asked of the window already.
+    @ObservationIgnored private var standOpened: Set<String> = []
     @ObservationIgnored var probe = ColumnScrollProbe()
     /// The scroll views SwiftUI made for the board and its columns, by name.
     @ObservationIgnored var scrollViews: [String: WeakScrollView] = [:]
@@ -174,6 +177,7 @@ final class BoardModel {
             // A stand's frame with the form open (FLEETDECK_STAND_OPEN=newcard).
             if standOpen.contains("newcard") { form.open(snap) }
         }
+        openOnStand(snap)
         if probe.snapshot() {
             columnScrolled?(StandColumnScroll(renders: probe.renders, scrollTop: scrollTop(ColumnScrollProbe.stage)))
         }
@@ -232,22 +236,39 @@ final class BoardModel {
 
     // --- the tab row -------------------------------------------------------------------------
 
-    /// A tab pressed here: the window hears of it, and Settings is the page's.
+    /// A tab pressed here.
     func choose(_ next: BoardSection) {
         guard next != section else { return }
         section = next
-        caller.call("fleetdeckSection", next.rawValue)
         if next == .docs { showDocs() }
     }
 
-    /// The section the page's own tab row chose, or the window's.
-    func setSection(_ id: String) {
-        guard let next = BoardSection(rawValue: id), next != section else { return }
-        section = next
-        if next == .docs { showDocs() }
+    /// The bar's theme segments: saved as ui.theme ("" the system's). The
+    /// snapshot that follows the write brings it back to the bar's model, and
+    /// the window takes it from there.
+    func setTheme(_ choice: String) {
+        guard let endpoints, ["light", "dark", ""].contains(choice) else { return }
+        let url = endpoints.settings
+        tasks.append(Task {
+            if let failure = await SessionsModel.send(url, method: "PATCH", body: ["ui.theme": choice], timeout: 30) {
+                NSLog("fleetdeck: saving the theme failed: %@", failure)
+            }
+        })
     }
 
-    func setPageOver(_ over: Bool) { pageOver = over }
+    /// What a stand asked to have open (StandOpen), asked of the window once
+    /// each; a card sheet takes the place asked itself (NativeCardSheet.swift).
+    func openOnStand(_ snap: Snapshot) {
+        if standOpen.contains("session"), !standOpened.contains("session"), let short = StandOpen.session(snap) {
+            standOpened.insert("session")
+            caller.call("fleetdeckOpen", ["kind": "session", "short": short])
+        }
+        if standOpen.contains(where: { $0.hasPrefix("carddoc-") }), !standOpened.contains("carddoc"),
+           let card = StandOpen.cardDoc(snap) {
+            standOpened.insert("carddoc")
+            caller.call("fleetdeckOpen", ["kind": "card", "path": card.path, "doc": card.doc])
+        }
+    }
 
     func focusFind() {
         if section != .board { choose(.board) }
@@ -401,23 +422,176 @@ final class BoardModel {
     func pickRepo(in window: NSWindow?) {
         guard !form.picking else { return }
         form.pickStarted()
+        chooseHomeFolder(strings["new_card_pick_prompt"], in: window) { [weak self] picked in
+            switch picked {
+            case nil: self?.form.picked("")
+            case .success(let repo): self?.form.picked(repo)
+            case .failure(let refusal): self?.form.pickFailed(refusal)
+            }
+        }
+    }
+
+    /// A folder inside home, as a path from it (the panel's folder dialog,
+    /// /api/pick-directory); nil when nothing was chosen.
+    private func chooseHomeFolder(_ prompt: String, in window: NSWindow?, _ done: @escaping (Result<String, Refusal>?) -> Void) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
-        panel.message = strings["new_card_pick_prompt"]
+        panel.message = prompt
         let home = NSHomeDirectory()
         panel.directoryURL = URL(fileURLWithPath: home)
-        let finish: (NSApplication.ModalResponse) -> Void = { [weak self, weak panel] response in
-            guard let self else { return }
-            guard response == .OK, let url = panel?.url else { return form.picked("") }
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak panel] response in
+            guard response == .OK, let url = panel?.url else { return done(nil) }
             do throws(RepoPickRefusal) {
-                form.picked(try repoFromFolder(url.path, home: home))
+                done(.success(try repoFromFolder(url.path, home: home)))
             } catch {
-                form.pickFailed(Refusal(error.text))
+                done(.failure(Refusal(error.text)))
             }
         }
         if let window { panel.beginSheetModal(for: window, completionHandler: finish) } else { panel.begin(completionHandler: finish) }
+    }
+
+    // --- the domain windows ------------------------------------------------------------------
+
+    /// A domain's window from the sessions list: "" a new domain, otherwise
+    /// the named domain's repositories, or nothing for a domain gone.
+    func openDomain(_ name: String, known: DomainSubmission? = nil) {
+        newDomain = nil
+        domainRepos = nil
+        form.close()
+        if name.isEmpty {
+            newDomain = NewDomainForm()
+            return
+        }
+        guard let d = DomainRepos(name, in: snapshot?.domains ?? [], known: known) else { return }
+        domainRepos = d
+        guard !d.dir.isEmpty, let client else { return }
+        let dir = d.dir
+        tasks.append(Task { [weak self] in
+            let result: Result<[String], Refusal>
+            do throws(Refusal) { result = .success(try await client.repos(in: dir)) } catch { result = .failure(error) }
+            guard let self, !Task.isCancelled, domainRepos?.name == name else { return }
+            switch result {
+            case .success(let repos): domainRepos?.inDir = repos
+            case .failure(let refusal): domainRepos?.error = refusal.text
+            }
+        })
+    }
+
+    func closeDomain() {
+        newDomain = nil
+        domainRepos = nil
+    }
+
+    /// "Choose…" in "New domain": the folder, its repositories listed.
+    func pickDomainDir(in window: NSWindow?) {
+        newDomain?.error = ""
+        chooseHomeFolder(strings["domain_pick_prompt"], in: window) { [weak self] picked in
+            switch picked {
+            case nil: break
+            case .failure(let refusal): self?.newDomain?.error = refusal.text
+            case .success(let dir): self?.domainDirPicked(dir)
+            }
+        }
+    }
+
+    func domainDirPicked(_ dir: String) {
+        guard let client else { return }
+        tasks.append(Task { [weak self] in
+            let result: Result<[String], Refusal>
+            do throws(Refusal) { result = .success(try await client.repos(in: dir)) } catch { result = .failure(error) }
+            guard let self, !Task.isCancelled, newDomain != nil else { return }
+            switch result {
+            case .success(let found): newDomain?.picked(dir: dir, found: found, domains: snapshot?.domains ?? [])
+            case .failure(let refusal): newDomain?.error = refusal.text
+            }
+        })
+    }
+
+    func createDomain() {
+        guard let client, let made = newDomain, !made.creating else { return }
+        newDomain?.creating = true
+        newDomain?.error = ""
+        let sent = made.submission
+        tasks.append(Task { [weak self] in
+            var refused: Refusal?
+            do throws(Refusal) { try await client.createDomain(sent) } catch { refused = error }
+            guard let self, !Task.isCancelled, newDomain != nil else { return }
+            newDomain?.creating = false
+            if let refused {
+                newDomain?.error = refused.text
+                return
+            }
+            newDomain = nil
+            // A domain made with nothing in it goes on to having something put in.
+            if sent.repos.isEmpty { openDomain(sent.name, known: sent) }
+        })
+    }
+
+    /// One write of the repositories window: the error cleared, then said if
+    /// the panel refuses; kept, the window's copy becomes what then makes of
+    /// it (nil closes the window).
+    private func domainWrite(_ call: @escaping @Sendable (PanelClient, String) async throws(Refusal) -> Void,
+                             then: @escaping (DomainRepos) -> DomainRepos?) {
+        guard let client, let name = domainRepos?.name else { return }
+        domainRepos?.error = ""
+        tasks.append(Task { [weak self] in
+            var refused: Refusal?
+            do throws(Refusal) { try await call(client, name) } catch { refused = error }
+            guard let self, !Task.isCancelled, let now = domainRepos, now.name == name else { return }
+            if let refused { domainRepos?.error = refused.text } else { domainRepos = then(now) }
+        })
+    }
+
+    func addDomainRepo(_ repo: String) {
+        domainWrite({ c, name throws(Refusal) in try await c.addDomainRepo(name, repo: repo) }) { d in
+            var d = d
+            d.added(repo)
+            return d
+        }
+    }
+
+    func removeDomainRepo(_ repo: String) {
+        domainWrite({ c, name throws(Refusal) in try await c.removeDomainRepo(name, repo: repo) }) { d in
+            var d = d
+            d.removed(repo)
+            return d
+        }
+    }
+
+    func renameDomain() {
+        guard let d = domainRepos else { return }
+        let to = d.rename.trimmingCharacters(in: .whitespaces)
+        guard !to.isEmpty, to != d.name else { return }
+        domainWrite({ c, name throws(Refusal) in try await c.renameDomain(name, to: to) }) { d in
+            var d = d
+            d.name = to
+            return d
+        }
+    }
+
+    /// Deleting asks twice, in the button itself: the domain's grouping is
+    /// gone after it, though no repository or session is touched.
+    func deleteDomain() {
+        guard let d = domainRepos else { return }
+        guard d.confirming else {
+            domainRepos?.confirming = true
+            return
+        }
+        domainWrite({ c, name throws(Refusal) in try await c.deleteDomain(name) }) { _ in nil }
+    }
+
+    /// "Choose a folder…" in a domain's window: that repository added.
+    func pickDomainRepo(in window: NSWindow?) {
+        domainRepos?.error = ""
+        chooseHomeFolder(strings["domain_pick_repo_prompt"], in: window) { [weak self] picked in
+            switch picked {
+            case nil: break
+            case .failure(let refusal): self?.domainRepos?.error = refusal.text
+            case .success(let repo): self?.addDomainRepo(repo)
+            }
+        }
     }
 
     func chooseFiles(in window: NSWindow?) {
@@ -649,21 +823,13 @@ final class NativeBoard {
         sync()
     }
 
-    /// The layer shown or hidden as the model says: Settings and the page's
-    /// own windows are the page's.
-    func sync() {
-        host.isHidden = model.hidden
-        container?.isHidden = model.hidden
-        if model.hidden, let window = host.window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: host) {
-            window.makeFirstResponder(nil)
-        }
-        sayBand()
-    }
+    /// The section shown changed: the band is said again.
+    func sync() { sayBand() }
 
     /// The room above the board the window is dragged by: everything above
     /// the layer, which the board draws nothing in.
     private func sayBand() {
-        guard model.endpoints != nil, let container, !model.hidden else { return }
+        guard model.endpoints != nil, let container else { return }
         let top = Double(container.frame.minY)
         guard top != bandSaid else { return }
         bandSaid = top
@@ -682,28 +848,13 @@ final class NativeBoard {
     /// clears "Find card"; Cmd+F opens the find bar over a document; Cmd+Return
     /// in the form creates; a paste of files into the form attaches them.
     private func key(_ event: NSEvent) -> Bool {
-        guard let window = host.window, event.window === window, !model.hidden, !sheetOver else { return false }
+        guard let window = host.window, event.window === window, !sheetOver else { return false }
         let responder = window.firstResponder
         let mine = responder === window || responder === host || (responder as? NSView)?.isDescendant(of: host) == true
         let inField = responder is NSTextView
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if event.keyCode == 53 {
-            guard mine else { return false }
-            if model.asking != nil {
-                model.answered(false)
-            } else if model.told != nil {
-                model.told = nil
-            } else if model.form.isOpen {
-                model.form.close()
-            } else if model.find.open {
-                model.find.open = false
-            } else if !model.query.isEmpty {
-                model.query = ""
-                window.makeFirstResponder(host)
-            } else {
-                return false
-            }
-            return true
+            return mine && escape()
         }
         if model.form.isOpen, mine {
             if flags == .command, event.keyCode == 36 {
@@ -722,6 +873,27 @@ final class NativeBoard {
             return true
         }
         return false
+    }
+
+    /// Esc in the board: the topmost of what it shows goes, false when nothing did.
+    func escape() -> Bool {
+        if model.asking != nil {
+            model.answered(false)
+        } else if model.told != nil {
+            model.told = nil
+        } else if model.domainOpen {
+            model.closeDomain()
+        } else if model.form.isOpen {
+            model.form.close()
+        } else if model.find.open {
+            model.find.open = false
+        } else if !model.query.isEmpty {
+            model.query = ""
+            host.window?.makeFirstResponder(host)
+        } else {
+            return false
+        }
+        return true
     }
 
     // --- the stand -------------------------------------------------------------------------
@@ -815,7 +987,7 @@ final class NativeBoard {
 
     // --- the window's messages ----------------------------------------------------------------
 
-    /// theme, glass, section, pageOver, updateProgress, reply, find.
+    /// theme, setTheme, glass, domain, updateProgress, reply.
     func receive(_ json: String) {
         guard let message = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] else { return }
         switch message["type"] as? String {
@@ -823,14 +995,13 @@ final class NativeBoard {
             // The window gives the whole app the theme's appearance: the bar's
             // colours follow it.
             DispatchQueue.main.async { [weak self] in self?.model.publishCapsules() }
+        case "setTheme":
+            model.setTheme(message["choice"] as? String ?? "-")
         case "glass":
             if let glass = message["glass"] as? String { model.glass = glass }
-        case "section":
-            model.setSection(message["id"] as? String ?? "")
-            sync()
-        case "pageOver":
-            model.setPageOver(message["over"] as? Bool == true)
-            sync()
+        case "domain":
+            // From the sessions list: "" a new domain, or a domain's repositories.
+            model.openDomain(message["name"] as? String ?? "")
         case "updateProgress":
             model.took(UpdateReport(step: message["step"] as? String ?? "", reason: message["reason"] as? String ?? "",
                                     detail: message["detail"] as? String ?? ""))
@@ -841,9 +1012,9 @@ final class NativeBoard {
         }
     }
 
-    /// Takes the keys when shown; false when hidden, for the page to take them.
+    /// Takes the keys; false with no window to take them in.
     func focus() -> Bool {
-        guard !model.hidden, let window = host.window else { return false }
+        guard let window = host.window else { return false }
         window.makeFirstResponder(host)
         return true
     }
@@ -890,7 +1061,7 @@ final class NativeBoard {
         // The layer's top in the window from its top, as SwiftUI's global space has it.
         let hostTop = (host.window?.contentView?.bounds.height ?? 0) - host.convert(host.bounds, to: nil).maxY
         let state: [String: Any] = [
-            "hidden": model.hidden, "section": model.section.rawValue, "query": model.query, "columns": columns,
+            "section": model.section.rawValue, "query": model.query, "columns": columns,
             "error": error, "asking": model.asking.map { $0.title(model.strings) } ?? "",
             "note": model.note.shown(model.strings)?.text ?? "",
             "form": ["open": model.form.isOpen, "executorOffered": model.form.executorOffered, "repos": model.form.repos,
@@ -898,9 +1069,26 @@ final class NativeBoard {
             "docs": model.docGroupsShown.map { g in ["card": g.card?.id ?? "", "items": g.items.map(\.path)] as [String: Any] },
             "docsError": model.docsError, "layerHidden": host.isHidden,
             "drawnTop": Double(model.drawnTop - hostTop),
+            "domain": domainState(),
         ]
         let data = (try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys])) ?? Data()
         return String(decoding: data, as: UTF8.self)
+    }
+
+    /// The domain window open, as the tests read it: which, its name, the rows
+    /// it lists ("repo|note"), its offers by section, and its error.
+    private func domainState() -> [String: Any] {
+        let t = model.strings
+        let rows = { (r: [RepoRow]) in r.map { "\($0.repo)|\($0.note)" } }
+        if let f = model.newDomain {
+            return ["kind": "new", "name": f.name, "dir": f.dir, "rows": rows(f.rows(model.snapshot, t)),
+                    "checked": f.found.filter { f.checked.contains($0) }, "error": f.error, "creating": f.creating]
+        }
+        if let d = model.domainRepos {
+            return ["kind": "repos", "name": d.name, "rows": d.repos, "error": d.error, "confirming": d.confirming,
+                    "offered": d.offered(model.snapshot, t).map { ["title": $0.title, "rows": rows($0.rows)] as [String: Any] }]
+        }
+        return ["kind": ""]
     }
 }
 
@@ -992,10 +1180,27 @@ public func testNativeBoardRun(_ pointer: UnsafeMutableRawPointer, _ command: Un
                 if parts.count == 2 { model.began(MoveRequest(path: parts[0], from: "", to: parts[1]), .move) }
             case "form":
                 model.toggleForm()
-            case "section":
-                board.receive(#"{"type":"section","id":"\#(rest)"}"#)
-            case "pageOver":
-                board.receive(#"{"type":"pageOver","over":\#(rest)}"#)
+            case "domain":
+                // domain:<name> -- a domain's window as the sessions list opens it, "" a new one.
+                if let data = try? JSONSerialization.data(withJSONObject: ["type": "domain", "name": rest]) {
+                    board.receive(String(decoding: data, as: UTF8.self))
+                }
+            case "domainFound":
+                // domainFound:<dir>:<repo,repo> -- a folder chosen and what the panel found in it.
+                let parts = rest.split(separator: ":", maxSplits: 1).map(String.init)
+                model.newDomain?.picked(dir: parts.first ?? "", found: parts.count > 1 ? parts[1].split(separator: ",").map(String.init) : [],
+                                        domains: model.snapshot?.domains ?? [])
+            case "domainInDir":
+                model.domainRepos?.inDir = rest.split(separator: ",").map(String.init)
+            case "domainCreate":
+                model.createDomain()
+            case "domainAdd":
+                model.addDomainRepo(rest)
+            case "domainDelete":
+                model.deleteDomain()
+            case "key":
+                // key:esc -- Esc pressed in the board.
+                _ = board.escape()
             case "choose":
                 if let s = BoardSection(rawValue: rest) { model.choose(s) }
                 board.sync()

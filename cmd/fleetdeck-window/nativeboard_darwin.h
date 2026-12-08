@@ -6,9 +6,9 @@
 // column (web/js/board.js, boardhead.js, sections.js, boardmove.js,
 // newcard.js, commitnote.js, docs.js): the tab row, the columns and their
 // cards, moves with their questions, the new card form, the failed commits'
-// note and the documentation tab. The page still loads under it and keeps the
-// settings section and the domain windows; the board hides while the page
-// shows them.
+// note and the documentation tab, and the domain windows (domains.js:
+// "New domain" and a domain's repositories). The page still loads under it;
+// the board hides while the page shows its limits menu.
 //
 // fd_native_board_create puts the board into container (fd_frame_board_layer),
 // named name like a surface (surfaceName("nativeboard", n)), its controls
@@ -24,7 +24,8 @@ void *fd_native_board_create(void *container, const char *name, const char *glas
 void fd_native_board_load(void *board, const char *url);
 // fd_native_board_receive hands the board one of the window's messages, as
 // JSON: {"type":"theme"}, "glass", "section" {id}, "pageOver" {over},
-// "updateProgress", "reply".
+// "domain" {name} (a domain's window, "" a new domain), "updateProgress",
+// "reply".
 void fd_native_board_receive(void *board, const char *json);
 // fd_native_board_focus gives the board the keys: 0 when it is hidden and the
 // page has them.
@@ -38,7 +39,9 @@ int fd_native_board_live(void);
 // fd_test_native_board_run drives the board as the panel and the operator
 // would and answers what it shows as JSON: "snapshot:<json>", "docs:<json>",
 // "find:<query>", "fold:<stage>", "drag:<path>:<stage>", "begin:<path>:<stage>",
-// "form", "section:<id>", "pageOver:<bool>", "choose:<id>", "stand", "" ;
+// "form", "section:<id>", "pageOver:<bool>", "choose:<id>", "stand",
+// "domain:<name>", "domainFound:<dir>:<repo,...>", "domainInDir:<repo,...>",
+// "domainCreate", "domainAdd:<repo>", "domainDelete", "key:esc", "" ;
 // "report:<scrolling|topband|controls>" answers that stand report and
 // "scrollTop:<stage>" a column's scroll. The string is the Swift layer's until
 // the next call.

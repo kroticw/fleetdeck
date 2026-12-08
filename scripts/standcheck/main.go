@@ -201,7 +201,7 @@ type stripAfter struct {
 }
 
 // laidOutFor is whether the report can be of the run r. Only the orchestrator's
-// page is told of full screen (web/js/hostactions.js), and it says which layout
+// page is told of full screen, and it says which layout
 // it measured: such a report is of a run in that layout, made during it. The
 // page lays itself out for full screen when the window tells it, and reports
 // that layout before the window logs its first frame in full screen: run

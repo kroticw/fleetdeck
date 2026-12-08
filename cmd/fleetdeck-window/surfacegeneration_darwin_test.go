@@ -45,19 +45,19 @@ func createdGeneration(t *testing.T, effects []effect) int {
 	return 0
 }
 
-// Every pair of surfaces made has a generation of its own; the same page loaded
+// Every pair of surfaces made has a generation of its own; the same board answered
 // again keeps the surfaces it has.
 func TestEachPairOfSurfacesMadeHasAGenerationOfItsOwn(t *testing.T) {
 	c := started()
-	first := createdGeneration(t, c.layout(1, "panel", "work"))
-	for _, e := range c.layout(1, "panel", "work") {
+	first := createdGeneration(t, c.boardUp("work"))
+	for _, e := range c.boardUp("work") {
 		if _, ok := e.(createSurfaces); ok {
-			t.Fatal("the same page loaded again made its surfaces again")
+			t.Fatal("the same board answered again made its surfaces again")
 		}
 	}
-	second := createdGeneration(t, c.layout(1, "panel", "other"))
-	c.layout(1, "start", "")
-	third := createdGeneration(t, c.layout(1, "panel", "other"))
+	second := createdGeneration(t, c.boardUp("other"))
+	c.boardShowsOwnPage()
+	third := createdGeneration(t, c.boardUp("other"))
 	if first >= second || second >= third {
 		t.Fatalf("generations %d, %d, %d: each pair must have a later one", first, second, third)
 	}
@@ -69,11 +69,11 @@ func TestEachPairOfSurfacesMadeHasAGenerationOfItsOwn(t *testing.T) {
 func switched(t *testing.T) (c *controller, old, cur int) {
 	t.Helper()
 	c = started()
-	old = createdGeneration(t, c.layout(1, "panel", "work"))
+	old = createdGeneration(t, c.boardUp("work"))
 	for _, kind := range sideSurfaces {
 		c.pageLoadedFrom(surfaceName(kind, old), pagePanel)
 	}
-	cur = createdGeneration(t, c.layout(1, "panel", "other"))
+	cur = createdGeneration(t, c.boardUp("other"))
 	return c, old, cur
 }
 

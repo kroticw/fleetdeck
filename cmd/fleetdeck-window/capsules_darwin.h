@@ -44,6 +44,7 @@ typedef struct {
   const char *themeLabel;
   const char *themeLabels[3];
   int themeSegment;
+  const char *settingsLabel;
   const double *accentRGB;
   // The window's narrowest for the panels and the board's island under the bar.
   double frameMinWidth;

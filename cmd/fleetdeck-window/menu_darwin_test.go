@@ -46,6 +46,11 @@ var (
 	reloadPressed bool
 
 	appMenuTitles     []string
+	settingsKey       string
+	settingsKeyOK     bool
+	settingsHasTarget bool
+	settingsRuns      int
+	settingsPressed   bool
 	checkHasTarget    bool
 	checkKey          string
 	checkKeyOK        bool
@@ -104,6 +109,11 @@ func TestMain(m *testing.M) {
 	setMenuCheckForUpdates(func() { checkRuns++ })
 	checkPressed = testMenuItemPerform("fleetdeck", "fleetdeckCheckForUpdates:")
 	setMenuCheckForUpdates(nil)
+	settingsKey, settingsKeyOK = testMenuItemKey("fleetdeck", "fleetdeckSettings:")
+	settingsHasTarget = testMenuItemHasTarget("fleetdeck", "fleetdeckSettings:")
+	setMenuSettings(func() { settingsRuns++ })
+	settingsPressed = testMenuItemPerform("fleetdeck", "fleetdeckSettings:")
+	setMenuSettings(nil)
 
 	closeHideWindow = testNewHiddenWindow()
 	if closeHideWindow != nil {
@@ -180,7 +190,7 @@ func TestReloadReloadsEveryWebViewNotOnlyTheFocusedOne(t *testing.T) {
 // (watch.go); the answer appears in the header, where the Update button is.
 // It has a target of its own, as Reload does, and no key equivalent.
 func TestTheAppMenuHasCheckForUpdatesAboveQuit(t *testing.T) {
-	want := []string{"Check for Updates…", "", "Quit fleetdeck"}
+	want := []string{"Check for Updates…", "", "Settings…", "", "Quit fleetdeck"}
 	if len(appMenuTitles) != len(want) {
 		t.Fatalf("app menu items = %q, want %q", appMenuTitles, want)
 	}
@@ -200,6 +210,20 @@ func TestTheAppMenuHasCheckForUpdatesAboveQuit(t *testing.T) {
 	}
 	if !checkPressedUnset {
 		t.Fatal("pressing Check for Updates… before the window set what it does was not taken")
+	}
+}
+
+// Settings… is the Mac's: in the app menu, on Cmd+, with a target of its own,
+// opening the native Settings window glasswindow.go sets it to.
+func TestTheAppMenuHasSettingsOnCommandComma(t *testing.T) {
+	if !settingsKeyOK || settingsKey != "," {
+		t.Fatalf("Settings… key equivalent = %q (found %v), want \",\"", settingsKey, settingsKeyOK)
+	}
+	if !settingsHasTarget {
+		t.Fatal("Settings… has no target of its own: its action would go up the responder chain and find nothing")
+	}
+	if !settingsPressed || settingsRuns != 1 {
+		t.Fatalf("pressing Settings…: taken = %v, ran %d times; want it run once", settingsPressed, settingsRuns)
 	}
 }
 

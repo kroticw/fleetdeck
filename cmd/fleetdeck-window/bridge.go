@@ -13,7 +13,7 @@ import (
 // another build asking for something this window does not have.
 var errUnknownBinding = errors.New("unknown binding")
 
-// errBoardOnly is a side surface calling a binding only the board's page may:
+// errBoardOnly is a surface calling a binding only the board may:
 // what the board reports of itself.
 var errBoardOnly = errors.New("binding is the board's only")
 
@@ -41,13 +41,13 @@ func (b *bridge) handle(name string, h bridgeHandler) {
 	b.handlers[name] = h
 }
 
-// handleBoard registers a binding only the board's page may call: what the
-// board reports of itself -- its layout, its capsules, its theme. A side
-// surface calling it is refused: a panel reporting a layout would frame the
-// window on that panel's word.
-func (b *bridge) handleBoard(name string, h bridgeHandler) {
+// handleNative registers a binding only the native board may call: what it
+// reports of the board -- the bar's model, with the panel's theme and glass.
+// Any other surface calling it is refused: a panel's word would set the
+// window's look.
+func (b *bridge) handleNative(name string, h bridgeHandler) {
 	b.handle(name, func(surface string, args json.RawMessage) (any, error) {
-		if surface != "board" {
+		if surfaceKind(surface) != nativeBoardSurface {
 			return nil, fmt.Errorf("%w: %s, called from the %s surface", errBoardOnly, name, surface)
 		}
 		return h(surface, args)

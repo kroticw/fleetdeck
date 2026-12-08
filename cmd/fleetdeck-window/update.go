@@ -3,8 +3,6 @@
 package main
 
 import (
-	"encoding/json"
-	"fmt"
 	"log"
 	"os"
 	"os/exec"
@@ -37,10 +35,8 @@ const (
 
 const (
 	updateBindingName = "fleetdeckUpdate"
-	progressFunction  = "fleetdeckUpdateProgress"
-	// knownBindingName is what the page asks, as it loads, about a newer
-	// version the window already knows of. The name is a contract across two
-	// languages, and update_test.go holds both sides to the same spelling.
+	// knownBindingName is what a native surface asks, as it loads, about a
+	// newer version the window already knows of.
 	knownBindingName = "fleetdeckUpdateKnown"
 )
 
@@ -160,19 +156,12 @@ func ownRevision() string {
 	return ""
 }
 
-// progressReport is one step of an update as the page and the orchestrator's
+// progressReport is one step of an update as the native board and the orchestrator's
 // panel are told it. The reason travels beside the step so they can say why in
 // the reader's own language; the detail is this refusal's particulars,
 // whatever language they are in.
 func progressReport(p supervisor.Progress, reason string) report {
 	return report{Step: p.Step, Reason: reason, Detail: p.Detail}
-}
-
-// reportScript hands one report to the page: one guarded call, its argument
-// JSON -- which, being a JS literal too, needs nothing escaped for the eval.
-func reportScript(r report) string {
-	arg, _ := json.Marshal(r)
-	return fmt.Sprintf("window.%s && window.%s(%s)", progressFunction, progressFunction, arg)
 }
 
 // launchNewWindow starts the window in the staged bundle as the one to take

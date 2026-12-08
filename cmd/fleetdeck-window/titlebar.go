@@ -19,7 +19,7 @@ func (c *controller) titlebarButtons(x float64) []effect {
 	before := c.geometry()
 	c.titlebar = x
 	if now := c.geometry(); c.framed && now != before {
-		return append([]effect{applyGeometry{G: now}}, c.boardInsets()...)
+		return []effect{applyGeometry{G: now}}
 	}
 	return nil
 }

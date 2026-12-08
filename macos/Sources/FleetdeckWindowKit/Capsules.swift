@@ -17,7 +17,7 @@ import FleetdeckGoExports
 
 // --- what the last draw made -----------------------------------------------------
 
-private let tagFleet = 1, tagLimits = 2, tagUpdate = 3, tagTheme = 4
+private let tagFleet = 1, tagLimits = 2, tagUpdate = 3, tagTheme = 4, tagSettings = 5
 // Menu items: a fleet's index, or one of these.
 private let itemAll = -1, itemAdd = -2, itemSources = -3
 
@@ -85,23 +85,13 @@ private let themeChoices = ["light", "system", "dark"]
 // sent none; kept while the row is.
 @MainActor private var limitsMenuDrawn: NSMenu?
 
-// The limits press opens the capsule's system menu under it, over every panel:
-// the page's popover lay in the board's web view, under the orchestrator panel
-// (T-226). A page that sent no menu gets the press with where the capsule is,
-// "limits:<left>,<bottom>", in points from the window content's top left.
+// The limits press opens the capsule's system menu under it, over every panel
+// (T-226). A model with no menu has nothing to open.
 @MainActor
 private func pressLimits() {
     if let menu = limitsMenuDrawn, let capsule = limitsCapsule {
         showMenuUnder(menu, capsule)
-        return
     }
-    guard let capsule = limitsCapsule, let window = capsule.window else {
-        press("limits")
-        return
-    }
-    let r = capsule.convert(capsule.bounds, to: nil)
-    let height = window.contentView?.bounds.height ?? 0
-    press(String(format: "limits:%g,%g", r.origin.x, height - r.origin.y))
 }
 
 @MainActor
@@ -128,6 +118,7 @@ private final class CapsuleTarget: NSObject {
         case tagFleet: showFleetMenu()
         case tagLimits: pressLimits()
         case tagUpdate: press("update")
+        case tagSettings: press("settings")
         case tagTheme:
             let i = (sender as? NSSegmentedControl)?.selectedSegment ?? -1
             if i >= 0 && i < 3 { press("theme:" + themeChoices[i]) }
@@ -661,7 +652,19 @@ private func drawTheme(_ bar: fd_bar) -> NSView {
     theme.borderShape = .capsule
     let padding = (capsuleHeight - theme.fittingSize.height) / 2
     if let accent = srgb(bar.accentRGB) { theme.selectedSegmentBezelColor = accent }
-    return capsule(text(bar.mode), theme, padding)
+    // The gear for the Settings window, in the same capsule: the row has no
+    // other way to them but the menu and Cmd+,.
+    let settings = text(bar.settingsLabel)
+    let gear = NSButton(image: NSImage(systemSymbolName: "gearshape", accessibilityDescription: settings) ?? NSImage(),
+                        target: target, action: action)
+    gear.tag = tagSettings
+    gear.toolTip = settings
+    gear.bezelStyle = .circular
+    gear.isBordered = false
+    let row = NSStackView(views: [theme, gear])
+    row.spacing = 4
+    row.frame.size = row.fittingSize
+    return capsule(text(bar.mode), row, padding)
 }
 
 // The window's log says the capsules' material and the appearance they are

@@ -102,13 +102,14 @@ type capsulePill struct {
 }
 
 // capsuleTheme is the theme's three segments: what each is called and the one
-// chosen; Label names the group.
+// chosen; Label names the group, Settings the gear beside it.
 type capsuleTheme struct {
-	Label  string `json:"label"`
-	Choice string `json:"choice"`
-	Light  string `json:"light"`
-	System string `json:"system"`
-	Dark   string `json:"dark"`
+	Label    string `json:"label"`
+	Choice   string `json:"choice"`
+	Light    string `json:"light"`
+	System   string `json:"system"`
+	Dark     string `json:"dark"`
+	Settings string `json:"settings"`
 }
 
 // segment is the chosen segment of light, system and dark (capsules_darwin.c,
@@ -123,13 +124,17 @@ func (t capsuleTheme) segment() int {
 	return 1
 }
 
+// capsuleModelVersion is the bar's model version this window draws
+// (FleetdeckCore/Capsules.swift).
+const capsuleModelVersion = 1
+
 func parseCapsuleModel(raw json.RawMessage) (capsuleModel, error) {
 	var m capsuleModel
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return capsuleModel{}, fmt.Errorf("capsule model: %w", err)
 	}
-	if m.Version != hostVersion {
-		return capsuleModel{}, fmt.Errorf("capsule model: version %d, this window draws %d", m.Version, hostVersion)
+	if m.Version != capsuleModelVersion {
+		return capsuleModel{}, fmt.Errorf("capsule model: version %d, this window draws %d", m.Version, capsuleModelVersion)
 	}
 	return m, nil
 }
