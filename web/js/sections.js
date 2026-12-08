@@ -19,7 +19,8 @@ function el(tag, className, text) {
 
 /**
  * createSections fills `tabs` with one control per section and shows one section
- * at a time.
+ * at a time. options.onShow hears every section shown, by id: in the window the
+ * native board follows the page's tab row with it.
  *
  * Each section is {id, label, root, onFirstShow?}. `root` is the element holding
  * that section's content; `onFirstShow` is called the first time the section
@@ -32,7 +33,7 @@ function el(tag, className, text) {
  *
  * Returns {show(id)} so the rest of the page can move between sections.
  */
-export function createSections(tabs, sections) {
+export function createSections(tabs, sections, { onShow } = {}) {
   if (!tabs) {
     console.error("fleetdeck: the section tabs are not wired — the page has no #tabs");
     return { show() {} };
@@ -63,6 +64,7 @@ export function createSections(tabs, sections) {
         section.onFirstShow?.();
       }
     }
+    onShow?.(id);
   };
 
   tabs.setAttribute("role", "tablist");

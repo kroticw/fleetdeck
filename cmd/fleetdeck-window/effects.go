@@ -49,6 +49,8 @@ func runEffects(n natives, effects []effect) {
 			for _, kind := range sideSurfaces {
 				n.createSurface(kind, e.URL, e.Glass, e.Gen)
 			}
+			// The board between them, over the board's page.
+			n.createSurface(nativeBoardSurface, e.URL, e.Glass, e.Gen)
 		case destroySurfaces:
 			n.destroySurfaces()
 		case sendTo:

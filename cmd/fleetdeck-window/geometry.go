@@ -52,6 +52,10 @@ type geometry struct {
 	// Sheet is where the native session sheet lies over the board, the box
 	// web/app.css gives a sheet from the same insets.
 	Sheet rect
+	// Area is the native board's layer: the room between the panels under
+	// the capsule row, from the orchestrator panel's edge to the sessions
+	// panel's and down to the window's bottom.
+	Area rect
 	// Resizable: the panel has an edge to drag. A folded panel is the strip of
 	// marks, with no width of its own.
 	OrchestratorResizable, SessionsResizable bool
@@ -126,6 +130,7 @@ func layoutPastButtons(width, height float64, w panelWidths, buttonsEnd float64)
 		Capsules: rect{X: capX, Y: capsuleTop, W: math.Max(0, width-panelMargin-capX), H: capsuleHeight},
 		Board:    board,
 		Sheet:    sheetRect(width, height, board),
+		Area:     rect{X: o.X + o.W, Y: board.Top, W: math.Max(0, s.X-(o.X+o.W)), H: math.Max(0, height-board.Top)},
 
 		OrchestratorResizable: !w.OrchestratorFolded,
 		SessionsResizable:     !w.SessionsFolded,

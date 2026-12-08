@@ -153,6 +153,9 @@ final class Frame {
     let window: NSWindow
     let root: FrameView
     let board: NSView?
+    /// The native board's layer (NativeBoard.swift): over the board's web view
+    /// and under the scrim, placed on the board's room between the panels.
+    let boardLayer: FrameView
     let band: DragBand
     var wrappers: [NSView?] = [nil, nil]
     let contents: [FrameView]
@@ -201,6 +204,11 @@ final class Frame {
             board.autoresizingMask = [.width, .height]
             root.addSubview(board)
         }
+        // Over the board's page and under the scrim: the native board, which
+        // the scrim dims as it dims the page.
+        boardLayer = FrameView(frame: .zero)
+        boardLayer.autoresizingMask = []
+        root.addSubview(boardLayer)
         // Over the board and under everything else: the scrim dims the board
         // around the sheet, never the band the window is dragged by, the
         // panels or the capsules, which all go in above them.
@@ -287,7 +295,8 @@ final class Frame {
         }
     }
 
-    func layout(_ orchestrator: NSRect, _ sessions: NSRect, _ capsuleRow: NSRect, _ sheetRect: NSRect, resizable: [Bool]) {
+    func layout(_ orchestrator: NSRect, _ sessions: NSRect, _ capsuleRow: NSRect, _ sheetRect: NSRect, _ boardArea: NSRect,
+                resizable: [Bool]) {
         // Panels dragged to a fractional width put everything after them at
         // fractional points, where a view draws its text blurred: each lies on
         // whole points instead.
@@ -296,6 +305,7 @@ final class Frame {
         let capsuleRow = NSIntegralRectWithOptions(capsuleRow, .alignAllEdgesNearest)
         rects = [orchestrator, sessions]
         sheet.frame = NSIntegralRectWithOptions(sheetRect, .alignAllEdgesNearest)
+        boardLayer.frame = NSIntegralRectWithOptions(boardArea, .alignAllEdgesNearest)
         for side in 0..<2 {
             guard let wrapper = wrappers[side] else { continue }
             wrapper.frame = rects[side]
@@ -354,13 +364,14 @@ public func frameSetMode(_ pointer: UnsafeMutableRawPointer, _ mode: UnsafePoint
 
 @_cdecl("fd_frame_layout")
 public func frameLayout(_ pointer: UnsafeMutableRawPointer, _ orchestrator: fd_rect, _ sessions: fd_rect,
-                        _ capsules: fd_rect, _ sheet: fd_rect, _ orchestratorResizable: Int32, _ sessionsResizable: Int32) {
+                        _ capsules: fd_rect, _ sheet: fd_rect, _ board: fd_rect, _ orchestratorResizable: Int32,
+                        _ sessionsResizable: Int32) {
     nonisolated(unsafe) let pointer = pointer
     // A native panel resized here lays itself out, and what SwiftUI
     // autoreleases would hold it until a run loop turn the caller may not take.
     autoreleasepool {
         MainActor.assumeIsolated {
-            frame(pointer).layout(nsRect(orchestrator), nsRect(sessions), nsRect(capsules), nsRect(sheet),
+            frame(pointer).layout(nsRect(orchestrator), nsRect(sessions), nsRect(capsules), nsRect(sheet), nsRect(board),
                                   resizable: [orchestratorResizable != 0, sessionsResizable != 0])
         }
     }
@@ -400,6 +411,12 @@ public func frameCapsules(_ pointer: UnsafeMutableRawPointer) -> UnsafeMutableRa
 public func frameBoard(_ pointer: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? {
     nonisolated(unsafe) let pointer = pointer
     return mainPointer { frame(pointer).board }
+}
+
+@_cdecl("fd_frame_board_layer")
+public func frameBoardLayer(_ pointer: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? {
+    nonisolated(unsafe) let pointer = pointer
+    return mainPointer { frame(pointer).boardLayer }
 }
 
 @_cdecl("fd_frame_set_drag_band")

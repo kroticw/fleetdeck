@@ -95,8 +95,10 @@ func TestABoardPageThatIsNotAPanelTakesTheFrameDown(t *testing.T) {
 func TestNothingIsSentToASurfaceBeforeItSaysItLoaded(t *testing.T) {
 	c := started()
 	c.layout(1, "panel", "work")
-	if got := c.theme("dark"); !reflect.DeepEqual(got, []effect{setAppearance{Choice: "dark"}}) {
-		t.Fatalf("before the surfaces loaded: %#v, want only the window's appearance", got)
+	// The native board has no page to wait for: it is told at once.
+	early := []effect{setAppearance{Choice: "dark"}, sendTo{Surface: nativeBoardSurface, Message: map[string]any{"type": "theme", "choice": "dark"}}}
+	if got := c.theme("dark"); !reflect.DeepEqual(got, early) {
+		t.Fatalf("before the surfaces loaded: %#v, want only the window's appearance and the native board", got)
 	}
 	if got := c.pageLoaded("sessions", "loading"); len(got) != 0 {
 		t.Fatalf("a document begun is not a page loaded: %#v", got)
@@ -544,6 +546,7 @@ func TestAThemeReportedByTheBoardReachesTheOthersAndTheWindow(t *testing.T) {
 		setAppearance{Choice: "dark"},
 		sendTo{Surface: "orchestrator", Message: map[string]any{"type": "theme", "choice": "dark"}},
 		sendTo{Surface: "sessions", Message: map[string]any{"type": "theme", "choice": "dark"}},
+		sendTo{Surface: nativeBoardSurface, Message: map[string]any{"type": "theme", "choice": "dark"}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("effects = %#v", got)
@@ -557,6 +560,7 @@ func TestReducedTransparencyRebuildsTheFrameAndTellsEverySurface(t *testing.T) {
 		sendTo{Surface: "board", Message: map[string]any{"type": "glass", "glass": "opaque"}},
 		sendTo{Surface: "orchestrator", Message: map[string]any{"type": "glass", "glass": "opaque"}},
 		sendTo{Surface: "sessions", Message: map[string]any{"type": "glass", "glass": "opaque"}},
+		sendTo{Surface: nativeBoardSurface, Message: map[string]any{"type": "glass", "glass": "opaque"}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("effects = %#v", got)
@@ -808,6 +812,7 @@ func TestThePagesOpaqueSettingRebuildsTheFrameAsReducedTransparencyDoes(t *testi
 		sendTo{Surface: "board", Message: map[string]any{"type": "glass", "glass": "opaque"}},
 		sendTo{Surface: "orchestrator", Message: map[string]any{"type": "glass", "glass": "opaque"}},
 		sendTo{Surface: "sessions", Message: map[string]any{"type": "glass", "glass": "opaque"}},
+		sendTo{Surface: nativeBoardSurface, Message: map[string]any{"type": "glass", "glass": "opaque"}},
 	}
 	if got := c.capsules(json.RawMessage(`{"version":1,"opaque":true}`)); !reflect.DeepEqual(got, opaque) {
 		t.Fatalf("asking for opaque: effects = %#v", got)

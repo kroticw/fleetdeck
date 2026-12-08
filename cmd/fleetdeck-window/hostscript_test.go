@@ -9,7 +9,7 @@ import (
 
 func TestTheHostScriptNamesTheSurfaceAndGlassAtVersionOne(t *testing.T) {
 	js := hostScript(glassModeGlass)
-	for _, want := range []string{`version:1`, `surface:"board"`, `glass:"glass"`, `receive:function`} {
+	for _, want := range []string{`version:1`, `surface:"board"`, `glass:"glass"`, `nativeBoard:true`, `receive:function`} {
 		if !strings.Contains(js, want) {
 			t.Fatalf("script lacks %s:\n%s", want, js)
 		}

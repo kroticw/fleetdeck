@@ -96,6 +96,13 @@ enum Design {
         static let textMuted = dynamic(0x4a4d55, 0xaaaeb6)
         static let textFaint = dynamic(0x60636b, 0x8d929b)
         static let codeBg = dynamic(0x14161c, 0x000000, alpha: (0.045, 0.32))
+        // The grounds and the controls' material the board's stand report
+        // weighs its new card form against (BoardViews.swift FormMaterial).
+        static let bg = dynamic(0xececf1, 0x0b0c10)
+        static let surface = dynamic(0xffffff, 0x111216)
+        static let surfaceRaised = dynamic(0xffffff, 0x18191e)
+        static let surfaceOnGlass = dynamic(0xffffff, 0x1e2028, alpha: (0.74, 0.72))
+        static let glassControl = dynamic(0xffffff, 0xffffff, alpha: (0.66, 0.08))
     }
 
     /// A colour with a light and a dark value, resolved in the appearance it is
@@ -375,7 +382,7 @@ struct Chevron: View {
     }
 }
 
-/// A capsule button of words (.btn with .btn-sm or .btn-md): glass with a rim,
+/// A capsule button of words (.btn with .btn-sm, .btn-md or .btn-lg): glass with a rim,
 /// or the accent when it is the primary or the chosen one (.btn-primary,
 /// aria-pressed).
 struct CapsuleButtonStyle: ButtonStyle {
@@ -399,11 +406,11 @@ struct CapsuleButtonStyle: ButtonStyle {
                 : (hover && enabled ? Design.glassControlHover : Design.glassControl)
             let shape = RoundedRectangle(cornerRadius: height / 2)
             configuration.label
-                .font(Design.ui(Design.fsXs, primary ? .semibold : .regular))
+                .font(Design.ui(height >= Design.buttonLg ? Design.fsSm : Design.fsXs, primary ? .semibold : .regular))
                 .foregroundStyle(primary ? Design.surface : Design.text)
                 .lineLimit(1)
                 .fixedSize()
-                .padding(.horizontal, height > Design.buttonSm ? 12 : Design.gap)
+                .padding(.horizontal, height >= Design.buttonLg ? Design.gapLg : height > Design.buttonSm ? 12 : Design.gap)
                 .frame(minWidth: height)
                 .frame(height: height)
                 .background(shape.fill(fill))

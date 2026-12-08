@@ -44,13 +44,15 @@ for arch in $arches; do
 	scratch="macos/.build/layer-$arch"
 	swift build --package-path macos --scratch-path "$scratch" -c release --product FleetdeckWindowKit --arch "$arch"
 	lib="$(swift build --package-path macos --scratch-path "$scratch" -c release --arch "$arch" --show-bin-path)/libFleetdeckWindowKit.a"
-	mkdir "$work/$arch"
-	(cd "$work/$arch" && ar -x "$lib")
 	# Every back-deployment library the toolchain has: which ones the objects
 	# ask for depends on the Xcode (26.6 also wants Concurrency), and ld -r
 	# takes from an archive only what something refers to.
+	# The library is loaded whole rather than unpacked: two modules may each have
+	# a file of the same name, and ar -x keeps only the last of the two objects.
+	# With no loose object to read it from, ld needs the platform: the minimum is
+	# macos/Package.swift's.
 	# shellcheck disable=SC2086 # the glob is meant to expand
-	xcrun ld -r -arch "$arch" -o "$work/$arch.o" "$work/$arch"/*.o "$compat"/libswiftCompatibility*.a
+	xcrun ld -r -arch "$arch" -platform_version macos 26.0 "$(xcrun --show-sdk-version)" -o "$work/$arch.o" -force_load "$lib" "$compat"/libswiftCompatibility*.a
 	xcrun libtool -static -o "$work/$arch.a" "$work/$arch.o"
 	if otool -l "$work/$arch.a" | grep -q 'segname __LLVM'; then
 		echo "build-swift-layer: the $arch library still carries an __LLVM segment, which go refuses to link" >&2

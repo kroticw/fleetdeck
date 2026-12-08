@@ -22,6 +22,8 @@ public struct Snapshot: Decodable, Sendable, Equatable {
     public var limitsSource: String?
     public var limitsLabels: [String: String]
     public var codexLimits: Limits?
+    /// Any other model's limits (web/js/header.js providerLimits).
+    public var providers: [Provider]
     public var usageError: String?
     public var usageErrorKind: String?
     public var build: Build?
@@ -52,7 +54,7 @@ public struct Snapshot: Decodable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey {
         case sessions, cards, starting, domains, orchestratorSession, fleet, fleets
         case orphanCards, stoppedCards, boardError, boardCommits, canStartWork, codexEnabled, defaultExecutor
-        case docsRevision, limits, limitsSource, limitsLabels, codexLimits, usageError, usageErrorKind, build, at
+        case docsRevision, limits, limitsSource, limitsLabels, codexLimits, providers, usageError, usageErrorKind, build, at
         case daemonError, jobsError, language, theme, glass
         case terminalFontSize, accent, terminalBackground
         case orchestratorBriefPath, orchestratorBriefMissing, orchestratorBriefForeign
@@ -75,6 +77,7 @@ public struct Snapshot: Decodable, Sendable, Equatable {
         limitsSource = try c.decodeIfPresent(String.self, forKey: .limitsSource)
         limitsLabels = try c.decodeIfPresent([String: String].self, forKey: .limitsLabels) ?? [:]
         codexLimits = try c.decodeIfPresent(Limits.self, forKey: .codexLimits)
+        providers = try c.decodeIfPresent([Provider].self, forKey: .providers) ?? []
         usageError = try c.decodeIfPresent(String.self, forKey: .usageError)
         usageErrorKind = try c.decodeIfPresent(String.self, forKey: .usageErrorKind)
         build = try c.decodeIfPresent(Build.self, forKey: .build)
@@ -188,6 +191,28 @@ public struct Limits: Decodable, Sendable, Equatable {
     public var sevenDay: Window?
     public var fetchedAt: String?
     public var spendLimit: Window?
+}
+
+/// One more model's limits: windows by id ("5h", "7d"), or an API key's balance.
+public struct Provider: Decodable, Sendable, Equatable {
+    public struct Window: Decodable, Sendable, Equatable {
+        public var id: String
+        public var utilization: Double?
+        public var resetsAt: String?
+    }
+
+    public struct Balance: Decodable, Sendable, Equatable {
+        public var amount: Double?
+        public var total: Double?
+        public var currency: String?
+        public var spentToday: Double?
+    }
+
+    public var name: String?
+    public var kind: String?
+    public var windows: [Window]?
+    public var balance: Balance?
+    public var fetchedAt: String?
 }
 
 /// What the panel was built from (buildinfo.Fingerprint).

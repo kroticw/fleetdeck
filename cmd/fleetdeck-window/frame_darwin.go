@@ -30,7 +30,7 @@ func (f *frame) setMode(m glassMode) {
 }
 
 func (f *frame) layout(g geometry) {
-	C.fd_frame_layout(f.p, fdRect(g.Orchestrator), fdRect(g.Sessions), fdRect(g.Capsules), fdRect(g.Sheet),
+	C.fd_frame_layout(f.p, fdRect(g.Orchestrator), fdRect(g.Sessions), fdRect(g.Capsules), fdRect(g.Sheet), fdRect(g.Area),
 		cBool(g.OrchestratorResizable), cBool(g.SessionsResizable))
 }
 
@@ -92,6 +92,9 @@ func (f *frame) titlebarCenter() float64 { return float64(C.fd_frame_titlebar_ce
 
 func (f *frame) capsules() unsafe.Pointer { return C.fd_frame_capsules(f.p) }
 func (f *frame) board() unsafe.Pointer    { return C.fd_frame_board(f.p) }
+
+// boardLayer is the view the native board goes into.
+func (f *frame) boardLayer() unsafe.Pointer { return C.fd_frame_board_layer(f.p) }
 
 // boardObserved says whether installing the frame set WebKit's navigation
 // delegate on the board; observeBoardNavigation says where its events go.

@@ -137,3 +137,11 @@ test("the board takes no word about a dock's terminal", () => {
   send({ type: "dockAttached", short: "ab12cd34" });
   assert.deepEqual(calls, []);
 });
+
+// The native board's tab row chose a section: Settings is the page's.
+test("the board shows the section the native board's tab row chose", () => {
+  const { send, calls } = setup("board");
+  send({ type: "section", id: "settings" });
+  send({ type: "section" });
+  assert.deepEqual(calls, [["showSection", "settings"]]);
+});

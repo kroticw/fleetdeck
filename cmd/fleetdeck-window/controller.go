@@ -92,6 +92,20 @@ const (
 	reviewSurface = "review"
 )
 
+// nativeBoardSurface is the native board among the surfaces: made with the
+// side surfaces and taken down with them, in the board's room between the
+// panels, with no page of its own to watch. The board's page still loads
+// under it, and keeps the settings section and the domain windows.
+const nativeBoardSurface = "nativeboard"
+
+// The centre's sections (web/js/sections.js): the board and the documents
+// are the native board's, settings the page's.
+const (
+	sectionBoard    = "board"
+	sectionDocs     = "docs"
+	sectionSettings = "settings"
+)
+
 // nativeSheets is every kind that lies in the sheet's place over the board.
 var nativeSheets = []string{sheetSurface, cardSurface, readerSurface, reviewSurface}
 
@@ -130,9 +144,17 @@ type controller struct {
 	generation int
 	// dragging is the panel whose edge is being dragged, "" when none.
 	dragging string
-	// band is how far down from the top the board's page says nothing is
-	// (topBand): the band the window is dragged by, out of full screen.
-	band float64
+	// pageBand is how far down from the top the board's page says nothing is
+	// (topBand), nativeBand the native board's word on the same (nativeTopBand):
+	// the band the window is dragged by, out of full screen, is the word of
+	// whichever of the two is shown (shownBand).
+	pageBand, nativeBand float64
+	// section is the centre's section shown, sectionBoard until a tab says
+	// otherwise; pageOver says the page shows a window of its own over the
+	// board (a domain's, the limits'). The native board is shown while the
+	// section is its own and the page shows nothing over it (nativeShown).
+	section  string
+	pageOver bool
 	// rowMin is the capsule row's narrowest form as last drawn (capsuleRow),
 	// 0 until the row is drawn.
 	rowMin float64
@@ -159,7 +181,8 @@ func newController(panelURL string, widths panelWidths, glass glassMode) *contro
 		u.RawQuery, u.Fragment = "", ""
 		base = u.String()
 	}
-	return &controller{baseURL: base, widths: widths, glass: glass, system: glass, loads: map[string]*pageWatch{}, now: time.Now}
+	return &controller{baseURL: base, widths: widths, glass: glass, system: glass, loads: map[string]*pageWatch{}, now: time.Now,
+		section: sectionBoard}
 }
 
 func (c *controller) pageURL(fleet string) string {
@@ -212,6 +235,9 @@ func (c *controller) takeDown() {
 	c.loads = map[string]*pageWatch{}
 	c.sheet = ""
 	c.paper = ""
+	c.section = sectionBoard
+	c.pageOver = false
+	c.nativeBand = 0
 }
 
 // layout is the board's report of what page it is (spec 8).
@@ -276,8 +302,9 @@ func (c *controller) pageLoaded(surface, state string) []effect {
 // made between them.
 func (c *controller) current(name string) (string, bool) {
 	kind, gen, ok := parseSurfaceName(name)
-	// The sheets have no page: nothing of a page's load or navigation is theirs.
-	if !ok || slices.Contains(nativeSheets, kind) {
+	// The sheets and the native board have no page: nothing of a page's load
+	// or navigation is theirs.
+	if !ok || slices.Contains(nativeSheets, kind) || kind == nativeBoardSurface {
 		return "", false
 	}
 	c.mu.Lock()
@@ -490,6 +517,8 @@ func (c *controller) theme(choice string) []effect {
 	for _, side := range sideSurfaces {
 		out = append(out, c.to(side, map[string]any{"type": "theme", "choice": choice})...)
 	}
+	// The native board draws the bar's colours for it.
+	out = append(out, c.toNative(map[string]any{"type": "theme", "choice": choice})...)
 	if c.framed && c.sheet != "" {
 		out = append(out, sendTo{Surface: sheetSurface, Message: map[string]any{"type": "theme", "choice": choice}})
 	}
@@ -649,8 +678,64 @@ func (c *controller) resized(width, height float64, fullscreen bool) []effect {
 func (c *controller) topBand(height float64) []effect {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.band = math.Max(0, math.Min(height, boardInsetTop))
+	c.pageBand = math.Max(0, math.Min(height, boardInsetTop))
 	return []effect{c.dragBand()}
+}
+
+// nativeTopBand is the native board's word on the room above it, which it
+// draws nothing in: the band while the native board is shown.
+func (c *controller) nativeTopBand(height float64) []effect {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.nativeBand = math.Max(0, math.Min(height, boardInsetTop))
+	return []effect{c.dragBand()}
+}
+
+// nativeShown is whether the native board is on screen: the frame up, one of
+// its sections chosen, and nothing of the page's over it. The caller holds c.mu.
+func (c *controller) nativeShown() bool {
+	return c.framed && c.section != sectionSettings && !c.pageOver
+}
+
+// toNative is a message for the native board, while the frame is up. The
+// caller holds c.mu.
+func (c *controller) toNative(message map[string]any) []effect {
+	if !c.framed {
+		return nil
+	}
+	return []effect{sendTo{Surface: nativeBoardSurface, Message: message}}
+}
+
+// sectionChosen is a tab pressed: in the native board's tab row (native) or in
+// the page's own, which shows while its settings are up. The other is told,
+// and the band is the one shown's.
+func (c *controller) sectionChosen(native bool, id string) []effect {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.framed || (id != sectionBoard && id != sectionDocs && id != sectionSettings) || id == c.section {
+		return nil
+	}
+	c.section = id
+	message := map[string]any{"type": "section", "id": id}
+	var out []effect
+	if native {
+		out = c.to("board", message)
+	} else {
+		out = c.toNative(message)
+	}
+	return append(out, c.dragBand())
+}
+
+// pageOverChanged is the page showing a window of its own over the board, or
+// closing it: the native board steps aside for it and comes back after.
+func (c *controller) pageOverChanged(over bool) []effect {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.framed || over == c.pageOver {
+		return nil
+	}
+	c.pageOver = over
+	return append(c.toNative(map[string]any{"type": "pageOver", "over": over}), c.dragBand())
 }
 
 // dragBand is the band as the window shows it: none in full screen, where a
@@ -659,7 +744,10 @@ func (c *controller) dragBand() effect {
 	if c.fullscreen {
 		return setDragBand{Height: 0}
 	}
-	return setDragBand{Height: c.band}
+	if c.nativeShown() {
+		return setDragBand{Height: c.nativeBand}
+	}
+	return setDragBand{Height: c.pageBand}
 }
 
 // glassChanged is the system's glass changing (Reduce Transparency).
@@ -682,7 +770,7 @@ func (c *controller) applyGlass() []effect {
 	for _, side := range sideSurfaces {
 		out = append(out, c.glassMessage(side)...)
 	}
-	return out
+	return append(out, c.toNative(map[string]any{"type": "glass", "glass": string(mode)})...)
 }
 
 // reload is every web view's page asked for again, as a person's reload: the

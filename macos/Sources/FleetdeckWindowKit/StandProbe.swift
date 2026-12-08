@@ -40,7 +40,7 @@ struct OverlayScrollers: NSViewRepresentable {
     func updateNSView(_ view: OverlayScrollersView, context: Context) {}
 }
 
-final class OverlayScrollersView: NSView {
+class OverlayScrollersView: NSView {
     private var style: NSKeyValueObservation?
 
     // Behind the whole list: never what a click lands on.

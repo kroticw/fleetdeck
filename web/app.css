@@ -6229,6 +6229,14 @@ body.is-resizing {
   border-radius: 999px;
 }
 
+/* The native board has its own "Find card" and "+ Card"; the page's tab row
+   shows only with its settings, where they would find and add on a board
+   nobody sees. */
+:root[data-native-board] .board-find,
+:root[data-native-board] .board-new {
+  display: none;
+}
+
 /* The build banner is the board's (only the board checks the build), and the
    capsules sit where it would be: it drops in under them, between the panels. */
 :root[data-surface="board"] #build-banner {

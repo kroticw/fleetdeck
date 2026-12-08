@@ -23,7 +23,10 @@ var hostStandOpen string
 func hostScript(glass glassMode) string {
 	var b strings.Builder
 	b.WriteString("(function(){if(window.fleetdeckHost)return;")
-	fmt.Fprintf(&b, `var host={version:1,surface:"board",glass:%q,receive:function(){}};`, string(glass))
+	// nativeBoard: the board is drawn natively over the page, which keeps the
+	// settings and the domain windows and leaves the bar, the band and the
+	// board's stand reports to it (web/js/host.js).
+	fmt.Fprintf(&b, `var host={version:1,surface:"board",glass:%q,nativeBoard:true,receive:function(){}};`, string(glass))
 	if hostOnStand {
 		b.WriteString("host.stand=true;")
 		if hostStandOpen != "" {
