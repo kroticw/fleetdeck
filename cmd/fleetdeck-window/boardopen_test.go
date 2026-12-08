@@ -53,7 +53,7 @@ func TestThePanelIsAskedForTheFleetsSnapshot(t *testing.T) {
 	}))
 	defer srv.Close()
 	ask := func(fleet string) (string, boardAnswer) {
-		return askBoard(context.Background(), srv.Client(), srv.URL+"/?fleet=stand", fleet)
+		return askBoard(context.Background(), srv.Client(), srv.URL+"/?fleet=stand", fleet, 0)
 	}
 	if name, a := ask("work"); a != boardFound || name != "work" {
 		t.Fatalf("a fleet's snapshot: %q %v", name, a)
@@ -83,6 +83,35 @@ func TestThePanelIsAskedForTheFleetsSnapshot(t *testing.T) {
 	srv.Close()
 	if _, a := ask("work"); a != boardUnreachable {
 		t.Fatalf("nothing answering: %v, want unreachable", a)
+	}
+}
+
+// A panel just started answers with a snapshot of no fleet until its first
+// collect cycle (state.ForFleet): that is asked again, for as long as settle,
+// rather than taken for no board -- on the stand the window asked 24 ms after
+// the panel answered and loaded the board's page instead.
+func TestASnapshotOfNoFleetYetIsAskedAgain(t *testing.T) {
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits++
+		if hits < 3 {
+			_, _ = w.Write([]byte(`{"sessions":[]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"fleet":"stand"}`))
+	}))
+	defer srv.Close()
+	if name, a := askBoard(context.Background(), srv.Client(), srv.URL, "stand", 2*time.Second); a != boardFound || name != "stand" {
+		t.Fatalf("after %d asks: %q %v, want the fleet's board", hits, name, a)
+	}
+	// Still none once settle is over: then it is no board.
+	hits = -1000
+	start := time.Now()
+	if _, a := askBoard(context.Background(), srv.Client(), srv.URL, "stand", 300*time.Millisecond); a != boardNone {
+		t.Fatalf("never a fleet: %v, want no board", a)
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("gave up after %v, want about settle", took)
 	}
 }
 

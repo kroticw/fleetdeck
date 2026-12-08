@@ -283,7 +283,7 @@ func main() {
 	opener := &boardOpener{
 		panelURL: *url,
 		ask: func(fleet string) (string, boardAnswer) {
-			return askBoard(context.Background(), askClient, *url, fleet)
+			return askBoard(context.Background(), askClient, *url, fleet, boardAskTimeout)
 		},
 		dispatch: w.Dispatch,
 		navigate: w.Navigate,

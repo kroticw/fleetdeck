@@ -75,31 +75,54 @@ func boardFleet(panelURL, target string) (string, bool) {
 // native board reads: the board is there when the answer names its fleet, as
 // the page's layout report did (web/js/surfaces.js before phase 4d). It says
 // the fleet's name, which for "" is the panel's first.
-func askBoard(ctx context.Context, client *http.Client, panelURL, fleet string) (string, boardAnswer) {
+//
+// A snapshot of no fleet is what a panel just started serves until its first
+// collect cycle, so that one is asked again for as long as settle before it
+// counts as no board.
+func askBoard(ctx context.Context, client *http.Client, panelURL, fleet string, settle time.Duration) (string, boardAnswer) {
+	start := time.Now()
+	for {
+		name, a, early := askBoardOnce(ctx, client, panelURL, fleet)
+		if !early || time.Since(start) >= settle {
+			return name, a
+		}
+		select {
+		case <-ctx.Done():
+			return name, a
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// askBoardOnce is one ask; early says the answer was a snapshot of no fleet.
+func askBoardOnce(ctx context.Context, client *http.Client, panelURL, fleet string) (string, boardAnswer, bool) {
 	u, err := url.Parse(panelURL)
 	if err != nil {
-		return "", boardNone
+		return "", boardNone, false
 	}
 	u.Path, u.RawQuery, u.Fragment = "/api/snapshot", url.Values{"fleet": {fleet}}.Encode(), ""
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return "", boardNone
+		return "", boardNone, false
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", boardUnreachable
+		return "", boardUnreachable, false
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return "", boardNone
+		return "", boardNone, false
 	}
 	var snap struct {
 		Fleet *string `json:"fleet"`
 	}
-	if json.NewDecoder(resp.Body).Decode(&snap) != nil || snap.Fleet == nil {
-		return "", boardNone
+	if json.NewDecoder(resp.Body).Decode(&snap) != nil {
+		return "", boardNone, false
 	}
-	return *snap.Fleet, boardFound
+	if snap.Fleet == nil {
+		return "", boardNone, true
+	}
+	return *snap.Fleet, boardFound, false
 }
 
 // wallPage is what the board's web view shows while a board is up: the
