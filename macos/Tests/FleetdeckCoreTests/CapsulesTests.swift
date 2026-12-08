@@ -68,7 +68,7 @@ private func object(_ m: CapsuleModel) throws -> NSDictionary {
     }
 
     @Test func theThemeIsItsThreeSegmentsAndTheChoice() {
-        #expect(model().theme == .init(label: "Тема", choice: "system", light: "Светлая", system: "Авто", dark: "Тёмная"))
+        #expect(model().theme == .init(label: "Тема", choice: "system", light: "Светлая", system: "Авто", dark: "Тёмная", settings: "Настройки"))
         #expect(model(theme: "dark").theme.choice == "dark")
     }
 
@@ -99,7 +99,7 @@ private func object(_ m: CapsuleModel) throws -> NSDictionary {
         #expect(Set(json.allKeys as! [String]) == ["version", "brand", "fleet", "limitsLabel", "limits", "update", "counters", "theme"])
         #expect(json["version"] as? Int == 1)
         #expect((json["limits"] as? [NSDictionary])?.first == ["label": "Claude", "text": "51%", "level": "cool", "color": "#2f9e44"] as NSDictionary)
-        #expect(json["theme"] as? NSDictionary == ["label": "Тема", "choice": "system", "light": "Светлая", "system": "Авто", "dark": "Тёмная"] as NSDictionary)
+        #expect(json["theme"] as? NSDictionary == ["label": "Тема", "choice": "system", "light": "Светлая", "system": "Авто", "dark": "Тёмная", "settings": "Настройки"] as NSDictionary)
     }
 
     // publishCapsules: the snapshot's theme, accent and glass.

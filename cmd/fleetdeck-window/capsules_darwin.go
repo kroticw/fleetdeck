@@ -139,6 +139,7 @@ func drawCapsules(container unsafe.Pointer, m capsuleModel, mode glassMode) floa
 		themeLabel:     cstr(m.Theme.Label),
 		themeLabels:    [3]*C.char{cstr(m.Theme.Light), cstr(m.Theme.System), cstr(m.Theme.Dark)},
 		themeSegment:   C.int(m.Theme.segment()),
+		settingsLabel:  cstr(m.Theme.Settings),
 		accentRGB:      &accentRGB[0],
 		frameMinWidth:  C.double(frameMinWidth()),
 	}

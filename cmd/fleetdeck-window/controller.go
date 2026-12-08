@@ -605,6 +605,8 @@ func (c *controller) capsuleAction(action string) []effect {
 	switch action {
 	case "limits":
 		return c.to("board", map[string]any{"type": action})
+	case "settings":
+		return []effect{openSettings{URL: c.baseURL}}
 	case "limitSources":
 		// "Sources…" in the limits capsule's menu: the settings the limits
 		// come from, the panel's section.

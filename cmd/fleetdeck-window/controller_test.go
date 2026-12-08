@@ -456,6 +456,9 @@ func TestSettingsOpenTheirOwnWindow(t *testing.T) {
 		t.Fatalf("Cmd+, with no frame: %#v, want %#v", got, want)
 	}
 	c := loadedFrame()
+	if got, want := c.capsuleAction("settings"), []effect{openSettings{URL: "http://127.0.0.1:7777/"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the gear by the theme: %#v, want %#v", got, want)
+	}
 	if got, want := c.capsuleAction("limitSources"), []effect{openSettings{URL: "http://127.0.0.1:7777/", Section: "panel"}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("Sources…: %#v, want %#v", got, want)
 	}

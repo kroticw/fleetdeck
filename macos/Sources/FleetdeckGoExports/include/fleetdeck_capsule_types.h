@@ -30,6 +30,7 @@ typedef struct {
   const char *themeLabel;
   const char *themeLabels[3];
   int themeSegment;
+  const char *settingsLabel;
   const double *accentRGB;
   double frameMinWidth;
 } fd_bar;
