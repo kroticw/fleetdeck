@@ -34,6 +34,7 @@ type boardColumnState struct {
 type boardState struct {
 	Hidden      bool               `json:"hidden"`
 	LayerHidden bool               `json:"layerHidden"`
+	DrawnTop    float64            `json:"drawnTop"`
 	Section     string             `json:"section"`
 	Query       string             `json:"query"`
 	Columns     []boardColumnState `json:"columns"`
@@ -82,6 +83,17 @@ func TestTheBoardLayerLiesBetweenThePageAndTheScrim(t *testing.T) {
 	p := surfaceResult.board
 	if p.boardIndex >= p.layerIndex || p.layerIndex >= p.scrimIndex {
 		t.Fatalf("root order: page %d, board layer %d, scrim %d; want rising", p.boardIndex, p.layerIndex, p.scrimIndex)
+	}
+}
+
+// The layer lies under the window's toolbar band, whose safe area SwiftUI
+// would push the board down by: then the island and its tab row start below
+// the page's, and the page's tab row shows through the strip left above them.
+func TestTheBoardIgnoresTheTitleBarsSafeArea(t *testing.T) {
+	for _, step := range []string{"made", "listed", "form"} {
+		if s := boardStep(t, step); s.DrawnTop != 0 {
+			t.Errorf("%s: the board's island begins %v pt down its layer, want 0", step, s.DrawnTop)
+		}
 	}
 }
 

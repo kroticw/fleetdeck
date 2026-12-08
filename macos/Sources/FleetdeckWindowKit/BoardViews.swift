@@ -39,6 +39,12 @@ enum BoardLayout {
 struct FormMaterial {
     let opaque: Bool
     static let controlHeight: CGFloat = 30
+    /// A choice in the urgency's and the executor's capsule (.newcard-seg-option),
+    /// held 3 pt in: the capsule is 32 tall.
+    static let optionHeight: CGFloat = 26
+    static let segmentHeight: CGFloat = optionHeight + 6
+    /// The form's cross: a .btn-icon a step past the scale's largest (.newcard-close).
+    static let closeSize: CGFloat = 40
 
     var panel: NSColor { opaque ? Design.Ink.surfaceRaised : Design.Ink.surfaceOnGlass }
     var field: NSColor { opaque ? Design.Ink.surfaceRaised : Design.Ink.glassControl }
@@ -93,10 +99,11 @@ struct BoardRoot: View {
                     }
                 }
                 if model.form.isOpen {
-                    NewCardPanel(model: model, room: geo.size)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .padding(.top, BoardLayout.headTop + BoardLayout.headHeight + 6)
-                        .padding(.trailing, BoardLayout.headTrailing)
+                    // Centred in the room the panels leave, from the board's inset on.
+                    let room = CGSize(width: geo.size.width - BoardLayout.headLeading, height: geo.size.height)
+                    NewCardPanel(model: model, room: room)
+                        .frame(width: room.width, height: room.height)
+                        .padding(.leading, BoardLayout.headLeading)
                 } else if let note = model.form.note {
                     Button { model.form.dismissNote() } label: {
                         Text(note).font(Design.ui(Design.fsXs)).foregroundStyle(Design.attn).multilineTextAlignment(.trailing)
@@ -112,6 +119,7 @@ struct BoardRoot: View {
                 }
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { model.drawnTop = $0 }
         .environment(\.accent, Accent(preset: model.snapshot?.accent))
         .foregroundStyle(Design.text)
     }
@@ -595,110 +603,140 @@ private struct MoveDialog: View {
 
 // --- the new card form ---------------------------------------------------------------------------
 
-/// The new card form (web/js/newcard.js), dropped from "+ Card": frosted over
-/// the board on glass, solid with none.
+/// The new card form (web/js/newcard.js, .newcard in the window), opened from
+/// "+ Card": centred in the room between the panels, 60% of it each way,
+/// frosted over the board on glass, solid with none. It reads top to bottom
+/// as the web draws it: the heading, the title, the description taking what
+/// height is left, the files, the repository, the urgency and the executor
+/// side by side, then the footnote and the two actions.
 private struct NewCardPanel: View {
     @Bindable var model: BoardModel
     let room: CGSize
-    @FocusState private var titleFocused: Bool
+    @FocusState private var focused: Field?
     @State private var dropping = false
+    @Environment(\.accent) private var accent
+
+    private enum Field { case title, description, repo }
 
     var body: some View {
         let t = model.strings
         let m = FormMaterial(opaque: model.glass == "opaque")
-        let roomWidth = room.width - BoardLayout.headLeading - BoardLayout.headTrailing
-        let width = min(max(380, roomWidth * 0.6), roomWidth - 2 * Design.gapLg)
+        // min(max(20rem, 60%), room less a margin each side), each way.
+        let width = min(max(320, room.width * 0.6), room.width - 2 * Design.gapLg)
+        let height = min(max(288, room.height * 0.6), room.height - 2 * Design.gapLg)
         let shape = RoundedRectangle(cornerRadius: Design.radiusXl)
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(t["new_card_heading"]).font(Design.ui(Design.fsMd, .semibold))
+        VStack(alignment: .leading, spacing: Design.gap) {
+            HStack(spacing: Design.gap) {
+                Text(t["new_card_heading"]).font(Design.ui(Design.fsMd, .bold))
                 Spacer()
-                Button { model.form.close() } label: { Text("×") }
-                    .buttonStyle(RoundIconButtonStyle(foreground: Design.text))
+                Button { model.form.close() } label: { Text("×").font(Design.ui(26)) }
+                    .buttonStyle(RoundIconButtonStyle(size: FormMaterial.closeSize, foreground: Design.text))
                     .help(t["new_card_cancel"])
                     .accessibilityLabel(t["new_card_cancel"])
             }
-            caption(t["new_card_title_caption"])
-            TextField(t["new_card_title"], text: $model.form.title)
-                .focused($titleFocused)
-                .onSubmit { model.submitCard() }
-                .modifier(FieldCapsule(material: m))
-            caption(t["new_card_desc_caption"])
-            ZStack(alignment: .topLeading) {
-                if model.form.description.isEmpty {
-                    Text(t["new_card_desc"]).foregroundStyle(Design.textMuted).padding(.horizontal, 5).allowsHitTesting(false)
-                }
-                TextEditor(text: $model.form.description)
-                    .scrollContentBackground(.hidden)
-                    .font(Design.ui(Design.fsSm))
+            field(t["new_card_title_caption"]) {
+                TextField(t["new_card_title"], text: $model.form.title)
+                    .focused($focused, equals: .title)
+                    .onSubmit { model.submitCard() }
+                    .modifier(FieldCapsule(material: m))
+                    .overlay(ring(.title, Capsule()))
             }
-            .font(Design.ui(Design.fsSm))
-            .padding(EdgeInsets(top: 8, leading: 10, bottom: 8, trailing: 10))
-            .frame(height: 88)
-            .background(RoundedRectangle(cornerRadius: Design.radiusLg).fill(Color(nsColor: m.field)))
-            .overlay(RoundedRectangle(cornerRadius: Design.radiusLg).strokeBorder(m.opaque ? Design.borderStrong : Design.glassControlEdge,
-                                                                                   lineWidth: m.opaque ? 1 : 0.5))
-            caption(t["new_card_zone"])
-            Segments(values: newCardZones, chosen: $model.form.zone, material: m, label: { t["zone_\($0)"] }, dot: { $0 })
-            if model.form.executorOffered {
-                caption(t["new_card_executor"])
-                Segments(values: newCardExecutors, chosen: $model.form.executor, material: m, label: { t["executor_\($0)"] },
-                         dot: { _ in nil })
-            }
-            caption(t["new_card_repo_caption"])
-            HStack(spacing: Design.gap) {
-                HStack(spacing: 2) {
-                    Text("~/").font(Design.mono(Design.fsXs)).foregroundStyle(Design.textMuted)
-                    TextField(t["new_card_repo"], text: $model.form.repo)
-                        .font(Design.mono(Design.fsXs))
-                        .onSubmit { model.submitCard() }
-                    if !model.form.repos.isEmpty {
-                        Menu {
-                            ForEach(model.form.repos, id: \.self) { repo in Button(repo) { model.form.repo = repo } }
-                        } label: { Text("▾") }
-                            .menuStyle(.borderlessButton)
-                            .menuIndicator(.hidden)
-                            .fixedSize()
+            field(t["new_card_desc_caption"]) {
+                let box = RoundedRectangle(cornerRadius: Design.radiusLg)
+                ZStack(alignment: .topLeading) {
+                    if model.form.description.isEmpty {
+                        Text(t["new_card_desc"]).foregroundStyle(Design.textMuted).padding(.horizontal, 5).allowsHitTesting(false)
                     }
+                    TextEditor(text: $model.form.description)
+                        .scrollContentBackground(.hidden)
+                        .font(Design.ui(Design.fsSm))
+                        .focused($focused, equals: .description)
                 }
-                .modifier(FieldCapsule(material: m, plain: false))
-                Button(t["new_card_pick"]) { model.pickRepo(in: NSApplication.shared.keyWindow) }
-                    .buttonStyle(CapsuleButtonStyle(height: Design.button))
-                    .disabled(model.form.picking)
+                .font(Design.ui(Design.fsSm))
+                .padding(EdgeInsets(top: 8, leading: 9, bottom: 8, trailing: 9))
+                .frame(maxHeight: .infinity)
+                .background(box.fill(Color(nsColor: m.field)))
+                .overlay(box.strokeBorder(m.opaque ? Design.borderStrong : Design.glassControlEdge, lineWidth: m.opaque ? 1 : 0.5))
+                .overlay(ring(.description, box))
             }
-            if model.form.showsTrustHint {
-                Text(t["new_card_pick_trust"]).font(Design.ui(Design.fs2xs)).foregroundStyle(Design.textMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            .frame(maxHeight: .infinity)
             HStack(spacing: Design.gap) {
                 Button(t["new_card_attach"]) { model.chooseFiles(in: NSApplication.shared.keyWindow) }
-                    .buttonStyle(CapsuleButtonStyle())
+                    .buttonStyle(CapsuleButtonStyle(height: Design.buttonLg))
                 ForEach(Array(model.form.attachments.enumerated()), id: \.offset) { index, file in
-                    HStack(spacing: 4) {
-                        Text(file.name).font(Design.ui(Design.fs2xs)).lineLimit(1)
+                    HStack(spacing: Design.gapSm) {
+                        Text(file.name).font(Design.ui(Design.fsXs)).lineLimit(1)
                         Button { model.form.detach(at: index) } label: { Text("×") }
                             .buttonStyle(.plain)
+                            .foregroundStyle(Design.textMuted)
                             .help(t["new_card_detach"])
                             .accessibilityLabel("\(t["new_card_detach"]) \(file.name)")
                     }
-                    .padding(.horizontal, 8)
-                    .frame(height: 22)
-                    .background(Capsule().fill(Design.neutralSoft))
+                    .padding(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 4))
+                    .overlay(RoundedRectangle(cornerRadius: Design.radiusSm).strokeBorder(Design.border, lineWidth: 1))
+                }
+            }
+            field(t["new_card_repo_caption"]) {
+                HStack(spacing: Design.gap) {
+                    HStack(spacing: 6) {
+                        Text("~/").font(Design.mono(Design.fsXs)).foregroundStyle(Design.textFaint)
+                        TextField(t["new_card_repo"], text: $model.form.repo)
+                            .font(Design.mono(Design.fsXs))
+                            .focused($focused, equals: .repo)
+                            .onSubmit { model.submitCard() }
+                        if !model.form.repos.isEmpty {
+                            Menu {
+                                ForEach(model.form.repos, id: \.self) { repo in Button(repo) { model.form.repo = repo } }
+                            } label: { Text("▾") }
+                                .menuStyle(.borderlessButton)
+                                .menuIndicator(.hidden)
+                                .fixedSize()
+                        }
+                    }
+                    .modifier(FieldCapsule(material: m))
+                    .overlay(ring(.repo, Capsule()))
+                    Button(t["new_card_pick"]) { model.pickRepo(in: NSApplication.shared.keyWindow) }
+                        .buttonStyle(CapsuleButtonStyle(height: Design.buttonLg))
+                        .disabled(model.form.picking)
+                }
+            }
+            if model.form.showsTrustHint {
+                Text(t["new_card_pick_trust"]).font(Design.ui(Design.fsXs)).foregroundStyle(Design.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            // Side by side, or one under the other where the form is too narrow
+            // (.newcard-choices wraps).
+            let zone = field(t["new_card_zone"]) {
+                Segments(values: newCardZones, chosen: $model.form.zone, material: m, label: { t["zone_\($0)"] }, dot: { $0 })
+            }
+            let executor = field(t["new_card_executor"]) {
+                Segments(values: newCardExecutors, chosen: $model.form.executor, material: m, label: { t["executor_\($0)"] },
+                         dot: { _ in nil })
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 14) {
+                    zone
+                    if model.form.executorOffered { executor }
+                }
+                VStack(alignment: .leading, spacing: Design.gap) {
+                    zone
+                    if model.form.executorOffered { executor }
                 }
             }
             HStack(spacing: Design.gap) {
                 if !model.form.error.isEmpty {
                     Text(model.form.error).font(Design.ui(Design.fsXs)).foregroundStyle(Design.danger).lineLimit(3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Spacer(minLength: Design.gap)
-                Text(t["new_card_footnote"]).font(Design.ui(Design.fs2xs)).foregroundStyle(Design.textMuted).lineLimit(2)
-                Button(t["new_card_cancel"]) { model.form.close() }.buttonStyle(CapsuleButtonStyle(height: Design.button))
+                Text(t["new_card_footnote"]).font(Design.ui(Design.fsXs)).foregroundStyle(Design.textFaint).lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button(t["new_card_cancel"]) { model.form.close() }.buttonStyle(CapsuleButtonStyle(height: Design.buttonLg))
                 Button(t["new_card_create"]) { model.submitCard() }
-                    .buttonStyle(CapsuleButtonStyle(height: Design.button, primary: true))
+                    .buttonStyle(CapsuleButtonStyle(height: Design.buttonLg, primary: true))
             }
         }
         .padding(14)
-        .frame(width: max(width, 320), alignment: .leading)
+        .frame(width: max(width, 0), height: max(height, 0), alignment: .topLeading)
         .background {
             if m.opaque {
                 shape.fill(Color(nsColor: m.panel))
@@ -706,7 +744,8 @@ private struct NewCardPanel: View {
                 shape.fill(.ultraThinMaterial).overlay(shape.fill(Color(nsColor: m.panel)))
             }
         }
-        .overlay(shape.strokeBorder(dropping ? model.accentColor : Design.glassControlEdge, lineWidth: dropping ? 2 : 0.5))
+        .overlay(shape.strokeBorder(dropping ? model.accentColor : (m.opaque ? Design.borderStrong : Design.glassControlEdge),
+                                    lineWidth: dropping ? 2 : (m.opaque ? 1 : 0.5)))
         .shadow(color: islandShadow, radius: 15, y: 10)
         .background(GeometryReader { geo in Color.clear.onAppear { model.formHeight = geo.size.height }
                 .onChange(of: geo.size.height) { _, h in model.formHeight = h } })
@@ -719,11 +758,25 @@ private struct NewCardPanel: View {
             }
             return true
         }
-        .onAppear { titleFocused = true }
+        .onAppear { focused = .title }
     }
 
-    private func caption(_ text: String) -> some View {
-        Text(text).font(Design.ui(Design.fs2xs, .semibold)).foregroundStyle(Design.textMuted)
+    /// A caption over the control it names (.newcard-field, .newcard-caption).
+    private func field(_ caption: String, @ViewBuilder _ control: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(caption.uppercased())
+                .font(Design.ui(Design.fs2xs, .semibold))
+                .tracking(Design.fs2xs * 0.07)
+                .foregroundStyle(Design.textFaint)
+                .fixedSize()
+            control()
+        }
+    }
+
+    /// The keys' ring round a field (:focus-visible): 2 pt of the strong
+    /// accent, 2 pt clear of the field.
+    private func ring(_ field: Field, _ shape: some InsettableShape) -> some View {
+        shape.inset(by: -3).stroke(accent.strong, lineWidth: 2).opacity(focused == field ? 1 : 0).allowsHitTesting(false)
     }
 }
 
@@ -761,15 +814,17 @@ private struct Segments: View {
         HStack(spacing: 2) {
             ForEach(values, id: \.self) { value in
                 Button { chosen = value } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 6) {
                         if let zone = dot(value) {
                             RoundedRectangle(cornerRadius: 2).fill(zoneDot(zone, accent)).frame(width: 6, height: 6)
                         }
-                        Text(label(value)).font(Design.ui(Design.fsXs, value == chosen ? .semibold : .regular)).fixedSize()
+                        Text(label(value)).font(Design.ui(Design.fsSm, value == chosen ? .semibold : .regular)).fixedSize()
+                            .foregroundStyle(value == chosen ? Design.text : Design.textMuted)
                     }
-                    .padding(.horizontal, 10)
-                    .frame(height: FormMaterial.controlHeight - 6)
-                    .background(Capsule().fill(value == chosen ? Design.surfaceRaised : .clear))
+                    .padding(.horizontal, 11)
+                    .frame(height: FormMaterial.optionHeight)
+                    .background(Capsule().fill(value == chosen ? Design.glassControlHover : .clear)
+                        .shadow(color: value == chosen ? Design.shadow : .clear, radius: 1, y: 1))
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)

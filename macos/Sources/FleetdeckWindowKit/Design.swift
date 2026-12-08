@@ -382,7 +382,7 @@ struct Chevron: View {
     }
 }
 
-/// A capsule button of words (.btn with .btn-sm or .btn-md): glass with a rim,
+/// A capsule button of words (.btn with .btn-sm, .btn-md or .btn-lg): glass with a rim,
 /// or the accent when it is the primary or the chosen one (.btn-primary,
 /// aria-pressed).
 struct CapsuleButtonStyle: ButtonStyle {
@@ -406,11 +406,11 @@ struct CapsuleButtonStyle: ButtonStyle {
                 : (hover && enabled ? Design.glassControlHover : Design.glassControl)
             let shape = RoundedRectangle(cornerRadius: height / 2)
             configuration.label
-                .font(Design.ui(Design.fsXs, primary ? .semibold : .regular))
+                .font(Design.ui(height >= Design.buttonLg ? Design.fsSm : Design.fsXs, primary ? .semibold : .regular))
                 .foregroundStyle(primary ? Design.surface : Design.text)
                 .lineLimit(1)
                 .fixedSize()
-                .padding(.horizontal, height > Design.buttonSm ? 12 : Design.gap)
+                .padding(.horizontal, height >= Design.buttonLg ? Design.gapLg : height > Design.buttonSm ? 12 : Design.gap)
                 .frame(minWidth: height)
                 .frame(height: height)
                 .background(shape.fill(fill))

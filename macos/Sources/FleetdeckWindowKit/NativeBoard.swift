@@ -107,6 +107,9 @@ final class BoardModel {
     @ObservationIgnored var reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     /// The form's height as last laid out, for a stand.
     @ObservationIgnored var formHeight: CGFloat = 0
+    /// Where the board's island begins in the window, as SwiftUI laid it out:
+    /// the layer's top, or the page's tab row shows through above it (the tests' state).
+    @ObservationIgnored var drawnTop: CGFloat = 0
 
     init(name: String, glass: String, onStand: Bool, standOpen: String, defaults: UserDefaults = .standard) {
         self.name = name
@@ -614,6 +617,9 @@ final class NativeBoard {
         model = BoardModel(name: name, glass: glass, onStand: onStand, standOpen: standOpen, defaults: defaults)
         host = BoardHost(rootView: BoardRoot(model: model))
         host.sizingOptions = []
+        // The layer's top runs under the toolbar's band, whose safe area would
+        // push the island down past the page's and let its tab row show through.
+        host.safeAreaRegions = []
         host.frame = container.bounds
         host.autoresizingMask = [.width, .height]
         self.container = container
@@ -798,10 +804,11 @@ final class NativeBoard {
                          backdrop: backdrop, contrast: worstContrast(text: text, own: panel, under: [island], opacity: 1, grounds: grounds)),
             StandControl(name: "newCardTitle", height: h, radius: h / 2, fillAlpha: field.a, contrast: on(field, text),
                          placeholderContrast: model.form.title.isEmpty ? on(field, muted) : nil),
-            StandControl(name: "newCardZone", height: h, radius: h / 2, fillAlpha: field.a, contrast: on(field, text)),
-            StandControl(name: "newCardCreate", height: Design.button, radius: Design.button / 2, fillAlpha: accent.a,
+            StandControl(name: "newCardZone", height: FormMaterial.segmentHeight, radius: FormMaterial.segmentHeight / 2,
+                         fillAlpha: field.a, contrast: on(field, text)),
+            StandControl(name: "newCardCreate", height: Design.buttonLg, radius: Design.buttonLg / 2, fillAlpha: accent.a,
                          contrast: on(accent, onAccent)),
-            StandControl(name: "newCardClose", height: Design.buttonSm, radius: Design.buttonSm / 2, fillAlpha: field.a,
+            StandControl(name: "newCardClose", height: FormMaterial.closeSize, radius: FormMaterial.closeSize / 2, fillAlpha: field.a,
                          contrast: on(field, text)),
         ])
     }
@@ -880,6 +887,8 @@ final class NativeBoard {
         }
         var error = ""
         if case .error(let e) = model.view { error = e }
+        // The layer's top in the window from its top, as SwiftUI's global space has it.
+        let hostTop = (host.window?.contentView?.bounds.height ?? 0) - host.convert(host.bounds, to: nil).maxY
         let state: [String: Any] = [
             "hidden": model.hidden, "section": model.section.rawValue, "query": model.query, "columns": columns,
             "error": error, "asking": model.asking.map { $0.title(model.strings) } ?? "",
@@ -888,6 +897,7 @@ final class NativeBoard {
                      "error": model.form.error, "executor": model.form.executor],
             "docs": model.docGroupsShown.map { g in ["card": g.card?.id ?? "", "items": g.items.map(\.path)] as [String: Any] },
             "docsError": model.docsError, "layerHidden": host.isHidden,
+            "drawnTop": Double(model.drawnTop - hostTop),
         ]
         let data = (try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys])) ?? Data()
         return String(decoding: data, as: UTF8.self)
