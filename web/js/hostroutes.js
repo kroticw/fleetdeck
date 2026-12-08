@@ -4,8 +4,8 @@
 // sheets over the board are the window's own, drawn natively: a session's, a
 // card's and a document's. Opening any of them goes to the window, and the
 // page draws no #session-panel, #card-panel, #reader-panel or #review-panel
-// there. The board still opens domains itself. Switching fleet goes through
-// the window too, because it changes the whole window.
+// there. The domain windows and the settings are the window's own too.
+// Switching fleet goes through the window, because it changes the whole window.
 import { callHost } from "./host.js";
 
 export function routesFor(win, host, local) {
@@ -17,8 +17,10 @@ export function routesFor(win, host, local) {
     openDoc: (path) => callHost(win, "fleetdeckOpen", { kind: "doc", path }),
     // The window draws the session sheet.
     openSession: (short) => callHost(win, "fleetdeckOpen", { kind: "session", short }),
-    // A domain's window ("" a new domain), drawn over the whole window by the board.
-    openDomain: (name) => local.openDomain(name),
+    // A domain's window ("" a new domain): the window's native board draws it.
+    openDomain: (name) => callHost(win, "fleetdeckOpen", { kind: "domain", path: name }),
+    // The settings: the window's own Settings window, on a section.
+    openSettings: (section) => callHost(win, "fleetdeckOpen", { kind: "settings", path: section }),
     switchFleet: (name) => callHost(win, "fleetdeckSwitchFleet", name),
     openOrchestrator: () => callHost(win, "fleetdeckOpen", { kind: "orchestrator" }),
   };

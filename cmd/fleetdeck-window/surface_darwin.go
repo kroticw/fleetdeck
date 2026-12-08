@@ -282,6 +282,8 @@ type surfaceProbe struct {
 	card cardProbe
 	// The native board, made and taken down in the frame's board layer.
 	board boardProbe
+	// The native Settings window, a window of its own.
+	settings settingsProbe
 }
 
 func probeSurfacesForTest() surfaceProbe {
@@ -303,6 +305,7 @@ func probeSurfacesForTest() surfaceProbe {
 	out.card = probeNativeCardForTest(f)
 	out.review = probeNativeReviewForTest(f)
 	out.board = probeNativeBoardForTest(f)
+	out.settings = probeNativeSettingsForTest()
 
 	// The sessions panel is at x 1156-1504: its edge is the width strip's.
 	out.clickOnEdgeReachesStrip = C.fd_test_hit_within(f.p, 1156, 491, C.fd_test_strip(f.p, 1)) != 0

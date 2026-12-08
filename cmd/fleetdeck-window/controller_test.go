@@ -334,7 +334,7 @@ func TestTheReviewOpensTheNativeSheetAndADomainTheBoard(t *testing.T) {
 	got = c.open("domain", "VPN", "", "")
 	want = []effect{
 		closeSheet{},
-		sendTo{Surface: "board", Message: map[string]any{"type": "open", "kind": "domain", "path": "VPN"}},
+		sendTo{Surface: nativeBoardSurface, Message: map[string]any{"type": "domain", "name": "VPN"}},
 		focusSurface{Surface: "board"},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -433,16 +433,37 @@ func TestTheSheetsNameIsNoPagesSurface(t *testing.T) {
 	}
 }
 
-// A domain's window is drawn by the board over the whole window, whichever
-// panel asked for it; its name rides in path.
-func TestOpeningADomainFromASideSurfaceGoesToTheBoardAndFocusesIt(t *testing.T) {
-	got := loadedFrame().open("domain", "VPN", "", "")
-	want := []effect{
-		sendTo{Surface: "board", Message: map[string]any{"type": "open", "kind": "domain", "path": "VPN"}},
-		focusSurface{Surface: "board"},
+// A domain's window is drawn by the native board, whichever panel asked for
+// it; its name rides in path, "" for a new domain. The page is not asked.
+func TestOpeningADomainFromASideSurfaceGoesToTheNativeBoardAndFocusesIt(t *testing.T) {
+	for _, name := range []string{"VPN", ""} {
+		got := loadedFrame().open("domain", name, "", "")
+		want := []effect{
+			sendTo{Surface: nativeBoardSurface, Message: map[string]any{"type": "domain", "name": name}},
+			focusSurface{Surface: "board"},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("%q: effects = %#v", name, got)
+		}
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("effects = %#v", got)
+}
+
+// Settings are a window of their own: the app menu's Settings… opens it, with
+// or without a frame up, as does the limits menu's Sources… and a page's ask,
+// on the section named. The page's settings section is never shown.
+func TestSettingsOpenTheirOwnWindow(t *testing.T) {
+	if got, want := started().settings(), []effect{openSettings{URL: "http://127.0.0.1:7777/"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Cmd+, with no frame: %#v, want %#v", got, want)
+	}
+	c := loadedFrame()
+	if got, want := c.capsuleAction("limitSources"), []effect{openSettings{URL: "http://127.0.0.1:7777/", Section: "panel"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Sources…: %#v, want %#v", got, want)
+	}
+	if got, want := c.open("settings", "look", "", ""), []effect{openSettings{URL: "http://127.0.0.1:7777/", Section: "look"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("a page's ask: %#v, want %#v", got, want)
+	}
+	if c.section != sectionBoard || !c.nativeShown() {
+		t.Fatalf("section %q shown %v: the board stays", c.section, c.nativeShown())
 	}
 }
 
@@ -571,7 +592,6 @@ func TestACapsulePressBecomesAMessageToTheBoard(t *testing.T) {
 	c := loadedFrame()
 	cases := map[string]map[string]any{
 		"limits":       {"type": "limits"},
-		"limitSources": {"type": "limitSources"},
 		"theme:light":  {"type": "setTheme", "choice": "light"},
 		"theme:system": {"type": "setTheme", "choice": ""},
 		"theme:dark":   {"type": "setTheme", "choice": "dark"},

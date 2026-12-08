@@ -39,6 +39,9 @@ type natives interface {
 	// sheet of any kind replaces the last.
 	openCardSheet(kind, path, doc, url, theme string, gen int)
 	closeSheet()
+	// openSettings opens the native Settings window reading the panel at url,
+	// or brings it to the front, on section ("" where it was).
+	openSettings(url, section string)
 }
 
 // runEffects carries effects out in the order the controller gave them.
@@ -89,6 +92,8 @@ func runEffects(n natives, effects []effect) {
 			n.openCardSheet(e.Kind, e.Path, e.Doc, e.URL, e.Theme, e.Gen)
 		case closeSheet:
 			n.closeSheet()
+		case openSettings:
+			n.openSettings(e.URL, e.Section)
 		}
 	}
 }

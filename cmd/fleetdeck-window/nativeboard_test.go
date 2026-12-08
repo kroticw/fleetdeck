@@ -11,8 +11,8 @@ import (
 
 // The native board lies over the board's page and in its place: it is made
 // with the side surfaces, the band is its word while it is shown, and the
-// page's while the page shows its settings or a window of its own; a tab
-// pressed in either row is followed by the other.
+// page's while the page shows a window of its own; a tab pressed in either
+// row is followed by the other.
 
 func section(id string) map[string]any { return map[string]any{"type": "section", "id": id} }
 
@@ -25,15 +25,10 @@ func TestTheBandIsTheNativeBoardsWhileItIsShownAndThePagesOtherwise(t *testing.T
 	if got := c.nativeTopBand(52); !reflect.DeepEqual(got, []effect{setDragBand{Height: 52}}) {
 		t.Fatalf("the native board's word: %#v", got)
 	}
-	// Settings is the page's: the native board steps aside, and the page says the band.
-	want := []effect{sendTo{Surface: "board", Message: section("settings")}, setDragBand{Height: 30}}
-	if got := c.sectionChosen(true, "settings"); !reflect.DeepEqual(got, want) {
-		t.Fatalf("settings from the native row: %#v, want %#v", got, want)
-	}
-	// The page's own row takes it back.
-	want = []effect{sendTo{Surface: nativeBoardSurface, Message: section("board")}, setDragBand{Height: 52}}
-	if got := c.sectionChosen(false, "board"); !reflect.DeepEqual(got, want) {
-		t.Fatalf("the board from the page's row: %#v, want %#v", got, want)
+	// Docs from the page's row: the native board follows, and keeps the band.
+	want := []effect{sendTo{Surface: nativeBoardSurface, Message: section("docs")}, setDragBand{Height: 52}}
+	if got := c.sectionChosen(false, "docs"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("docs from the page's row: %#v, want %#v", got, want)
 	}
 	// A window of the page's own over the board: the native board steps aside for it.
 	want = []effect{sendTo{Surface: nativeBoardSurface, Message: map[string]any{"type": "pageOver", "over": true}}, setDragBand{Height: 30}}
@@ -58,8 +53,11 @@ func TestASectionIsTakenOnceAndOnlyWithTheFrameUp(t *testing.T) {
 	if got := c.sectionChosen(true, "board"); got != nil {
 		t.Fatalf("the board shown already: %#v, want nothing", got)
 	}
-	if got := c.sectionChosen(false, "wizard"); got != nil {
-		t.Fatalf("a section that is none: %#v, want nothing", got)
+	// Settings are a window of their own, no section the page is sent to.
+	for _, id := range []string{"wizard", "settings"} {
+		if got := c.sectionChosen(true, id); got != nil {
+			t.Fatalf("%s, a section that is none: %#v, want nothing", id, got)
+		}
 	}
 	want := []effect{sendTo{Surface: "board", Message: section("docs")}, setDragBand{Height: 0}}
 	if got := c.sectionChosen(true, "docs"); !reflect.DeepEqual(got, want) {
@@ -75,7 +73,7 @@ func TestASectionIsTakenOnceAndOnlyWithTheFrameUp(t *testing.T) {
 // page's over it.
 func TestANewFrameShowsTheNativeBoardAgain(t *testing.T) {
 	c := loadedFrame()
-	c.sectionChosen(true, "settings")
+	c.sectionChosen(true, "docs")
 	c.pageOverChanged(true)
 	c.layout(1, "panel", "other")
 	if c.section != sectionBoard || c.pageOver || !c.nativeShown() {

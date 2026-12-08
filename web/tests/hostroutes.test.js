@@ -46,6 +46,27 @@ test("in the window the board opens cards and documents in the window's sheets",
   ]);
 });
 
+// The domain windows and the settings are the window's own: the board page
+// hands them over and draws neither.
+test("in the window the board hands domains and settings to the window", () => {
+  const { calls, win, local, host } = harness("board");
+  const routes = routesFor(win, host, local);
+  routes.openDomain("VPN");
+  routes.openDomain("");
+  routes.openSettings("panel");
+  assert.deepEqual(calls, [
+    ["window open", { kind: "domain", path: "VPN" }],
+    ["window open", { kind: "domain", path: "" }],
+    ["window open", { kind: "settings", path: "panel" }],
+  ]);
+});
+
+test("in a browser tab the domain windows stay in the page", () => {
+  const { calls, win, local } = harness(null);
+  routesFor(win, null, local).openDomain("VPN");
+  assert.deepEqual(calls, [["page domain", "VPN"]]);
+});
+
 test("in a browser tab cards and documents stay in the page", () => {
   const { calls, win, local } = harness(null);
   const routes = routesFor(win, null, local);

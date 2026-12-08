@@ -49,6 +49,7 @@ func probeBoardSnapshot() string {
 		cards = append(cards, fmt.Sprintf(`{"path":"/b/done/T-%d.md","id":"T-%d","title":"Finished task %d","stage":"done","zone":"planned","progress":100}`, 100+i, 100+i, i))
 	}
 	return `{"language":"en","codexEnabled":true,"canStartWork":true,` +
+		`"domains":[{"name":"VPN","dir":"vpn","repos":["vpn/a"]},{"name":"Home","repos":["home/x"]}],` +
 		`"sessions":[{"short":"ab12cd34","name":"board","waiting":"no"},{"short":"cd34ef56","name":"moves","waiting":"yes"},{"short":"0ff0ff00","name":"paused","waiting":"no"}],` +
 		`"orphanCards":["/b/blocked/T-4.md"],"stoppedCards":["/b/active/T-6.md"],"cards":[` + strings.Join(cards, ",") + `]}`
 }
@@ -136,8 +137,21 @@ func probeNativeBoardForTest(f *frame) boardProbe {
 	run(b, "stand")
 	out.states["docs"] = run(b, "choose:docs")
 	out.states["docs listed"] = run(b, "docs:"+probeBoardDocs)
-	out.states["settings"] = run(b, "choose:settings")
+	// Settings are no tab: a section that is none is not taken.
+	out.states["settings"] = run(b, "section:settings")
 	out.states["board again"] = run(b, "section:board")
+	// The domain windows, as the sessions list opens them.
+	out.states["domain new"] = run(b, "domain:")
+	out.states["domain found"] = run(b, "domainFound:src/vpn:vpn/a,vpn/b")
+	// No panel behind the address: the create is refused, and says why.
+	run(b, "domainCreate")
+	C.fd_test_turn_run_loop(0.5)
+	out.states["domain refused"] = run(b, "")
+	out.states["domain repos"] = run(b, "domain:VPN")
+	out.states["domain offered"] = run(b, "domainInDir:vpn/a,vpn/b")
+	out.states["domain confirm"] = run(b, "domainDelete")
+	out.states["domain esc"] = run(b, "key:esc")
+	out.states["domain gone"] = run(b, "domain:Nobody")
 	out.states["page over"] = run(b, "pageOver:true")
 	out.states["page gone"] = run(b, "pageOver:false")
 	out.states["error"] = run(b, `snapshot:{"boardError":"the board's directory is gone"}`)

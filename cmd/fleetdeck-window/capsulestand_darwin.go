@@ -82,6 +82,7 @@ func (n *standNatives) showToolbar(bool)       {}
 
 func (n *standNatives) openSheet(string, string, string, int) {}
 func (n *standNatives) closeSheet()                           {}
+func (n *standNatives) openSettings(string, string)           {}
 func (n *standNatives) openCardSheet(string, string, string, string, string, int) {
 }
 

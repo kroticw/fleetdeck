@@ -114,6 +114,9 @@ struct BoardRoot: View {
                     .padding(.top, BoardLayout.headTop + BoardLayout.headHeight + 4)
                     .padding(.trailing, BoardLayout.headTrailing)
                 }
+                if model.domainOpen {
+                    DomainDialog(model: model)
+                }
                 if model.asking != nil || model.told != nil {
                     MoveDialog(model: model)
                 }

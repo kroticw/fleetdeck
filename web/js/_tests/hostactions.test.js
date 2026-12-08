@@ -51,8 +51,14 @@ test("the board opens what the window asks it to open", () => {
   send({ type: "open", kind: "card", path: "cards/T-1.md" });
   send({ type: "open", kind: "doc", path: "/docs/r.md" });
   send({ type: "open", kind: "session", short: "abc12345" });
+  assert.deepEqual(calls, [["openCard", "cards/T-1.md"], ["openDoc", "/docs/r.md"], ["openSession", "abc12345"]]);
+});
+
+// The domain windows are the native board's in the window: the page opens none.
+test("the board opens no domain window for the window", () => {
+  const { send, calls } = setup("board");
   send({ type: "open", kind: "domain", path: "VPN" });
-  assert.deepEqual(calls, [["openCard", "cards/T-1.md"], ["openDoc", "/docs/r.md"], ["openSession", "abc12345"], ["openDomain", "VPN"]]);
+  assert.deepEqual(calls, []);
 });
 
 // The review is the window's own sheet now: the board opens none for it.
@@ -93,12 +99,12 @@ test("the board opens the limits menu where the capsule is", () => {
   assert.deepEqual(calls, [["toggleLimits", { left: 221.5, top: 42 }], ["toggleLimits", undefined]]);
 });
 
-// "Sources…" in the bar's system menu of limits opens the settings they come
-// from, on the board.
-test("the board opens the limits' sources the bar's menu asks for", () => {
+// "Sources…" in the bar's system menu of limits opens the window's own
+// Settings: the page is not asked for its settings section.
+test("the board opens no settings for the bar's menu", () => {
   const { send, calls } = setup("board");
   send({ type: "limitSources" });
-  assert.deepEqual(calls, [["openLimitSources"]]);
+  assert.deepEqual(calls, []);
 });
 
 // The bar's theme segments: the board saves the choice, "" for the system's.
@@ -138,10 +144,10 @@ test("the board takes no word about a dock's terminal", () => {
   assert.deepEqual(calls, []);
 });
 
-// The native board's tab row chose a section: Settings is the page's.
+// The native board's tab row chose a section: the page under it follows.
 test("the board shows the section the native board's tab row chose", () => {
   const { send, calls } = setup("board");
-  send({ type: "section", id: "settings" });
+  send({ type: "section", id: "docs" });
   send({ type: "section" });
-  assert.deepEqual(calls, [["showSection", "settings"]]);
+  assert.deepEqual(calls, [["showSection", "docs"]]);
 });

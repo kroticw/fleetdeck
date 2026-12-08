@@ -227,7 +227,8 @@ function openSession(short) {
 // fleetdeck window a side surface hands opening to the board through the window,
 // and every surface switches fleet and folds its panel through it.
 // The domain windows (web/js/domains.js) are drawn by the page that holds the
-// board, over the whole window, whichever column asked for them.
+// board, over the whole tab, whichever column asked for them; in the window
+// they are the native board's (routesFor).
 let domainDialogs = null;
 const openDomain = (name) => {
   domainDialogs ??= mountDomainDialogs(get);
@@ -357,14 +358,19 @@ if (regions.has("center")) {
       root: document.getElementById("docs"),
       onFirstShow: () => renderDocs(document.getElementById("docs"), { onOpenCard: cardPanel.open }),
     },
-    {
-      id: "settings",
-      label: t("tab_settings"),
-      root: document.getElementById("settings"),
-      onFirstShow: () => {
-        settingsView = renderSettings(document.getElementById("settings"), { onSaved: followSettings });
-      },
-    },
+    // Under the native board the settings are the window's own Settings window.
+    ...(duties.sections
+      ? []
+      : [
+          {
+            id: "settings",
+            label: t("tab_settings"),
+            root: document.getElementById("settings"),
+            onFirstShow: () => {
+              settingsView = renderSettings(document.getElementById("settings"), { onSaved: followSettings });
+            },
+          },
+        ]),
     ],
     // The native board follows the tabs pressed here, shown with the settings.
     { onShow: duties.sections ? (id) => callHost(window, "fleetdeckSection", id) : undefined },
@@ -480,11 +486,14 @@ if (host) {
   if (duties.pageOver) watchPageOver(window, (over) => callHost(window, "fleetdeckPageOver", over));
   // The window's limits capsule opens this menu: the header's table, under
   // the capsule row, kept current with each snapshot while it is open.
-  // Its Sources button: the settings' panel section, where the limits are switched on.
-  const openLimitSources = () => {
-    sections?.show("settings");
-    settingsView?.showSection("panel");
-  };
+  // Its Sources button: the settings' panel section, where the limits are
+  // switched on -- the window's own Settings window under the native board.
+  const openLimitSources = duties.sections
+    ? () => routes.openSettings("panel")
+    : () => {
+        sections?.show("settings");
+        settingsView?.showSection("panel");
+      };
   const limitsPopover = host.surface === "board" ? createLimitsPopover(document, get, undefined, openLimitSources) : null;
   if (limitsPopover) subscribe(() => limitsPopover.refresh());
   wireHostActions(window, host, {
@@ -495,10 +504,7 @@ if (host) {
       reader.open(path);
     },
     openSession: showSession,
-    openDomain,
     toggleLimits: (at) => limitsPopover?.toggle(at),
-    // "Sources…" in the bar's limits menu: the settings the limits come from.
-    openLimitSources,
     // The bar's theme segments: applied at once, as the settings section's
     // answer is, and saved as ui.theme ("" the system's).
     setTheme: (choice) => {

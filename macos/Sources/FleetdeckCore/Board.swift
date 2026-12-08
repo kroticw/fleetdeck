@@ -373,9 +373,10 @@ public struct BoardState: Sendable {
 // --- the tab row --------------------------------------------------------------------
 
 /// The centre column's sections (web/js/sections.js), in the tab row's order;
-/// the first is the one showing at startup.
+/// the first is the one showing at startup. The settings are a window of
+/// their own in the app (Settings.swift).
 public enum BoardSection: String, CaseIterable, Sendable {
-    case board, docs, settings
+    case board, docs
 
     public var labelKey: String { "tab_\(rawValue)" }
 }

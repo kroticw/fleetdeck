@@ -76,6 +76,9 @@ type (
 	// closeSheet is whichever native sheet is open taken down: the session's,
 	// the card's, the reader or the review.
 	closeSheet struct{}
+	// openSettings is the native Settings window opened, or brought to the
+	// front, reading the panel at URL, on Section ("" where it was).
+	openSettings struct{ URL, Section string }
 )
 
 // sheetSurface is the native session sheet's kind among the surfaces: it is
@@ -94,16 +97,15 @@ const (
 
 // nativeBoardSurface is the native board among the surfaces: made with the
 // side surfaces and taken down with them, in the board's room between the
-// panels, with no page of its own to watch. The board's page still loads
-// under it, and keeps the settings section and the domain windows.
+// panels, with no page of its own to watch. It draws the domain windows too.
+// The board's page still loads under it.
 const nativeBoardSurface = "nativeboard"
 
-// The centre's sections (web/js/sections.js): the board and the documents
-// are the native board's, settings the page's.
+// The centre's sections (web/js/sections.js), both the native board's.
+// Settings are a window of their own (openSettings).
 const (
-	sectionBoard    = "board"
-	sectionDocs     = "docs"
-	sectionSettings = "settings"
+	sectionBoard = "board"
+	sectionDocs  = "docs"
 )
 
 // nativeSheets is every kind that lies in the sheet's place over the board.
@@ -151,8 +153,8 @@ type controller struct {
 	pageBand, nativeBand float64
 	// section is the centre's section shown, sectionBoard until a tab says
 	// otherwise; pageOver says the page shows a window of its own over the
-	// board (a domain's, the limits'). The native board is shown while the
-	// section is its own and the page shows nothing over it (nativeShown).
+	// board (the limits'). The native board is shown while the page shows
+	// nothing over it (nativeShown).
 	section  string
 	pageOver bool
 	// rowMin is the capsule row's narrowest form as last drawn (capsuleRow),
@@ -371,8 +373,10 @@ func (c *controller) follow(surface string, v loadVerdict, waited time.Duration)
 // of doc, a link name or a document's path, when given), a document in the
 // native reader, a card's review in the native review sheet (its way back
 // opening the card on the tab of doc): one sheet at a time, each replacing
-// the last. A domain opens in the board, the sheet over it going first. The
-// orchestrator's pinned session is its own panel: its callers send it there.
+// the last. A domain's window ("" a new domain) opens in the native board,
+// the sheet over it going first. Settings open in their own window, on the
+// section path names. The orchestrator's pinned session is its own panel: its
+// callers send it there.
 func (c *controller) open(kind, path, short, doc string) []effect {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -395,9 +399,10 @@ func (c *controller) open(kind, path, short, doc string) []effect {
 		c.sheetGen++
 		return []effect{openCardSheet{Kind: paper, Path: path, Doc: doc, URL: c.pageURL(c.fleet), Theme: c.themeChoice, Gen: c.sheetGen}}
 	case "domain":
-		message := map[string]any{"type": "open", "kind": kind, "path": path}
-		out := append(c.sheetGone(), c.to("board", message)...)
+		out := append(c.sheetGone(), c.toNative(map[string]any{"type": "domain", "name": path})...)
 		return append(out, focusSurface{Surface: "board"})
+	case "settings":
+		return []effect{openSettings{URL: c.baseURL, Section: path}}
 	case "session":
 		if short == "" {
 			return nil
@@ -598,10 +603,12 @@ func (c *controller) capsuleAction(action string) []effect {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	switch action {
-	case "limits", "limitSources":
-		// limitSources: "Sources…" in the limits capsule's menu, the settings
-		// the limits come from.
+	case "limits":
 		return c.to("board", map[string]any{"type": action})
+	case "limitSources":
+		// "Sources…" in the limits capsule's menu: the settings the limits
+		// come from, the panel's section.
+		return []effect{openSettings{URL: c.baseURL, Section: "panel"}}
 	case "update":
 		// The orchestrator's page asks about text unsent in its terminal before
 		// an update starts, and shows the update's progress over it.
@@ -691,10 +698,19 @@ func (c *controller) nativeTopBand(height float64) []effect {
 	return []effect{c.dragBand()}
 }
 
-// nativeShown is whether the native board is on screen: the frame up, one of
-// its sections chosen, and nothing of the page's over it. The caller holds c.mu.
+// nativeShown is whether the native board is on screen: the frame up, and
+// nothing of the page's over it. The caller holds c.mu.
 func (c *controller) nativeShown() bool {
-	return c.framed && c.section != sectionSettings && !c.pageOver
+	return c.framed && !c.pageOver
+}
+
+// settings is the app menu's Settings… (Cmd+,): the native Settings window,
+// opened or brought to the front where it was. The panel's settings are no
+// fleet's, so it opens with the frame down too.
+func (c *controller) settings() []effect {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return []effect{openSettings{URL: c.baseURL}}
 }
 
 // toNative is a message for the native board, while the frame is up. The
@@ -707,12 +723,11 @@ func (c *controller) toNative(message map[string]any) []effect {
 }
 
 // sectionChosen is a tab pressed: in the native board's tab row (native) or in
-// the page's own, which shows while its settings are up. The other is told,
-// and the band is the one shown's.
+// the page's own under it. The other is told, and the band is the one shown's.
 func (c *controller) sectionChosen(native bool, id string) []effect {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.framed || (id != sectionBoard && id != sectionDocs && id != sectionSettings) || id == c.section {
+	if !c.framed || (id != sectionBoard && id != sectionDocs) || id == c.section {
 		return nil
 	}
 	c.section = id

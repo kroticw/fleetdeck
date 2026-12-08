@@ -24,6 +24,9 @@ type glassWindow struct {
 	surfaces map[string]*surface
 	framed   bool
 	model    json.RawMessage
+	// settings is the native Settings window, made on its first opening and
+	// kept for the app's life: no frame or fleet is its.
+	settings *nativeSettings
 
 	// askBoard asks for the board's page again, the way the page's own reload
 	// does; putUp puts a page of the window's own in the board, the way the
@@ -189,6 +192,7 @@ func newGlassWindow(w WebView, panelURL string, askBoard func(), putUp func(page
 	setCapsuleEvents(func(action string) { g.run(g.ctl.capsuleAction(action)) })
 	setWindowEvents(g.windowChanged)
 	setMenuReload(func() { g.run(g.ctl.reload()) })
+	setMenuSettings(func() { g.run(g.ctl.settings()) })
 	setResizeEvents(g.resize)
 	observeWindow(w.Window())
 	return g
@@ -502,6 +506,16 @@ func (g *glassWindow) closeSheet() {
 	g.dropSheets()
 	g.frame.showSheet(false)
 	g.reportFrame()
+}
+
+// openSettings opens the native Settings window on the panel at url, made
+// the first time, and brings it to the front on section.
+func (g *glassWindow) openSettings(url, section string) {
+	if g.settings == nil {
+		g.settings = newNativeSettings()
+	}
+	g.settings.load(url)
+	g.settings.show(section)
 }
 
 func (g *glassWindow) send(surface string, msg map[string]any) {

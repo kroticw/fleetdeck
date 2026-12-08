@@ -489,6 +489,7 @@ private func at(_ seconds: TimeInterval) -> Date { Date(timeIntervalSince1970: s
     }
 
     @Test func oneTabPerSectionLabelled() {
-        #expect(BoardSection.allCases.map { english[$0.labelKey] } == ["Board", "Docs", "Settings"])
+        // Settings are the app's own window (Settings…, Cmd+,), not a tab.
+        #expect(BoardSection.allCases.map { english[$0.labelKey] } == ["Board", "Docs"])
     }
 }

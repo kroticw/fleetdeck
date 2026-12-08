@@ -15,9 +15,10 @@ export function readHost(win) {
   if (!host || host.version !== HOST_VERSION) return null;
   if (!SURFACES.has(host.surface) || !GLASSES.has(host.glass)) return null;
   // nativeBoard: the window draws the board natively over this page
-  // (macos/Sources/FleetdeckWindowKit/NativeBoard.swift). The page still loads
-  // under it for its settings and the domain windows, and leaves the bar's
-  // capsules and the board's stand reports to the native board.
+  // (macos/Sources/FleetdeckWindowKit/NativeBoard.swift), with the domain
+  // windows, and has a Settings window of its own. The page still loads under
+  // it for the layout report, the theme and the limits menu, and leaves the
+  // bar's capsules and the board's stand reports to the native board.
   const native = host.nativeBoard === true ? { nativeBoard: true } : {};
   // stand only when the window says so: a CI stand (cmd/fleetdeck-window,
   // hostOnStand), never a person's window.
@@ -37,7 +38,8 @@ export function readHost(win) {
 // no window, it tells nothing. The page keeps the layout report and the theme:
 // the frame, the native board with it, comes up on the page's word that its
 // document is the panel's board, and the page is where the theme is applied
-// and saved (its settings, the bar's theme segments).
+// and saved (the bar's theme segments; the snapshot the window's Settings
+// write changes).
 export function pageDuties(host) {
   const board = host?.surface === "board";
   const native = board && host.nativeBoard === true;
@@ -52,15 +54,15 @@ export function pageDuties(host) {
     // A stand's new card form is the native board's to open.
     standNewCard: board && !native && (host.open ?? []).includes("newcard"),
     // The tab pressed here and a window of the page's own over the board,
-    // which the native board follows.
+    // which the native board follows; and no settings tab: the window's own.
     sections: native,
     pageOver: native,
   };
 }
 
 // pageOverOpen is whether the page shows a window of its own over the board:
-// a dialog (web/js/dialog.js, the domain windows) or the limits menu. The
-// native board steps aside for it, or it would be drawn over it.
+// a dialog (web/js/dialog.js) or the limits menu. The native board steps
+// aside for it, or it would be drawn over it.
 export function pageOverOpen(doc) {
   return Boolean(doc?.querySelector?.(".dialog-scrim:not([hidden]), .limits-popover:not([hidden])"));
 }

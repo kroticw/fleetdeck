@@ -14,6 +14,7 @@ private final class MenuTarget: NSObject {
 
     @objc func fleetdeckReloadAll(_ sender: Any?) { fleetdeckMenuReload() }
     @objc func fleetdeckCheckForUpdates(_ sender: Any?) { fleetdeckMenuCheckForUpdates() }
+    @objc func fleetdeckSettings(_ sender: Any?) { fleetdeckMenuSettings() }
 }
 
 @_cdecl("fleetdeck_install_menu")
@@ -28,6 +29,11 @@ public func installMenu(_ appName: UnsafePointer<CChar>) {
                                action: #selector(MenuTarget.fleetdeckCheckForUpdates(_:)), keyEquivalent: "")
         check.target = MenuTarget.shared
         appMenu.addItem(check)
+        appMenu.addItem(.separator())
+        // The panel's settings, in a window of their own (NativeSettings.swift).
+        let settings = NSMenuItem(title: "Settings…", action: #selector(MenuTarget.fleetdeckSettings(_:)), keyEquivalent: ",")
+        settings.target = MenuTarget.shared
+        appMenu.addItem(settings)
         appMenu.addItem(.separator())
         appMenu.addItem(NSMenuItem(title: "Quit \(name)",
                                    action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))

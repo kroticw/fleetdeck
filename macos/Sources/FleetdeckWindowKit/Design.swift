@@ -388,15 +388,18 @@ struct Chevron: View {
 struct CapsuleButtonStyle: ButtonStyle {
     var height: CGFloat = Design.buttonSm
     var primary = false
+    /// Words in --danger (.domain-delete).
+    var danger = false
 
     func makeBody(configuration: Configuration) -> some View {
-        CapsuleLabel(configuration: configuration, height: height, primary: primary)
+        CapsuleLabel(configuration: configuration, height: height, primary: primary, danger: danger)
     }
 
     private struct CapsuleLabel: View {
         let configuration: Configuration
         let height: CGFloat
         let primary: Bool
+        let danger: Bool
         @Environment(\.isEnabled) private var enabled
         @Environment(\.accent) private var accent
         @State private var hover = false
@@ -407,7 +410,7 @@ struct CapsuleButtonStyle: ButtonStyle {
             let shape = RoundedRectangle(cornerRadius: height / 2)
             configuration.label
                 .font(Design.ui(height >= Design.buttonLg ? Design.fsSm : Design.fsXs, primary ? .semibold : .regular))
-                .foregroundStyle(primary ? Design.surface : Design.text)
+                .foregroundStyle(primary ? Design.surface : danger ? Design.danger : Design.text)
                 .lineLimit(1)
                 .fixedSize()
                 .padding(.horizontal, height >= Design.buttonLg ? Design.gapLg : height > Design.buttonSm ? 12 : Design.gap)

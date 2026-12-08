@@ -8,7 +8,9 @@
 import { onHostMessage } from "./host.js";
 
 const ACCEPTS = {
-  board: new Set(["open", "limits", "limitSources", "setTheme", "insets", "glass", "section"]),
+  // The window draws its Settings and the domain windows natively: neither
+  // "limitSources" nor a domain's "open" comes to the page any more.
+  board: new Set(["open", "limits", "setTheme", "insets", "glass", "section"]),
 };
 
 // The theme the window's bar may set: ui.theme's own values, "" the system's.
@@ -23,13 +25,9 @@ export function wireHostActions(win, host, targets) {
         if (message.kind === "card") targets.openCard(message.path);
         else if (message.kind === "doc") targets.openDoc(message.path);
         else if (message.kind === "session") targets.openSession(message.short);
-        else if (message.kind === "domain") targets.openDomain(message.path ?? "");
         return;
       case "limits":
         targets.toggleLimits?.(Number.isFinite(message.left) ? { left: message.left, top: message.top } : undefined);
-        return;
-      case "limitSources":
-        targets.openLimitSources();
         return;
       case "setTheme":
         if (THEMES.has(message.choice)) targets.setTheme(message.choice);
@@ -44,8 +42,7 @@ export function wireHostActions(win, host, targets) {
         targets.setGlass(message.glass);
         return;
       case "section":
-        // The native board's tab row chose a section: Settings is the page's,
-        // the board and the documents its own drawn over the page.
+        // The native board's tab row chose a section, drawn over the page.
         if (typeof message.id === "string") targets.showSection?.(message.id);
         return;
     }

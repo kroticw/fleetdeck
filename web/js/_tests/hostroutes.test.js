@@ -28,7 +28,8 @@ test("the board switches fleet, focuses the orchestrator and opens cards through
   routes.openCard("a.md");
   routes.switchFleet("home");
   routes.openOrchestrator();
+  // The domain windows are the window's native board's too.
   routes.openDomain("VPN");
-  assert.deepEqual(calls, [["openDomain", "VPN"]]);
-  assert.deepEqual(sent, [{ kind: "card", path: "a.md" }, "home", { kind: "orchestrator" }]);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(sent, [{ kind: "card", path: "a.md" }, "home", { kind: "orchestrator" }, { kind: "domain", path: "VPN" }]);
 });
