@@ -30,6 +30,8 @@ type boardProbe struct {
 	// scrollTops is the done column's scroll after the stand's probe asked
 	// for it and after each of the snapshots that followed.
 	scrollTops []string
+	// standOpens is what a stand's board asked the window to open, as JSON.
+	standOpens []string
 	leftBy     map[string]int
 	left       int
 }
@@ -138,8 +140,8 @@ func probeNativeBoardForTest(f *frame) boardProbe {
 	out.states["docs"] = run(b, "choose:docs")
 	out.states["docs listed"] = run(b, "docs:"+probeBoardDocs)
 	// Settings are no tab: a section that is none is not taken.
-	out.states["settings"] = run(b, "section:settings")
-	out.states["board again"] = run(b, "section:board")
+	out.states["settings"] = run(b, "choose:settings")
+	out.states["board again"] = run(b, "choose:board")
 	// The domain windows, as the sessions list opens them.
 	out.states["domain new"] = run(b, "domain:")
 	out.states["domain found"] = run(b, "domainFound:src/vpn:vpn/a,vpn/b")
@@ -152,10 +154,24 @@ func probeNativeBoardForTest(f *frame) boardProbe {
 	out.states["domain confirm"] = run(b, "domainDelete")
 	out.states["domain esc"] = run(b, "key:esc")
 	out.states["domain gone"] = run(b, "domain:Nobody")
-	out.states["page over"] = run(b, "pageOver:true")
-	out.states["page gone"] = run(b, "pageOver:false")
 	out.states["error"] = run(b, `snapshot:{"boardError":"the board's directory is gone"}`)
 	b.close()
+
+	// A stand that asked for a session and a card's document open: the board
+	// asks the window for them once a snapshot names them, and once only.
+	mark := len(out.calls)
+	s := newNativeBoard(f.boardLayer(), 2, glassModeGlass, true, "session,carddoc-bottom")
+	s.load(page)
+	run(s, "isolate")
+	standSnap := strings.Replace(snap, `{"language":"en",`, `{"language":"en","orchestratorSession":"ab12cd34",`, 1)
+	run(s, "snapshot:"+standSnap)
+	run(s, "snapshot:"+standSnap)
+	s.close()
+	for _, call := range out.calls[mark:] {
+		if strings.HasPrefix(call, "fleetdeckOpen ") {
+			out.standOpens = append(out.standOpens, strings.TrimPrefix(call, "fleetdeckOpen "))
+		}
+	}
 
 	for round := 0; round < 20; round++ {
 		p := newNativeBoard(f.boardLayer(), round, glassModeOpaque, round%2 == 0, "newcard")

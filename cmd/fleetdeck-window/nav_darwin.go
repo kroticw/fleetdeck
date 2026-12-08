@@ -85,6 +85,27 @@ func fleetdeckNavigationEvent(kind C.int, id C.uintptr_t, href *C.char, code C.l
 	}
 }
 
+// boardNavigationPolicy says, for a navigation the board's web view is about
+// to make in its main frame, whether the window takes it instead (boardopen.go,
+// boardOpener.takes); nil takes none.
+var boardNavigationPolicy func(href string) bool
+
+//export fleetdeckBoardNavigation
+func fleetdeckBoardNavigation(href *C.char) C.int {
+	if boardNavigationPolicy != nil && boardNavigationPolicy(C.GoString(href)) {
+		return 1
+	}
+	return 0
+}
+
+// setBoardNavigationPolicy has f decide, on the UI thread, which of the
+// board's own navigations the window cancels and makes itself. Set by the same
+// delegate as observeBoardNavigation, so a board that is no WKWebView is asked
+// nothing.
+func setBoardNavigationPolicy(f func(href string) bool) {
+	boardNavigationPolicy = f
+}
+
 // observeBoardNavigation has f told of every navigation event of the board.
 // The delegate itself is set when the frame goes in (installFrame,
 // frame.boardObserved), on the board's web view: the one place that knows it.

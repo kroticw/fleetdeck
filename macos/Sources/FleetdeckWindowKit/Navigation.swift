@@ -30,6 +30,17 @@ class NavigationReporter: NSObject, WKNavigationDelegate {
         }
     }
 
+    /// A navigation of the main frame the window takes instead -- a fleet's
+    /// board, which the window draws natively rather than load its page
+    /// (boardopen.go) -- is cancelled here; every other is let through.
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+        let href = navigationAction.request.url?.absoluteString ?? ""
+        let takes = navigationAction.targetFrame?.isMainFrame == true
+            && href.withCString { fleetdeckBoardNavigation(UnsafeMutablePointer(mutating: $0)) } != 0
+        decisionHandler(takes ? .cancel : .allow)
+    }
+
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         report(.started, webView, navigation, nil)
     }

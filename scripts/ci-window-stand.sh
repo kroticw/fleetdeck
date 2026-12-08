@@ -14,11 +14,12 @@
 #
 #   <expect>  page   (the default) the panel's page says "panel"
 #             frame  the glass frame comes up too: the stand configures a fleet, the
-#                    window opens that fleet's page, and the orchestrator's and the
-#                    sessions' surfaces say "panel" as well (surfacePageSays in
-#                    cmd/fleetdeck-window/glasswindow.go). Only a fleet's page reports
-#                    the layout the frame follows; / is the start page, which does not.
-#                    A window from before the frame never says it.
+#                    window asks the panel for that fleet's board, which answers
+#                    (the board's page is not loaded: cmd/fleetdeck-window/boardopen.go),
+#                    and the orchestrator's and the sessions' surfaces say "panel"
+#                    as well (surfacePageSays in cmd/fleetdeck-window/glasswindow.go).
+#                    / is the start page, which is no board. A window from before
+#                    the frame never says it.
 #             content  frame, on a fleet with something in it: the stand builds
 #                    scripts/standdaemon from this checkout and hands its socket to
 #                    the window, so the board has a card in every stage, the
@@ -207,7 +208,11 @@ missing="every page (the window went before it was looked at)"
 for _ in $(seq 60); do
 	kill -0 "$window" 2>/dev/null || break
 	missing=
-	grep -q "the panel's page says \"panel\"" "$out/window.log" 2>/dev/null || missing="the board"
+	# A page in the board's web view says "panel"; a fleet's board is the
+	# panel's answer, its page not loaded (cmd/fleetdeck-window/main.go).
+	board_said="the panel's page says \"panel\""
+	[ "$expect" = page ] || board_said="the panel answers with the fleet's board"
+	grep -q "$board_said" "$out/window.log" 2>/dev/null || missing="the board"
 	if [ "$expect" != page ]; then
 		grep -q "the orchestrator surface's page says \"panel\"" "$out/window.log" 2>/dev/null ||
 			missing="${missing:+$missing, }the orchestrator surface"

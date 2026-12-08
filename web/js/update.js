@@ -115,7 +115,8 @@ export function onProgress(state, { step, detail = "", reason = "" }, now) {
 }
 
 // STAND_UPDATE is the report a stand holds the update control in, by what it
-// opened (FLEETDECK_STAND_OPEN check-*, web/js/host.js). The particulars are
+// opened (FLEETDECK_STAND_OPEN check-*; the native surfaces hold the same,
+// UpdateReport.stand in Update.swift). The particulars are
 // what scripts/standcheck looks for in the frame's words (updatecontrol.go).
 export const STAND_UPDATE = {
   "check-checking": { step: "checking" },

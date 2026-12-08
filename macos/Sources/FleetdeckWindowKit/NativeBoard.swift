@@ -9,14 +9,15 @@ import UniformTypeIdentifiers
 // DomainViews.swift), behind the C interface of
 // cmd/fleetdeck-window/nativeboard_darwin.h. Go calls every entry point on
 // the main thread. The frame gives it a layer of its own over the board's web
-// view and under the scrim and the sheets (Frame.swift). The page still loads
-// under it, and the board hides itself while the page shows its limits menu.
+// view and under the scrim and the sheets (Frame.swift). The window does not
+// load the board's page: it shows a wall of its own under the frame.
 //
 // Calls to the window go out as a page's do, through fleetdeckSurfaceMessage:
-// fleetdeckOpen for a card, fleetdeckSection when its tab row changes the
-// section, fleetdeckCapsules with the bar's model on every snapshot,
-// fleetdeckTopBand with the room above it, fleetdeckUpdateKnown once, and on a
-// stand fleetdeckStandReport with what the board page reported.
+// fleetdeckOpen for a card (and, on a stand, the session or the card it is to
+// open), fleetdeckCapsules with the bar's model -- the panel's theme and glass
+// with it -- on every snapshot, fleetdeckTopBand with the room above it,
+// fleetdeckUpdateKnown once, and on a stand fleetdeckStandReport with what the
+// board page reported. The bar's theme segments are saved here as ui.theme.
 
 nonisolated(unsafe) private var liveBoards: Int32 = 0
 
@@ -48,13 +49,8 @@ final class BoardModel {
     private(set) var section: BoardSection = .board {
         didSet { if section != oldValue { shownChanged?() } }
     }
-    /// The page shows a window of its own over the board (the limits').
-    private(set) var pageOver = false {
-        didSet { if pageOver != oldValue { shownChanged?() } }
-    }
-    /// Called when the board is to be shown or hidden: the layer follows.
+    /// Called when the section shown changes: the band follows.
     @ObservationIgnored var shownChanged: (() -> Void)?
-    var hidden: Bool { pageOver }
 
     var form = NewCardForm()
     /// The domain windows (DomainViews.swift): "New domain", or a domain's
@@ -103,6 +99,8 @@ final class BoardModel {
     @ObservationIgnored private var docToken = 0
     @ObservationIgnored private var memo: (key: String, body: NSAttributedString)?
     @ObservationIgnored private var opened = false
+    /// What of standOpen has been asked of the window already.
+    @ObservationIgnored private var standOpened: Set<String> = []
     @ObservationIgnored var probe = ColumnScrollProbe()
     /// The scroll views SwiftUI made for the board and its columns, by name.
     @ObservationIgnored var scrollViews: [String: WeakScrollView] = [:]
@@ -179,6 +177,7 @@ final class BoardModel {
             // A stand's frame with the form open (FLEETDECK_STAND_OPEN=newcard).
             if standOpen.contains("newcard") { form.open(snap) }
         }
+        openOnStand(snap)
         if probe.snapshot() {
             columnScrolled?(StandColumnScroll(renders: probe.renders, scrollTop: scrollTop(ColumnScrollProbe.stage)))
         }
@@ -237,22 +236,39 @@ final class BoardModel {
 
     // --- the tab row -------------------------------------------------------------------------
 
-    /// A tab pressed here: the window hears of it, and the page under follows.
+    /// A tab pressed here.
     func choose(_ next: BoardSection) {
         guard next != section else { return }
         section = next
-        caller.call("fleetdeckSection", next.rawValue)
         if next == .docs { showDocs() }
     }
 
-    /// The section the page's own tab row chose, or the window's.
-    func setSection(_ id: String) {
-        guard let next = BoardSection(rawValue: id), next != section else { return }
-        section = next
-        if next == .docs { showDocs() }
+    /// The bar's theme segments: saved as ui.theme ("" the system's). The
+    /// snapshot that follows the write brings it back to the bar's model, and
+    /// the window takes it from there.
+    func setTheme(_ choice: String) {
+        guard let endpoints, ["light", "dark", ""].contains(choice) else { return }
+        let url = endpoints.settings
+        tasks.append(Task {
+            if let failure = await SessionsModel.send(url, method: "PATCH", body: ["ui.theme": choice], timeout: 30) {
+                NSLog("fleetdeck: saving the theme failed: %@", failure)
+            }
+        })
     }
 
-    func setPageOver(_ over: Bool) { pageOver = over }
+    /// What a stand asked to have open (StandOpen), asked of the window once
+    /// each; a card sheet takes the place asked itself (NativeCardSheet.swift).
+    func openOnStand(_ snap: Snapshot) {
+        if standOpen.contains("session"), !standOpened.contains("session"), let short = StandOpen.session(snap) {
+            standOpened.insert("session")
+            caller.call("fleetdeckOpen", ["kind": "session", "short": short])
+        }
+        if standOpen.contains(where: { $0.hasPrefix("carddoc-") }), !standOpened.contains("carddoc"),
+           let card = StandOpen.cardDoc(snap) {
+            standOpened.insert("carddoc")
+            caller.call("fleetdeckOpen", ["kind": "card", "path": card.path, "doc": card.doc])
+        }
+    }
 
     func focusFind() {
         if section != .board { choose(.board) }
@@ -807,21 +823,13 @@ final class NativeBoard {
         sync()
     }
 
-    /// The layer shown or hidden as the model says: the page's own windows
-    /// (the limits menu) are the page's.
-    func sync() {
-        host.isHidden = model.hidden
-        container?.isHidden = model.hidden
-        if model.hidden, let window = host.window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: host) {
-            window.makeFirstResponder(nil)
-        }
-        sayBand()
-    }
+    /// The section shown changed: the band is said again.
+    func sync() { sayBand() }
 
     /// The room above the board the window is dragged by: everything above
     /// the layer, which the board draws nothing in.
     private func sayBand() {
-        guard model.endpoints != nil, let container, !model.hidden else { return }
+        guard model.endpoints != nil, let container else { return }
         let top = Double(container.frame.minY)
         guard top != bandSaid else { return }
         bandSaid = top
@@ -840,7 +848,7 @@ final class NativeBoard {
     /// clears "Find card"; Cmd+F opens the find bar over a document; Cmd+Return
     /// in the form creates; a paste of files into the form attaches them.
     private func key(_ event: NSEvent) -> Bool {
-        guard let window = host.window, event.window === window, !model.hidden, !sheetOver else { return false }
+        guard let window = host.window, event.window === window, !sheetOver else { return false }
         let responder = window.firstResponder
         let mine = responder === window || responder === host || (responder as? NSView)?.isDescendant(of: host) == true
         let inField = responder is NSTextView
@@ -979,7 +987,7 @@ final class NativeBoard {
 
     // --- the window's messages ----------------------------------------------------------------
 
-    /// theme, glass, section, pageOver, domain, updateProgress, reply.
+    /// theme, setTheme, glass, domain, updateProgress, reply.
     func receive(_ json: String) {
         guard let message = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] else { return }
         switch message["type"] as? String {
@@ -987,14 +995,10 @@ final class NativeBoard {
             // The window gives the whole app the theme's appearance: the bar's
             // colours follow it.
             DispatchQueue.main.async { [weak self] in self?.model.publishCapsules() }
+        case "setTheme":
+            model.setTheme(message["choice"] as? String ?? "-")
         case "glass":
             if let glass = message["glass"] as? String { model.glass = glass }
-        case "section":
-            model.setSection(message["id"] as? String ?? "")
-            sync()
-        case "pageOver":
-            model.setPageOver(message["over"] as? Bool == true)
-            sync()
         case "domain":
             // From the sessions list: "" a new domain, or a domain's repositories.
             model.openDomain(message["name"] as? String ?? "")
@@ -1008,9 +1012,9 @@ final class NativeBoard {
         }
     }
 
-    /// Takes the keys when shown; false when hidden, for the page to take them.
+    /// Takes the keys; false with no window to take them in.
     func focus() -> Bool {
-        guard !model.hidden, let window = host.window else { return false }
+        guard let window = host.window else { return false }
         window.makeFirstResponder(host)
         return true
     }
@@ -1057,7 +1061,7 @@ final class NativeBoard {
         // The layer's top in the window from its top, as SwiftUI's global space has it.
         let hostTop = (host.window?.contentView?.bounds.height ?? 0) - host.convert(host.bounds, to: nil).maxY
         let state: [String: Any] = [
-            "hidden": model.hidden, "section": model.section.rawValue, "query": model.query, "columns": columns,
+            "section": model.section.rawValue, "query": model.query, "columns": columns,
             "error": error, "asking": model.asking.map { $0.title(model.strings) } ?? "",
             "note": model.note.shown(model.strings)?.text ?? "",
             "form": ["open": model.form.isOpen, "executorOffered": model.form.executorOffered, "repos": model.form.repos,
@@ -1176,10 +1180,6 @@ public func testNativeBoardRun(_ pointer: UnsafeMutableRawPointer, _ command: Un
                 if parts.count == 2 { model.began(MoveRequest(path: parts[0], from: "", to: parts[1]), .move) }
             case "form":
                 model.toggleForm()
-            case "section":
-                board.receive(#"{"type":"section","id":"\#(rest)"}"#)
-            case "pageOver":
-                board.receive(#"{"type":"pageOver","over":\#(rest)}"#)
             case "domain":
                 // domain:<name> -- a domain's window as the sessions list opens it, "" a new one.
                 if let data = try? JSONSerialization.data(withJSONObject: ["type": "domain", "name": rest]) {

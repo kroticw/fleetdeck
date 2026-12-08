@@ -33,20 +33,21 @@ func TestAnUnknownBindingIsRefusedByName(t *testing.T) {
 	}
 }
 
-func TestABoardOnlyBindingRefusesASideSurface(t *testing.T) {
+// The bar's model sets the window's look: only the native board's is taken,
+// not a side panel's nor a page's in the board's web view.
+func TestANativeOnlyBindingRefusesEveryOtherCaller(t *testing.T) {
 	b := newBridge()
 	called := 0
-	b.handleBoard("fleetdeckLayout", func(string, json.RawMessage) (any, error) {
+	b.handleNative("fleetdeckCapsules", func(string, json.RawMessage) (any, error) {
 		called++
 		return nil, nil
 	})
-	b.handle("fleetdeckOpen", func(string, json.RawMessage) (any, error) { return nil, nil })
-	for _, surface := range []string{"orchestrator", "sessions"} {
-		if _, err := b.call(surface, "fleetdeckLayout", json.RawMessage(`{"version":1,"mode":"panel","fleet":"x"}`)); !errors.Is(err, errBoardOnly) {
-			t.Fatalf("the %s surface calling fleetdeckLayout: err = %v, want errBoardOnly", surface, err)
+	for _, surface := range []string{"board", "orchestrator@1", "sessions@1", "card@2"} {
+		if _, err := b.call(surface, "fleetdeckCapsules", json.RawMessage(`{}`)); !errors.Is(err, errBoardOnly) {
+			t.Fatalf("%s calling it: err = %v, want errBoardOnly", surface, err)
 		}
 	}
-	if _, err := b.call("board", "fleetdeckLayout", nil); err != nil || called != 1 {
-		t.Fatalf("the board calling fleetdeckLayout: err = %v, handler called %d times, want once", err, called)
+	if _, err := b.call(surfaceName(nativeBoardSurface, 3), "fleetdeckCapsules", json.RawMessage(`{}`)); err != nil || called != 1 {
+		t.Fatalf("the native board calling it: err = %v, handler called %d times, want once", err, called)
 	}
 }

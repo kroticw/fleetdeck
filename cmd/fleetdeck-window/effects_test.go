@@ -32,7 +32,6 @@ func (f *fakeNatives) reloadBoard()                 { f.calls = append(f.calls, 
 func (f *fakeNatives) setDragBand(h float64) {
 	f.calls = append(f.calls, fmt.Sprintf("drag band %v", h))
 }
-func (f *fakeNatives) boardInsets() { f.calls = append(f.calls, "board insets") }
 func (f *fakeNatives) openSheet(short, url, theme string, gen int) {
 	f.calls = append(f.calls, fmt.Sprintf("sheet %s %s %q %d", short, url, theme, gen))
 }
@@ -75,11 +74,10 @@ func TestEffectsRunInTheOrderTheControllerGaveThem(t *testing.T) {
 		saveWidths{},
 		setCapsules{},
 		setFrameMode{Mode: glassModeOpaque},
-		sendTo{Surface: "board", Message: map[string]any{"type": "insets"}},
+		sendTo{Surface: nativeBoardSurface, Message: map[string]any{"type": "theme"}},
 		focusSurface{Surface: "board"},
 		reloadBoard{},
 		setDragBand{Height: 40},
-		sendBoardInsets{},
 		openSheet{Short: "abc", URL: "u", Theme: "dark", Gen: 2},
 		openCardSheet{Kind: cardSurface, Path: "/b/T-1.md", Doc: "report", URL: "u", Theme: "", Gen: 3},
 		closeSheet{},
@@ -88,8 +86,8 @@ func TestEffectsRunInTheOrderTheControllerGaveThem(t *testing.T) {
 	})
 	want := []string{
 		"destroy", "navigate u", "external https://x", "reload sessions", "page <h1>x</h1>", "appearance dark",
-		"geometry", "save", "capsules", "frame opaque", "send board insets", "focus board", "reload board", "drag band 40",
-		"board insets", `sheet abc u "dark" 2`, `card sheet /b/T-1.md "report" u "" 3`, "close sheet", `review sheet /b/T-1.md "" u "dark" 4`,
+		"geometry", "save", "capsules", "frame opaque", "send nativeboard theme", "focus board", "reload board", "drag band 40",
+		`sheet abc u "dark" 2`, `card sheet /b/T-1.md "report" u "" 3`, "close sheet", `review sheet /b/T-1.md "" u "dark" 4`,
 		`settings u "panel"`,
 	}
 	if !reflect.DeepEqual(f.calls, want) {

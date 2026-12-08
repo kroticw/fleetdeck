@@ -9,75 +9,38 @@ import (
 	"testing"
 )
 
-// The native board lies over the board's page and in its place: it is made
-// with the side surfaces, the band is its word while it is shown, and the
-// page's while the page shows a window of its own; a tab pressed in either
-// row is followed by the other.
+// The native board is the board: it is made with the side surfaces when the
+// panel answers for a fleet's board, and the band the window is dragged by is
+// its word while the frame is up, the word of the page in the board's web
+// view -- the start page, the wizard, the window's own -- otherwise.
 
-func section(id string) map[string]any { return map[string]any{"type": "section", "id": id} }
-
-func TestTheBandIsTheNativeBoardsWhileItIsShownAndThePagesOtherwise(t *testing.T) {
-	c := loadedFrame()
-	// The page measures its own top under the native board: not the band.
-	if got := c.topBand(30); !reflect.DeepEqual(got, []effect{setDragBand{Height: 0}}) {
-		t.Fatalf("the page's word with the native board shown: %#v, want the native board's none yet", got)
+func TestTheBandIsTheNativeBoardsWhileTheFrameIsUpAndThePagesOtherwise(t *testing.T) {
+	c := started()
+	if got := c.topBand(30); !reflect.DeepEqual(got, []effect{setDragBand{Height: 30}}) {
+		t.Fatalf("the page's word with no frame: %#v", got)
+	}
+	c.boardUp("work")
+	if got := c.topBand(20); !reflect.DeepEqual(got, []effect{setDragBand{Height: 0}}) {
+		t.Fatalf("a page's word with the frame up: %#v, want the native board's none yet", got)
 	}
 	if got := c.nativeTopBand(52); !reflect.DeepEqual(got, []effect{setDragBand{Height: 52}}) {
 		t.Fatalf("the native board's word: %#v", got)
 	}
-	// Docs from the page's row: the native board follows, and keeps the band.
-	want := []effect{sendTo{Surface: nativeBoardSurface, Message: section("docs")}, setDragBand{Height: 52}}
-	if got := c.sectionChosen(false, "docs"); !reflect.DeepEqual(got, want) {
-		t.Fatalf("docs from the page's row: %#v, want %#v", got, want)
-	}
-	// A window of the page's own over the board: the native board steps aside for it.
-	want = []effect{sendTo{Surface: nativeBoardSurface, Message: map[string]any{"type": "pageOver", "over": true}}, setDragBand{Height: 30}}
-	if got := c.pageOverChanged(true); !reflect.DeepEqual(got, want) {
-		t.Fatalf("a page window opened: %#v, want %#v", got, want)
-	}
-	if got := c.pageOverChanged(true); got != nil {
-		t.Fatalf("the same word again: %#v, want nothing", got)
-	}
-	want = []effect{sendTo{Surface: nativeBoardSurface, Message: map[string]any{"type": "pageOver", "over": false}}, setDragBand{Height: 52}}
-	if got := c.pageOverChanged(false); !reflect.DeepEqual(got, want) {
-		t.Fatalf("the page window closed: %#v, want %#v", got, want)
+	c.boardShowsOwnPage()
+	if got := c.dragBand(); got != (setDragBand{Height: 20}) {
+		t.Fatalf("the frame down: %#v, want the page's band again", got)
 	}
 }
 
-func TestASectionIsTakenOnceAndOnlyWithTheFrameUp(t *testing.T) {
-	c := started()
-	if got := c.sectionChosen(true, "docs"); got != nil {
-		t.Fatalf("before the frame: %#v, want nothing", got)
-	}
-	c = loadedFrame()
-	if got := c.sectionChosen(true, "board"); got != nil {
-		t.Fatalf("the board shown already: %#v, want nothing", got)
-	}
-	// Settings are a window of their own, no section the page is sent to.
-	for _, id := range []string{"wizard", "settings"} {
-		if got := c.sectionChosen(true, id); got != nil {
-			t.Fatalf("%s, a section that is none: %#v, want nothing", id, got)
-		}
-	}
-	want := []effect{sendTo{Surface: "board", Message: section("docs")}, setDragBand{Height: 0}}
-	if got := c.sectionChosen(true, "docs"); !reflect.DeepEqual(got, want) {
-		t.Fatalf("docs: %#v, want %#v", got, want)
-	}
-	// The page echoes what it was told: nothing more happens.
-	if got := c.sectionChosen(false, "docs"); got != nil {
-		t.Fatalf("the echo: %#v, want nothing", got)
-	}
-}
-
-// A fleet switched to is a new board, on its board tab with nothing of the
-// page's over it.
-func TestANewFrameShowsTheNativeBoardAgain(t *testing.T) {
+// A fleet switched to is a new board, whose band is its own word, not the
+// last board's.
+func TestANewFrameTakesItsOwnBand(t *testing.T) {
 	c := loadedFrame()
-	c.sectionChosen(true, "docs")
-	c.pageOverChanged(true)
-	c.layout(1, "panel", "other")
-	if c.section != sectionBoard || c.pageOver || !c.nativeShown() {
-		t.Fatalf("after a switch: section %q, page over %v, shown %v", c.section, c.pageOver, c.nativeShown())
+	c.nativeTopBand(52)
+	c.switchFleet("other")
+	c.boardUp("other")
+	if got := c.dragBand(); got != (setDragBand{Height: 0}) {
+		t.Fatalf("after a switch: %#v, want none until the new board says", got)
 	}
 }
 

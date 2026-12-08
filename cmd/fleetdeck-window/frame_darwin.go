@@ -216,7 +216,7 @@ func probeFrameForTest(g geometry) frameProbe {
 	// controller, and back into the frame.
 	ctl := newController("http://127.0.0.1:7777/", panelWidths{Orchestrator: 368, Sessions: 348}, glassModeOpaque)
 	ctl.resized(1512, 982, false)
-	ctl.layout(1, "panel", "work")
+	ctl.boardUp("work")
 	var start, pressedAt float64
 	setResizeEvents(func(side string, phase int, x float64) {
 		var effects []effect

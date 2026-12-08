@@ -33,13 +33,10 @@ const (
 
 type rect struct{ X, Y, W, H float64 }
 
-// insets is the room the frame takes from the board's web view, sent to the
-// page as --host-inset-*. The board keeps clear of the panels by Left and
-// ContentRight: ContentRight is the sessions panel and its margin, which the
-// board and what opens over it -- a card, a session, a document -- stay clear
-// of. Right is always 0, and stays only while the page still reads it as
-// --host-inset-right (web/js/hostactions.js, web/app.css).
-type insets struct{ Top, Left, Right, ContentRight float64 }
+// insets is the room the frame takes from the board's: what opens over the
+// board -- a card, a session, a document -- keeps clear of the panels by Left
+// and ContentRight, ContentRight being the sessions panel and its margin.
+type insets struct{ Top, Left, ContentRight float64 }
 
 type panelWidths struct {
 	Orchestrator, Sessions             float64
@@ -122,7 +119,7 @@ func layoutPastButtons(width, height float64, w panelWidths, buttonsEnd float64)
 	if buttonsEnd > 0 {
 		capX = buttonsEnd + capsuleGapLeft
 	}
-	board := insets{Top: boardInsetTop, Left: o.X + o.W + boardGapLeft, Right: 0, ContentRight: width - s.X}
+	board := insets{Top: boardInsetTop, Left: o.X + o.W + boardGapLeft, ContentRight: width - s.X}
 	return geometry{
 		Orchestrator: o,
 		Sessions:     s,

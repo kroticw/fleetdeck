@@ -124,13 +124,17 @@ func (t capsuleTheme) segment() int {
 	return 1
 }
 
+// capsuleModelVersion is the bar's model version this window draws
+// (FleetdeckCore/Capsules.swift).
+const capsuleModelVersion = 1
+
 func parseCapsuleModel(raw json.RawMessage) (capsuleModel, error) {
 	var m capsuleModel
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return capsuleModel{}, fmt.Errorf("capsule model: %w", err)
 	}
-	if m.Version != hostVersion {
-		return capsuleModel{}, fmt.Errorf("capsule model: version %d, this window draws %d", m.Version, hostVersion)
+	if m.Version != capsuleModelVersion {
+		return capsuleModel{}, fmt.Errorf("capsule model: version %d, this window draws %d", m.Version, capsuleModelVersion)
 	}
 	return m, nil
 }

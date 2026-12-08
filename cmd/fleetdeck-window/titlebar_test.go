@@ -15,7 +15,6 @@ func TestTheButtonsMeasuredLayTheFrameOutAgainWithTheRowPastThem(t *testing.T) {
 	c := loadedFrame()
 	want := []effect{
 		applyGeometry{G: layoutPastButtons(1512, 982, panelWidths{Orchestrator: 368, Sessions: 348}, 79)},
-		boardInsets(),
 	}
 	got := c.titlebarButtons(79)
 	if !reflect.DeepEqual(got, want) {
@@ -33,7 +32,7 @@ func TestTheButtonsMeasuredLayTheFrameOutAgainWithTheRowPastThem(t *testing.T) {
 // told of them.
 func TestNoSurfaceIsToldOfTheTitleBar(t *testing.T) {
 	c := started()
-	c.layout(1, "panel", "work")
+	c.boardUp("work")
 	c.titlebarButtons(79)
 	for _, surface := range []string{"orchestrator", "sessions"} {
 		for _, e := range c.pageLoaded(surface, "panel") {

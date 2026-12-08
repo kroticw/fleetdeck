@@ -16,14 +16,13 @@ import "encoding/json"
 // standNatives carries effects out as glassWindow does, on a hidden window's
 // frame: the panels laid out, the capsules drawn through drawCapsuleRow. It
 // has no web views, so a surface is only the frame being up, and the board is
-// only the last insets it was sent.
+// only the native board's layer the frame lays out.
 type standNatives struct {
 	f      *frame
 	ctl    *controller
 	mode   glassMode
 	model  json.RawMessage
 	framed bool
-	insets map[string]any
 }
 
 func (n *standNatives) run(effects []effect) { runEffects(n, effects) }
@@ -61,13 +60,7 @@ func (n *standNatives) setFrameMode(m glassMode) {
 	n.redraw()
 }
 
-func (n *standNatives) boardInsets() { n.run(n.ctl.boardInsetsNow()) }
-
-func (n *standNatives) send(surface string, msg map[string]any) {
-	if surface == "board" && msg["type"] == "insets" {
-		n.insets = msg
-	}
-}
+func (n *standNatives) send(string, map[string]any) {}
 
 func (n *standNatives) focus(string)           {}
 func (n *standNatives) navigateBoard(string)   {}
@@ -88,15 +81,14 @@ func (n *standNatives) openCardSheet(string, string, string, string, string, int
 
 // standFrame is what is on the screen: the window's width as laid out, the
 // panels' widths and inner edges, the row's width and minimum, its capsules,
-// and the last insets the board was sent.
+// and the native board's layer's edges.
 type standFrame struct {
 	width                           float64
 	orchestrator, sessions          float64
 	orchestratorRight, sessionsLeft float64
 	row, rowMin                     float64
 	capsules                        []drawnCapsule
-	insetsSent                      bool
-	insetsLeft, insetsContentRight  float64
+	boardLeft, boardRight           float64
 }
 
 // capsuleStandProbe is the stand's window, 1000 by 700 with both panels
@@ -124,7 +116,7 @@ func probeCapsuleStandForTest(m capsuleModel) capsuleStandProbe {
 
 	n.run(ctl.resized(1000, 700, false))
 	n.run(ctl.capsules(raw))
-	n.run(ctl.layout(hostVersion, "panel", "stand"))
+	n.run(ctl.boardUp("stand"))
 	out.afterLayout = readStandFrame(n)
 
 	width, height := windowContentSize(window)
@@ -132,7 +124,7 @@ func probeCapsuleStandForTest(m capsuleModel) capsuleStandProbe {
 	out.afterResize = readStandFrame(n)
 
 	n.run(ctl.boardShowsOwnPage())
-	n.run(ctl.layout(hostVersion, "panel", "stand"))
+	n.run(ctl.boardUp("stand"))
 	out.afterReframe = readStandFrame(n)
 
 	longer := m
@@ -182,7 +174,7 @@ func probeFoldsForTest(m capsuleModel) []foldedStandFrame {
 	width, height := windowContentSize(window)
 	n.run(ctl.resized(width, height, false))
 	n.run(ctl.capsules(raw))
-	n.run(ctl.layout(hostVersion, "panel", "stand"))
+	n.run(ctl.boardUp("stand"))
 	n.run(ctl.titlebarButtons(f.titlebarInset()))
 	out := []foldedStandFrame{{"started with the orchestrator panel folded", measureFrame(f, window, glassModeGlass)}}
 	for _, s := range []struct {
@@ -213,10 +205,8 @@ func readStandFrame(n *standNatives) standFrame {
 		row:               float64(C.fd_test_row_width()),
 		rowMin:            n.ctl.rowMin,
 	}
-	if n.insets != nil {
-		out.insetsSent = true
-		out.insetsLeft, _ = n.insets["left"].(float64)
-		out.insetsContentRight, _ = n.insets["contentRight"].(float64)
+	if b := C.fd_test_frame_of(n.f.boardLayer()); b.w > 0 {
+		out.boardLeft, out.boardRight = float64(b.x), float64(b.x+b.w)
 	}
 	for i := 0; i < int(C.fd_test_capsule_slots()); i++ {
 		fr := C.fd_test_capsule_slot_frame(C.int(i))

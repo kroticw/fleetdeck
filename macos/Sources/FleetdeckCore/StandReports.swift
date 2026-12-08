@@ -243,3 +243,24 @@ public struct StandUpdatePanel: Codable, Equatable, Sendable {
         try c.encode(clipped, forKey: .clipped)
     }
 }
+
+/// What a stand asked the board to have open (FLEETDECK_STAND_OPEN) and the
+/// board asks the window for, once a snapshot names it -- the board's page
+/// did it (web/js/main.js) before the window stopped loading the page.
+public enum StandOpen {
+    /// "session": the first session the panel lists that is not the
+    /// orchestrator's, whose sheet is the point -- the orchestrator's is a
+    /// panel of its own and opens none.
+    public static func session(_ snap: Snapshot) -> String? {
+        snap.sessions.first { !$0.short.isEmpty && $0.short != snap.orchestratorSession }?.short
+    }
+
+    /// "carddoc-<place>": the first card that names a session and links
+    /// anything, on its first link's tab.
+    public static func cardDoc(_ snap: Snapshot) -> (path: String, doc: String)? {
+        for card in snap.cards where !(card.session ?? "").isEmpty {
+            if let path = card.path, let doc = card.links.first { return (path, doc) }
+        }
+        return nil
+    }
+}

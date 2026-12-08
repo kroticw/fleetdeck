@@ -212,17 +212,11 @@ func TestTheFleetsMenuListsEveryFleetThenAllAndAdd(t *testing.T) {
 	}
 }
 
-// The limits press says where its capsule is, its left edge and its bottom in
-// the window, so the page's menu opens under it: in 1.8.0 it opened at the
-// bar's right end.
+// The limits press opens the capsule's own menu and asks the window nothing:
+// a model with no menu has nothing to open (the board's page's popover, once
+// its fallback, is not loaded in the window).
 func TestAPressInTheBarBecomesTheControllersAction(t *testing.T) {
-	limits := ""
-	for _, c := range capsulesResult.measured.Capsules {
-		if c.Name == "limits" {
-			limits = fmt.Sprintf("limits:%g,%g", c.X, c.Y+c.H)
-		}
-	}
-	want := []string{"fleet:work", "fleets", "newFleet", limits, "update", "theme:dark"}
+	want := []string{"fleet:work", "fleets", "newFleet", "update", "theme:dark"}
 	if !reflect.DeepEqual(capsulesResult.presses, want) {
 		t.Fatalf("presses = %v, want %v", capsulesResult.presses, want)
 	}
@@ -359,9 +353,8 @@ func TestOnAStandsPathThePanelsNarrowAndNoCapsuleOverlaps(t *testing.T) {
 
 // v0.10.1's stands, all six alike (run 34930674108): the board kept the insets
 // of panels at their widths and ended short of the sessions glass. After every
-// stage the last insets the board heard are those of the native panels as laid
-// out.
-func TestOnAStandsPathTheBoardsLastInsetsMeetTheNativePanelsAfterEveryStage(t *testing.T) {
+// stage the native board's layer meets the native panels as laid out.
+func TestOnAStandsPathTheNativeBoardMeetsTheNativePanelsAfterEveryStage(t *testing.T) {
 	for _, s := range []struct {
 		when string
 		f    standFrame
@@ -374,15 +367,15 @@ func TestOnAStandsPathTheBoardsLastInsetsMeetTheNativePanelsAfterEveryStage(t *t
 		{"after a drag on the sessions panel's edge was let go", standResult.afterDragRelease},
 		{"with the sessions panel folded", standResult.afterFold},
 	} {
-		if !s.f.insetsSent {
-			t.Errorf("%s: the board was sent no insets", s.when)
+		if s.f.boardRight == 0 {
+			t.Errorf("%s: the native board's layer is not laid out", s.when)
 			continue
 		}
-		if want := s.f.orchestratorRight + boardGapLeft; math.Abs(s.f.insetsLeft-want) > 1 {
-			t.Errorf("%s: the board's left inset is %v, want %v, %v past the orchestrator panel's edge at %v", s.when, s.f.insetsLeft, want, boardGapLeft, s.f.orchestratorRight)
+		if math.Abs(s.f.boardLeft-s.f.orchestratorRight) > 1 {
+			t.Errorf("%s: the board begins at %v, want the orchestrator panel's edge at %v", s.when, s.f.boardLeft, s.f.orchestratorRight)
 		}
-		if want := s.f.width - s.f.sessionsLeft; math.Abs(s.f.insetsContentRight-want) > 1 {
-			t.Errorf("%s: the board's right inset is %v, want %v, up to the sessions panel's edge at %v of %v", s.when, s.f.insetsContentRight, want, s.f.sessionsLeft, s.f.width)
+		if math.Abs(s.f.boardRight-s.f.sessionsLeft) > 1 {
+			t.Errorf("%s: the board ends at %v, want the sessions panel's edge at %v", s.when, s.f.boardRight, s.f.sessionsLeft)
 		}
 	}
 }

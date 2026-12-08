@@ -24,9 +24,6 @@ type natives interface {
 	reloadBoard()
 	setDragBand(height float64)
 	showToolbar(visible bool)
-	// boardInsets tells the board its insets for the frame as it is now:
-	// the controller's boardInsetsNow, carried out.
-	boardInsets()
 	// openSheet puts the native session sheet over the board on short, named
 	// sheetSurface of generation gen, reading the panel at url; closeSheet
 	// takes it down. One sheet at a time: a new one replaces the last.
@@ -52,7 +49,7 @@ func runEffects(n natives, effects []effect) {
 			for _, kind := range sideSurfaces {
 				n.createSurface(kind, e.URL, e.Glass, e.Gen)
 			}
-			// The board between them, over the board's page.
+			// The board between them.
 			n.createSurface(nativeBoardSurface, e.URL, e.Glass, e.Gen)
 		case destroySurfaces:
 			n.destroySurfaces()
@@ -84,8 +81,6 @@ func runEffects(n natives, effects []effect) {
 			n.setDragBand(e.Height)
 		case showToolbar:
 			n.showToolbar(e.Visible)
-		case sendBoardInsets:
-			n.boardInsets()
 		case openSheet:
 			n.openSheet(e.Short, e.URL, e.Theme, e.Gen)
 		case openCardSheet:

@@ -51,10 +51,10 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -274,34 +274,85 @@ func main() {
 	}
 
 	scr := &screen{url: *url, logPath: keeper.LogPath, takingOver: *handover != "", now: time.Now}
-	// The glass frame over the board (glasswindow.go): the panels with their
-	// web views and the capsules, up while the board's page is a panel page.
+	// The board's web view taken to an address: a fleet's board is asked of
+	// the panel and comes up natively, anything else is loaded (boardopen.go).
+	// Its answers are taken on the UI thread, once the frame below is made.
+	var glass *glassWindow
+	var show func(navigate bool, page string)
+	askClient := &http.Client{Timeout: boardAskTimeout}
+	opener := &boardOpener{
+		panelURL: *url,
+		ask: func(fleet string) (string, boardAnswer) {
+			return askBoard(context.Background(), askClient, *url, fleet)
+		},
+		dispatch: w.Dispatch,
+		navigate: w.Navigate,
+	}
+	opener.answered = func(target, fleet string, a boardAnswer) {
+		since := ""
+		if scr.asked {
+			since = fmt.Sprintf(", %s after it was asked for", time.Since(scr.askedAt).Round(time.Millisecond))
+		}
+		// scripts/ci-window-stand.sh waits for the line of the board found.
+		log.Printf("fleetdeck-window: asked for the board at %s, the panel answers with %s%s", target, a, since)
+		switch a {
+		case boardFound:
+			scr.boardShown(target)
+			glass.boardUp(fleet)
+		case boardNone:
+			// Loaded as the page it is: no board, no frame.
+			glass.boardShowsOwnPage()
+		case boardUnreachable:
+			show(scr.boardUnanswered())
+		}
+	}
+	// goTo is the board's web view sent to an address by the window or by
+	// its page, rather than by the keeper.
+	goTo := func(target string) {
+		scr.goTo(target)
+		log.Printf("fleetdeck-window: asked for %s", target)
+		opener.open(target)
+	}
+	// The glass frame over the board (glasswindow.go): the panels, the native
+	// board and the capsules, up while the panel answers for a fleet's board.
 	// Its bindings are bound here, before the first navigation.
-	glass := newGlassWindow(w, *url, func() {
+	glass = newGlassWindow(w, *url, func() {
 		if !scr.reload() {
 			log.Printf("fleetdeck-window: a reload over the window's own page asks for nothing")
 			return
 		}
-		log.Printf("fleetdeck-window: asked for the panel's page again at %s, with every web view", scr.target())
-		w.Navigate(scr.target())
-	}, func(page string) {
+		log.Printf("fleetdeck-window: asked for the panel's page again at %s", scr.target())
+		opener.open(scr.target())
+	}, goTo, func(page string) {
 		// A side surface's page given up on: said in the board, as its own is.
+		opener.drop()
 		scr.cover()
 		log.Printf("fleetdeck-window: put up the window's page %q for a side surface", pageHeading(page))
 		w.SetHTML(page)
 	})
 	startupStep("the glass frame is made")
+	// A link on the start page to a fleet, or the wizard done: the board's
+	// web view does not load the board's page, the window asks for the board.
+	setBoardNavigationPolicy(func(href string) bool {
+		if !opener.takes(href) {
+			return false
+		}
+		w.Dispatch(func() { goTo(href) })
+		return true
+	})
 	// show does what the screen says, on the UI thread.
-	show := func(navigate bool, page string) {
+	show = func(navigate bool, page string) {
 		switch {
 		case navigate:
 			log.Printf("fleetdeck-window: asked for the panel's page at %s (try %d)", scr.target(), scr.tries)
-			w.Navigate(scr.target())
+			opener.open(scr.target())
 		case page != "":
 			// In the log by its heading: a page of the window's put up over a
 			// web view that never draws it looks, from outside, like none.
 			log.Printf("fleetdeck-window: put up the window's page %q", pageHeading(page))
-			// A page of the window's own is no panel page: the frame goes.
+			// A page of the window's own is no board: the frame goes, and an
+			// answer about one still to come is not wanted.
+			opener.drop()
 			glass.boardShowsOwnPage()
 			w.SetHTML(page)
 		}
@@ -353,12 +404,11 @@ func main() {
 	if err := w.Bind(reloadBindingName, reloadBinding(w.Dispatch, func(string) {
 		scr.reopen()
 		log.Printf("fleetdeck-window: asked for the panel's page again at %s, as the page asked", scr.target())
-		w.Navigate(scr.target())
-		glass.reloadSurfaces()
+		opener.open(scr.target())
 	}, *url)); err != nil {
 		log.Printf("fleetdeck-window: the page will not be able to reload itself: %v", err)
 	}
-	// From a surface the same reload takes all three web views.
+	// From a surface: the native surfaces read the panel afresh.
 	glass.share(reloadBindingName, func() (any, error) {
 		w.Dispatch(func() { glass.run(glass.ctl.reload()) })
 		return nil, nil
@@ -374,16 +424,6 @@ func main() {
 		})
 	}); err != nil {
 		log.Printf("fleetdeck-window: the window will not know whether the panel's page loaded: %v", err)
-	}
-	// On a stand the board says what a screenshot cannot (web/js/standreport.js).
-	if hostOnStand {
-		// The JSON the page sent, as it sent it: scripts/standcheck reads its
-		// fields against the frame the window measured.
-		if err := w.Bind("fleetdeckStandReport", func(report json.RawMessage) {
-			log.Print(boardStandReportLine(report))
-		}); err != nil {
-			log.Printf("fleetdeck-window: the board will not report its scrolling: %v", err)
-		}
 	}
 	if err := w.Bind(startBindingName, keeper.Retry); err != nil {
 		log.Printf("fleetdeck-window: the failure page will not be able to start the panel again: %v", err)
@@ -422,12 +462,10 @@ func main() {
 	}); err != nil {
 		log.Printf("fleetdeck-window: the notice's button will not replace the panel: %v", err)
 	}
-	// After the bindings, so the script finds them; before the first
-	// navigation, so it runs in the first page too. The host object tells the
-	// board's page it is the board of the glass window (web/js/host.js).
-	w.Init(hostScript(glass.mode))
-	// Every page the board shows tells the window the empty band at its top,
-	// which the window is dragged by (web/js/topband.js).
+	// After the bindings, so the scripts find them; before the first
+	// navigation, so they run in the first page too. Every page the board's
+	// web view shows tells the window the empty band at its top, which the
+	// window is dragged by (web/js/topband.js).
 	w.Init(topBandScript())
 	w.Init(noticeScript)
 	w.Init(pageLoadScript(*url))
@@ -484,10 +522,10 @@ func main() {
 			watch.run(context.Background(), time.NewTicker(lookEvery).C)
 		}
 	}()
-	// A page asks this as it loads -- the first time, and again after every
-	// reload -- because it misses every report sent before it was there. Asked
-	// before the watch has begun, the answer is nothing newer, which is what the
-	// watch knows until its first look, and that look tells the page.
+	// A native surface asks this as it loads -- the first time, and again after
+	// every reload -- because it misses every report sent before it was there.
+	// Asked before the watch has begun, the answer is nothing newer, which is
+	// what the watch knows until its first look, and that look tells it.
 	known := func() report {
 		watch := watching.Load()
 		if watch == nil {
@@ -495,12 +533,9 @@ func main() {
 		}
 		return watch.known()
 	}
-	if err := w.Bind(knownBindingName, known); err != nil {
-		log.Printf("fleetdeck-window: a page that loads will not learn of a newer version until the window next finds one: %v", err)
-	}
 	var updating atomic.Bool
 	update := func() {
-		// The page takes no second press either, and the update itself holds
+		// The panel takes no second press either, and the update itself holds
 		// a lock for a second window or a terminal; this is the third guard,
 		// for this window's own binding.
 		if !updating.CompareAndSwap(false, true) {
@@ -520,9 +555,6 @@ func main() {
 			}
 			runUpdate(glass.w, glass.tellUpdate, *url, canonical, source, kept)
 		}()
-	}
-	if err := w.Bind(updateBindingName, update); err != nil {
-		log.Printf("fleetdeck-window: the update button will not work: %v", err)
 	}
 	// Check for Updates… in the app menu asks the releases page now (watch.go).
 	// It asks nothing while an update runs, and one press at a time; a build

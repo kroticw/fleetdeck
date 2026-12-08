@@ -50,9 +50,3 @@ func answerNativeCall(b *bridge, surface, message string) map[string]any {
 	}
 	return map[string]any{"type": "reply", "id": call.ID, "ok": true, "value": value}
 }
-
-// receiveScript hands the window's message to the page (web/js/host.js).
-func receiveScript(message map[string]any) string {
-	text, _ := json.Marshal(message)
-	return "window.fleetdeckHost&&window.fleetdeckHost.receive(" + string(text) + ")"
-}

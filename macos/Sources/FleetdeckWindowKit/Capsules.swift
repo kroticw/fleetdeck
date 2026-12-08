@@ -85,23 +85,13 @@ private let themeChoices = ["light", "system", "dark"]
 // sent none; kept while the row is.
 @MainActor private var limitsMenuDrawn: NSMenu?
 
-// The limits press opens the capsule's system menu under it, over every panel:
-// the page's popover lay in the board's web view, under the orchestrator panel
-// (T-226). A page that sent no menu gets the press with where the capsule is,
-// "limits:<left>,<bottom>", in points from the window content's top left.
+// The limits press opens the capsule's system menu under it, over every panel
+// (T-226). A model with no menu has nothing to open.
 @MainActor
 private func pressLimits() {
     if let menu = limitsMenuDrawn, let capsule = limitsCapsule {
         showMenuUnder(menu, capsule)
-        return
     }
-    guard let capsule = limitsCapsule, let window = capsule.window else {
-        press("limits")
-        return
-    }
-    let r = capsule.convert(capsule.bounds, to: nil)
-    let height = window.contentView?.bounds.height ?? 0
-    press(String(format: "limits:%g,%g", r.origin.x, height - r.origin.y))
 }
 
 @MainActor

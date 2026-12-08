@@ -32,7 +32,6 @@ type boardColumnState struct {
 }
 
 type boardState struct {
-	Hidden      bool               `json:"hidden"`
 	LayerHidden bool               `json:"layerHidden"`
 	DrawnTop    float64            `json:"drawnTop"`
 	Section     string             `json:"section"`
@@ -200,8 +199,8 @@ func TestTheNewCardFormOffersWhatTheSnapshotHas(t *testing.T) {
 }
 
 func TestTheDocsTabGroupsTheDocumentsByCard(t *testing.T) {
-	if s := boardStep(t, "docs"); s.Section != "docs" || s.Hidden {
-		t.Errorf("docs: section %q hidden %v", s.Section, s.Hidden)
+	if s := boardStep(t, "docs"); s.Section != "docs" || s.LayerHidden {
+		t.Errorf("docs: section %q layer hidden %v", s.Section, s.LayerHidden)
 	}
 	s := boardStep(t, "docs listed")
 	want := []string{"T-2:/d/report.md", ":/d/notes.md"}
@@ -214,26 +213,39 @@ func TestTheDocsTabGroupsTheDocumentsByCard(t *testing.T) {
 	}
 }
 
-// A window of the page's (its limits menu) is the page's: the board hides for
-// it and comes back after. Settings are no section of the board's: their own
-// window's, not a tab, and the board stays on what it showed.
-func TestTheBoardStepsAsideForThePage(t *testing.T) {
-	for step, hidden := range map[string]bool{"settings": false, "board again": false, "page over": true, "page gone": false} {
-		if s := boardStep(t, step); s.Hidden != hidden || s.LayerHidden != hidden {
-			t.Errorf("%s: hidden %v, layer hidden %v; want %v", step, s.Hidden, s.LayerHidden, hidden)
+// Settings are no section of the board's: their own window's, not a tab, and
+// the board stays on what it showed, never hidden. The window is told nothing
+// of a tab: there is no page under the board to follow it.
+// The board's page opened these on a stand before the window stopped loading
+// it (FLEETDECK_STAND_OPEN): the native board asks for the first session that
+// is not the orchestrator's, and the first card naming a session and linking
+// anything on its first link's tab, once each however many snapshots come.
+func TestAStandsBoardOpensWhatTheStandAsked(t *testing.T) {
+	want := []map[string]string{
+		{"kind": "session", "short": "cd34ef56"},
+		{"kind": "card", "path": "/b/active/T-2.md", "doc": "report"},
+	}
+	var got []map[string]string
+	for _, text := range surfaceResult.board.standOpens {
+		var open map[string]string
+		if err := json.Unmarshal([]byte(text), &open); err != nil {
+			t.Fatalf("%s: %v", text, err)
+		}
+		got = append(got, open)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("asked to open %v, want %v", got, want)
+	}
+}
+
+func TestTheBoardKeepsItsSectionForSettings(t *testing.T) {
+	for step, section := range map[string]string{"settings": "docs", "board again": "board"} {
+		if s := boardStep(t, step); s.Section != section || s.LayerHidden {
+			t.Errorf("%s: section %q, layer hidden %v; want %q shown", step, s.Section, s.LayerHidden, section)
 		}
 	}
-	if s := boardStep(t, "settings"); s.Section != "docs" {
-		t.Errorf("settings asked for: section %q, want docs kept", s.Section)
-	}
-	var sections []string
-	for _, args := range surfaceResult.board.boardCalls("fleetdeckSection") {
-		var id string
-		_ = json.Unmarshal(args, &id)
-		sections = append(sections, id)
-	}
-	if want := []string{"docs"}; !reflect.DeepEqual(sections, want) {
-		t.Errorf("the board told the window of sections %v, want %v (only those pressed in its own row)", sections, want)
+	if calls := surfaceResult.board.boardCalls("fleetdeckSection"); len(calls) != 0 {
+		t.Errorf("the board told the window of sections: %s", calls)
 	}
 }
 
@@ -243,8 +255,8 @@ func TestTheBoardStepsAsideForThePage(t *testing.T) {
 // folder's repositories not yet in it and the recent ones; delete asks twice;
 // Esc closes; a domain gone opens nothing.
 func TestTheBoardDrawsTheDomainWindows(t *testing.T) {
-	if s := boardStep(t, "domain new"); s.Domain.Kind != "new" || s.Domain.Name != "" || s.Hidden {
-		t.Errorf("new: %+v hidden %v", s.Domain, s.Hidden)
+	if s := boardStep(t, "domain new"); s.Domain.Kind != "new" || s.Domain.Name != "" || s.LayerHidden {
+		t.Errorf("new: %+v hidden %v", s.Domain, s.LayerHidden)
 	}
 	s := boardStep(t, "domain found")
 	if s.Domain.Name != "vpn" || s.Domain.Dir != "src/vpn" || !reflect.DeepEqual(s.Domain.Checked, []string{"vpn/b"}) ||

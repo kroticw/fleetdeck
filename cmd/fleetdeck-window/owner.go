@@ -296,6 +296,28 @@ func (s *screen) pageSays(state, href string) {
 	s.pageWatch.pageSays(state, href, s.time())
 }
 
+// goTo is the board's web view sent to target by the window or by its page
+// -- a switch of fleet, a link on the start page -- rather than by the
+// keeper: asked for as a first try, and asked for there again from now on.
+func (s *screen) goTo(target string) {
+	s.href = target
+	s.reopen()
+}
+
+// boardShown is the panel answering for the fleet's board at target
+// (boardopen.go): shown, as a page that said it loaded is.
+func (s *screen) boardShown(target string) {
+	s.startingUp = false
+	s.showingPanel, s.asked, s.tries, s.loading, s.left, s.retrySoon = true, false, 0, false, false, false
+	s.href = target
+}
+
+// boardUnanswered is nothing answering when the panel was asked for a board:
+// a navigation that failed, asked for again or given up on.
+func (s *screen) boardUnanswered() (navigate bool, page string) {
+	return s.follow(s.failed(s.time()))
+}
+
 // target is the address the window asks for: where the panel's page last
 // said it was, and the window's own URL until it has said.
 func (s *screen) target() string {
