@@ -101,15 +101,15 @@ func TestAPanelWithNoConfigurationIsSetUpFromItsPage(t *testing.T) {
 	}()
 	c := panelClient{t: t, base: fmt.Sprintf("http://127.0.0.1:%d", port)}
 
-	until(t, "the setup page", func() (bool, string) {
-		code, body := c.do(http.MethodGet, "/", "")
-		return code == http.StatusOK && strings.Contains(body, `id="setup"`), fmt.Sprint(code, body)
+	until(t, "the setup surface", func() (bool, string) {
+		code, body := c.do(http.MethodGet, "/api/setup", "")
+		return code == http.StatusOK, fmt.Sprint(code, body)
 	})
 	if code, _ := c.do(http.MethodGet, "/api/snapshot", ""); code != http.StatusServiceUnavailable {
 		t.Fatalf("before setup the panel has no snapshot to give: got %d", code)
 	}
 	if _, err := os.Stat(cfgPath); !os.IsNotExist(err) {
-		t.Fatalf("showing the setup page must write nothing: %v", err)
+		t.Fatalf("asking what setup proposes must write nothing: %v", err)
 	}
 
 	code, body := c.do(http.MethodPost, "/api/setup", `{"path":"`+root+`"}`)
@@ -177,18 +177,11 @@ func TestAPanelWithNoConfigurationIsSetUpFromItsPage(t *testing.T) {
 		return s.Cards[0].Title == "Первая карточка" && s.Cards[0].Stage == "new", body
 	})
 
-	// The setup surface is gone: the root is the start page now, and the panel
-	// is behind a named fleet (internal/server/static.go). Both are asserted,
-	// because "no longer the wizard" and "the panel is reachable" are two
-	// facts, and a handover that left only the first would be a panel nobody
-	// can open.
-	code, body = c.do(http.MethodGet, "/", "")
-	if code != http.StatusOK || !strings.Contains(body, `id="start"`) {
-		t.Fatalf("after setup the root is the start page: %d %.200s", code, body)
-	}
-	code, body = c.do(http.MethodGet, "/?fleet=", "")
-	if code != http.StatusOK || !strings.Contains(body, `id="board"`) {
-		t.Fatalf("after setup the panel is served for its fleet: %d %.200s", code, body)
+	// The setup surface is gone: the panel answers its own routes now, which
+	// is what the app reads as "set up" (cmd/fleetdeck-window, askStart).
+	code, body = c.do(http.MethodGet, "/api/snapshot?fleet=", "")
+	if code != http.StatusOK {
+		t.Fatalf("after setup the panel serves its snapshot: %d %.200s", code, body)
 	}
 	if code, _ := c.do(http.MethodPost, "/api/setup", `{"path":"/elsewhere"}`); code == http.StatusOK {
 		t.Fatal("a panel that is set up must not be set up a second time from its page")
@@ -346,16 +339,10 @@ func TestAPanelWithAConfigurationNeverShowsSetup(t *testing.T) {
 		<-done
 	}()
 	c := panelClient{t: t, base: fmt.Sprintf("http://127.0.0.1:%d", cfg.ServerPort)}
-	until(t, "the panel's own page", func() (bool, string) {
-		code, body := c.do(http.MethodGet, "/?fleet=", "")
-		return code == http.StatusOK && strings.Contains(body, `id="board"`), fmt.Sprint(code, body)
+	until(t, "the panel's own snapshot", func() (bool, string) {
+		code, body := c.do(http.MethodGet, "/api/snapshot?fleet=", "")
+		return code == http.StatusOK, fmt.Sprint(code, body)
 	})
-	// And the root is the start page, never the wizard: a configured panel
-	// offering setup is what this test exists to catch, and the start page
-	// sits where the wizard used to be reachable from.
-	if code, root := c.do(http.MethodGet, "/", ""); code != http.StatusOK || !strings.Contains(root, `id="start"`) {
-		t.Fatalf("the root of a configured panel is the start page: %d %.200s", code, root)
-	}
 	if code, _ := c.do(http.MethodPost, "/api/setup", `{"path":"/elsewhere"}`); code == http.StatusOK {
 		t.Fatal("a configured panel must not offer setup")
 	}

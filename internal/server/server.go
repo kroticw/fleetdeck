@@ -244,11 +244,9 @@ type Deps struct {
 	// above as it always was. See fleetdeps.go.
 	Fleet func(name string) (FleetDeps, error)
 
-	// Build describes the running panel. It is stamped on every snapshot, and
-	// its web hash is written into index.html in the same response that
-	// delivers the page -- so the page knows which build it came from without
-	// asking again, and learns from the socket when the panel under it has
-	// changed. Nil serves the page as embedded and the snapshot without it.
+	// Build describes the running panel. It is stamped on every snapshot, so
+	// the app learns from the socket which panel answers it and when the panel
+	// under it has changed. Nil serves the snapshot without it.
 	Build *buildinfo.Fingerprint
 
 	// FleetOpened is told the name of a fleet a page opened; nil does nothing.
@@ -354,7 +352,12 @@ func New(d Deps) http.Handler {
 	}
 
 	d.starts = newStarts()
+	return guard(d.routes())
+}
 
+// routes is every route the panel answers, unguarded: New wraps it, and the
+// tests ask it which routes exist (routes_test.go).
+func (d Deps) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/snapshot", d.handleSnapshot)
 	mux.HandleFunc("POST /api/sessions", d.handleDispatch)
@@ -397,6 +400,16 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("POST /api/sessions/{id}/requests/respond", d.handleRespondRequest)
 	mux.HandleFunc("GET /api/sessions/{id}/pty", d.handlePTY)
 	mux.HandleFunc("GET /api/terminal-token", d.handleTerminalToken)
-	mux.Handle("GET /", staticHandler(d.Build))
-	return guard(mux)
+	mux.HandleFunc("GET /{$}", panelRoot)
+	return mux
+}
+
+// panelRootNote is all the panel says at "/": it serves the fleetdeck app's
+// JSON and WebSocket API and no pages. Any other path that is not a route is
+// the mux's plain 404.
+const panelRootNote = "fleetdeck panel API; open the fleetdeck app\n"
+
+func panelRoot(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write([]byte(panelRootNote))
 }

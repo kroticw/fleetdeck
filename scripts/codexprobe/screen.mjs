@@ -2,7 +2,7 @@
 import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
 const require = createRequire(import.meta.url);
-const { Terminal } = require("../../web/tests/vendor/xterm-headless.cjs");
+const { Terminal } = require("./vendor/xterm-headless.cjs");
 function snapshot(term) {
   const buffer = term.buffer.active;
   const lines = Array.from({ length: term.rows }, (_, i) => buffer.getLine(buffer.viewportY + i)?.translateToString(true) ?? "");

@@ -44,7 +44,6 @@ import (
 	"github.com/kroticw/fleetdeck/internal/usage"
 	"github.com/kroticw/fleetdeck/internal/userenv"
 	"github.com/kroticw/fleetdeck/internal/version"
-	"github.com/kroticw/fleetdeck/web"
 )
 
 const (
@@ -1275,21 +1274,14 @@ func deps(p *panel, dc *daemon.Client, collector *Collector, cfg config.Config, 
 		Settings:      settingsOf.page,
 		WriteSettings: settingsOf.write,
 
-		// Which build this is: stamped on every snapshot, and its web hash put
-		// into the page itself, so a page left open while this binary is
-		// replaced can tell that it is out of date.
+		// Which build this is: stamped on every snapshot, so the app can tell
+		// which panel answers it and when that panel has been replaced.
 		Build: readBuild(),
 	}
 }
 
-// readBuild fingerprints the running binary. A panel that cannot hash its own
-// embedded interface -- which would be a build mistake, not a runtime one --
-// still starts; it only loses the ability to tell an open page it is stale.
+// readBuild fingerprints the running binary.
 func readBuild() *buildinfo.Fingerprint {
-	f, err := buildinfo.Read(web.FS)
-	if err != nil {
-		log.Printf("fleetdeck: no build fingerprint, pages will not be told when they are out of date: %v", err)
-		return nil
-	}
+	f := buildinfo.Read()
 	return &f
 }

@@ -82,9 +82,9 @@ func panelOnOneFleetWatched(t *testing.T) startPanel {
 		<-done
 	})
 	c := panelClient{t: t, base: fmt.Sprintf("http://127.0.0.1:%d", cfg.ServerPort)}
-	until(t, "the panel's own page", func() (bool, string) {
-		code, body := c.do(http.MethodGet, "/?fleet=", "")
-		return code == http.StatusOK && strings.Contains(body, `id="board"`), fmt.Sprint(code, body)
+	until(t, "the panel's own snapshot", func() (bool, string) {
+		code, body := c.do(http.MethodGet, "/api/snapshot?fleet=", "")
+		return code == http.StatusOK, fmt.Sprint(code, body)
 	})
 	until(t, "the first fleet's board watch", func() (bool, string) {
 		return watches.of(firstBoard) == 1, fmt.Sprint(watches.of(firstBoard))

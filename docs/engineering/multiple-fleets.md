@@ -1,5 +1,7 @@
 # Several fleets: field notes
 
+**Phase 5d (2026-12-09): browser mode is gone.** The panel serves no pages any more: `web/` (the board, the start and setup pages, their modules, styles and node tests), `internal/server/static.go` and the web hash in `internal/buildinfo` were removed, and `GET /` answers one line of plain text. Every fact below about a browser tab, a page, `web/js/*`, xterm.js or the node tests is history, kept for the reasoning; the files it names are in git history.
+
 These are facts from building several fleets in one panel (#120, 2026-09-11, Claude Code 2.1.263, Chrome 153.0.8010.37): one panel serves several fleets, each with its own board, documentation and orchestrator, and each browser tab shows one of them. Each fact says how it was established: **measured** (observed on a live system or a stand), **read** (in code or a binary), or **decided** (a choice, with its reason). The code comments hold the details; this page holds what cost something to learn.
 
 Read this before changing `internal/fleet`, the fleets part of `internal/config`, `internal/state/fleetview.go`, `internal/server/fleetdeps.go`, `cmd/fleetdeck/fleets.go` or `web/js/fleet.js`. Read section 1 before adding anything to the page that holds a connection open, whatever it is for.

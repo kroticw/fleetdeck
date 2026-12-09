@@ -6,90 +6,8 @@ import (
 	"runtime/debug"
 	"strings"
 	"testing"
-	"testing/fstest"
 	"time"
 )
-
-// The web hash exists to answer one question: is the page a browser is
-// running the page this panel serves now? So it has to change exactly when
-// what the browser would receive changes, and at no other time. Each case
-// below pins one half of that.
-
-func TestWebHashIsTheSameForTheSameFiles(t *testing.T) {
-	a := fstest.MapFS{
-		"index.html":  {Data: []byte("<!doctype html>")},
-		"js/main.js":  {Data: []byte("connect()")},
-		"js/store.js": {Data: []byte("export {}")},
-	}
-	// Same files, declared in a different order: a map has no order, and a
-	// hash that followed iteration order would differ between two builds of
-	// the same tree -- the "rebuilt on the same commit, banner appears
-	// anyway" noise the banner must never make.
-	b := fstest.MapFS{
-		"js/store.js": {Data: []byte("export {}")},
-		"index.html":  {Data: []byte("<!doctype html>")},
-		"js/main.js":  {Data: []byte("connect()")},
-	}
-
-	ha, err := WebHash(a)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hb, err := WebHash(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ha != hb {
-		t.Fatalf("same files hashed differently: %s vs %s", ha, hb)
-	}
-}
-
-func TestWebHashChangesWhenOneByteOfOneFileChanges(t *testing.T) {
-	before := fstest.MapFS{
-		"index.html": {Data: []byte("<!doctype html>")},
-		"js/main.js": {Data: []byte("connect()")},
-	}
-	// One byte, and the length kept: the length is hashed on its own, so an
-	// edit that also changed it would pass even with the bytes left out of
-	// the hash entirely -- measured, the first version of this case did.
-	after := fstest.MapFS{
-		"index.html": {Data: []byte("<!doctype html>")},
-		"js/main.js": {Data: []byte("connecT()")},
-	}
-
-	hb, _ := WebHash(before)
-	ha, _ := WebHash(after)
-	if hb == ha {
-		t.Fatal("a changed script left the hash unchanged: the page would never learn it is out of date")
-	}
-}
-
-// A file moved to another path is a different page even with the same bytes:
-// the browser asks for it by path.
-func TestWebHashChangesWhenAFileMoves(t *testing.T) {
-	before := fstest.MapFS{"js/a.js": {Data: []byte("x")}}
-	after := fstest.MapFS{"js/b.js": {Data: []byte("x")}}
-
-	hb, _ := WebHash(before)
-	ha, _ := WebHash(after)
-	if hb == ha {
-		t.Fatal("a renamed file left the hash unchanged")
-	}
-}
-
-// Without a separator between a path and its content, "ab" + "c" and "a" +
-// "bc" feed the same bytes to the hash. Two different trees must never
-// collide that cheaply.
-func TestWebHashKeepsPathAndContentApart(t *testing.T) {
-	one := fstest.MapFS{"ab": {Data: []byte("c")}}
-	two := fstest.MapFS{"a": {Data: []byte("bc")}}
-
-	h1, _ := WebHash(one)
-	h2, _ := WebHash(two)
-	if h1 == h2 {
-		t.Fatal("path and content run together: two different trees share a hash")
-	}
-}
 
 func TestFromBuildInfoReadsTheCommit(t *testing.T) {
 	info := &debug.BuildInfo{Settings: []debug.BuildSetting{
@@ -140,12 +58,9 @@ func TestBuiltAtIsTheBinaryFilesTimeNotTheCommitTime(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	f, err := read(fstest.MapFS{"index.html": {Data: []byte("x")}}, exe, &debug.BuildInfo{Settings: []debug.BuildSetting{
+	f := read(exe, &debug.BuildInfo{Settings: []debug.BuildSetting{
 		{Key: "vcs.time", Value: "2026-09-10T19:00:15Z"},
 	}})
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	if !f.BuiltAt.Equal(written) {
 		t.Errorf("built at = %v, want the file's own time %v", f.BuiltAt, written)
@@ -167,19 +82,16 @@ func TestTheFingerprintCarriesTheVersionTheBinaryReports(t *testing.T) {
 	t.Cleanup(func() { versionOf = was })
 	versionOf = func() string { return "v7.7.7" }
 
-	f, err := Read(fstest.MapFS{"index.html": {Data: []byte("x")}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	f := Read()
 	if f.Version != "v7.7.7" {
 		t.Errorf("version = %q, want the binary's own %q", f.Version, "v7.7.7")
 	}
 }
 
-// The header reads snapshot.build.version (web/js/buildcheck.js). The field's
-// JSON name is the other half of that agreement, in another language.
+// The app reads snapshot.build.version (macos/, Snapshot.swift's Build). The
+// field's JSON name is the other half of that agreement, in another language.
 func TestTheVersionReachesThePageUnderTheNameTheHeaderReads(t *testing.T) {
-	out, err := json.Marshal(Fingerprint{Web: "w", Version: "v7.7.7"})
+	out, err := json.Marshal(Fingerprint{Version: "v7.7.7"})
 	if err != nil {
 		t.Fatal(err)
 	}

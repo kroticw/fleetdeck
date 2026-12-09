@@ -217,7 +217,6 @@ public struct Provider: Decodable, Sendable, Equatable {
 
 /// What the panel was built from (buildinfo.Fingerprint).
 public struct Build: Decodable, Sendable, Equatable {
-    public var web: String?
     public var version: String?
     public var executable: String?
     public var revision: String?

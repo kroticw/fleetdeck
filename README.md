@@ -50,11 +50,10 @@ To put the app somewhere other than `bin/`, run `make fleetdeck` instead of `mak
 ```sh
 make build     # every binary under cmd/* into bin/
 make test      # go test ./... -race -count=1
-make test-web  # the frontend's tests, under node's own runner
 make lint      # go vet, gofmt -l, golangci-lint run
 ```
 
-`make test` runs the Go tests and, through them, the board's Python tests, so it needs `python3` and fails in words when it is missing. It does not need node: a checkout without node still gets a complete check of everything else. CI runs both.
+`make test` runs the Go tests and, through them, the board's Python tests, so it needs `python3` and fails in words when it is missing.
 
 On macOS the window's AppKit layer is Swift (`macos/`), so building or testing the window needs Xcode with its Swift toolchain; the Makefile builds that layer first. `make test-native` runs its Swift tests.
 
