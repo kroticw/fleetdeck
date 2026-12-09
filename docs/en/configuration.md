@@ -65,7 +65,7 @@ Switching one of the `notify.enabled.*` keys on turns a rule on, not a guarantee
 
 ## Several fleets
 
-One panel can keep several fleets — each with its own board, documentation and orchestrator — and a browser tab shows one of them at a time, the way an IDE shows one project.
+One panel can keep several fleets — each with its own board, documentation and orchestrator — and the app's window shows one of them at a time, the way an IDE shows one project.
 
 The top-level `board`, `docs` and `orchestrator` keys are the first fleet, exactly as in a configuration written before there were fleets, and `name` names it. Every further fleet is an entry of `fleets` with the same keys, listed in the table above as `fleets[].*`; its `board.path` is required:
 
@@ -98,9 +98,9 @@ A configuration the panel could not tell its fleets apart in is refused, and the
 
 What the fleets share: the one panel on `server.port`, the Claude Code sessions themselves, the account limits, the notification rules, the session labels and the statusline. There is one panel, not one per fleet, because every session's statusline reports to `127.0.0.1:7777` and nowhere else: a panel on another port would never hear from any session.
 
-Which sessions are a fleet's is not stored anywhere: a session is in a fleet when it is that fleet's orchestrator or when a card on that fleet's board names it in its `session` field. A tab shows its fleet's sessions, then the sessions no fleet claims — shown in every fleet, so a waiting question is never left where no tab looks — and each other fleet as one line with how many of its sessions wait for an answer. The header's switcher carries the same count for every fleet, and a banner names the fleet it comes from.
+Which sessions are a fleet's is not stored anywhere: a session is in a fleet when it is that fleet's orchestrator or when a card on that fleet's board names it in its `session` field. The window shows its fleet's sessions, then the sessions no fleet claims — shown in every fleet, so a waiting question is never left where nobody looks — and each other fleet as one line with how many of its sessions wait for an answer. The header's switcher carries the same count for every fleet, and a banner names the fleet it comes from.
 
-The fleet a tab shows is in its address, `?fleet=NAME`; no parameter is the first fleet. Switching to another fleet reloads the page: the terminals of the fleet left are closed and nothing is sent to its sessions.
+The app asks the panel for one fleet by name (`?fleet=NAME` on its routes); no parameter is the first fleet. Switching to another fleet closes the terminals the window had open for the fleet left, and nothing is sent to its sessions.
 
 `fleetdeck init --fleet NAME --workspace DIR` adds a fleet — see [Getting started](getting-started.md#adding-a-second-fleet). A running panel shows a fleet added this way after a restart. A fleet made from the panel's own start page is served at once. Any other change to this file while the panel runs — a fleet added, renamed or removed by hand included — is read at the panel's next start; the panel does not watch the file.
 
@@ -210,7 +210,7 @@ A stand of the first launch itself has no configuration file, so there is no `se
 tmp=$(mktemp -d) && HOME="$tmp/home" fleetdeck -port 7799 -stand-socket "$tmp/no-daemon-here.sock"
 ```
 
-Open `http://127.0.0.1:7799/` and the setup page proposes `$tmp/home/fleetdeck`. Everything setup writes lands under `$tmp/home`.
+`curl http://127.0.0.1:7799/api/setup` names the folder setup proposes, `$tmp/home/fleetdeck`. Everything setup writes lands under `$tmp/home`.
 
 The orchestrator wizard can start a session, and a socket does not stop that: it starts one with `claude --bg`, and a real claude reaches the real daemon whatever socket the panel reads. So a stand starts sessions only with the claude it is given in `--stand-claude`, and without one it starts none — the wizard's new-session button is off and says why. The panel never looks a claude up on a stand, the same way it never discovers the daemon there. `--stand-claude` without `--stand-socket`, or given empty, is refused at startup. A stand claude is anything that prints what `claude --bg` prints — a line `backgrounded · <short id> · <name>` — and makes the stand's daemon list that session.
 

@@ -50,11 +50,10 @@ make window-app       # bin/fleetdeck.app
 ```sh
 make build     # все бинари из cmd/* в bin/
 make test      # go test ./... -race -count=1
-make test-web  # тесты фронтенда, в родном раннере node
 make lint      # go vet, gofmt -l, golangci-lint run
 ```
 
-`make test` гоняет тесты Go, а через них и Python-тесты доски, поэтому ему нужен `python3`, и без него он отказывает словами. node ему не нужен: в окружении без node всё остальное проверяется полностью. CI гоняет и то и другое.
+`make test` гоняет тесты Go, а через них и Python-тесты доски, поэтому ему нужен `python3`, и без него он отказывает словами.
 
 На macOS AppKit-слой окна написан на Swift (`macos/`), поэтому для сборки и тестов окна нужен Xcode с тулчейном Swift; Makefile собирает этот слой первым. `make test-native` гоняет его Swift-тесты.
 

@@ -43,7 +43,6 @@ func TestThePortHolderIsNamedWhenItIsAFleetdeckPanel(t *testing.T) {
 	// The real snapshot type, marshalled the way the panel marshals it, so the
 	// field names read here are the ones a panel actually sends.
 	body, err := json.Marshal(state.Snapshot{Build: &buildinfo.Fingerprint{
-		Web:        "0123abcd",
 		Executable: "/Users/op/claude/fleetdeck/bin/fleetdeck.app/Contents/MacOS/fleetdeck",
 		Revision:   "97f564b0c1d2e3f4a5b6c7d8e9f00112233445566",
 		Modified:   true,
@@ -142,7 +141,7 @@ func TestAPanelThatCannotTakeItsPortNamesWhatHoldsIt(t *testing.T) {
 		want  string
 	}{
 		{"another fleetdeck panel", func(t *testing.T, ln net.Listener) {
-			body, _ := json.Marshal(state.Snapshot{Build: &buildinfo.Fingerprint{Web: "w", Executable: "/app/fleetdeck", Revision: "97f564b0c1d2"}})
+			body, _ := json.Marshal(state.Snapshot{Build: &buildinfo.Fingerprint{Executable: "/app/fleetdeck", Revision: "97f564b0c1d2"}})
 			serveOn(t, ln, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }))
 		}, "the port is held by fleetdeck 97f564b running from /app/fleetdeck"},
 		// Takes the connection from the backlog and never answers.

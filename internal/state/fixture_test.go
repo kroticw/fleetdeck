@@ -1,9 +1,8 @@
-package web
+package state_test
 
 import (
 	"bytes"
 	"encoding/json"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,10 +15,10 @@ import (
 	"github.com/kroticw/fleetdeck/internal/usage"
 )
 
-// fixturePath is the snapshot the frontend's own tests render from. It lives
-// under web/tests/, deliberately outside every go:embed pattern in this package,
-// so no test data can reach the binary or the HTTP surface.
-var fixturePath = filepath.Join("tests", "testdata", "snapshot.json")
+// fixturePath is the snapshot the native client's tests decode
+// (macos/Tests/FleetdeckCoreTests, fixtureSnapshot): the panel's JSON as the
+// app receives it, written from the real structs below.
+var fixturePath = filepath.Join("testdata", "snapshot.json")
 
 // updateEnv regenerates the fixture instead of comparing against it. Set it when
 // a field is legitimately added to or renamed in a snapshot, then read the diff.
@@ -41,7 +40,7 @@ const cardBody = "# Fleet UI <panel> \"v2\"\n" +
 // snapshotFixture builds a snapshot out of the real structs, so every JSON name
 // in the golden file comes from a struct tag rather than from something typed
 // twice. A field renamed in internal/board or internal/state fails this test
-// instead of quietly rendering an empty panel in the browser.
+// instead of quietly rendering an empty board in the app.
 func snapshotFixture() state.Snapshot {
 	at := time.Date(2026, 9, 9, 12, 0, 0, 0, time.UTC)
 	cost := 1.25
@@ -68,7 +67,7 @@ func snapshotFixture() state.Snapshot {
 					Source:     "shell",
 					// Says("") rather than nil: this fixture stands for a session from the
 					// daemon, which always sends the key. nil would make the golden file
-					// omit "needs" entirely and quietly teach the frontend tests that a
+					// omit "needs" entirely and quietly teach the client tests that a
 					// perfectly ordinary session is one nothing is known about.
 					Needs: daemon.Says(""),
 				},
@@ -144,25 +143,13 @@ func TestSnapshotFixtureMatchesStructs(t *testing.T) {
 
 	want, err := os.ReadFile(fixturePath)
 	if err != nil {
-		t.Fatalf("read %s: %v (regenerate it with %s=1 go test ./web)", fixturePath, err, updateEnv)
+		t.Fatalf("read %s: %v (regenerate it with %s=1 go test ./internal/state)", fixturePath, err, updateEnv)
 	}
 	if !bytes.Equal(got, want) {
 		t.Fatalf("%s no longer matches what state.Snapshot marshals to.\n"+
-			"The frontend tests render from this file, so a field renamed in\n"+
-			"internal/board or internal/state has to reach web/js as well.\n"+
-			"Regenerate with %s=1 go test ./web and review the diff.\n\n"+
+			"The native client's tests decode this file, so a field renamed in\n"+
+			"internal/board or internal/state has to reach macos/ as well.\n"+
+			"Regenerate with %s=1 go test ./internal/state and review the diff.\n\n"+
 			"marshalled:\n%s\nfixture:\n%s", fixturePath, updateEnv, got, want)
-	}
-}
-
-// TestEmbedExcludesTestData is the other half of that arrangement: the fixture
-// and the frontend tests must stay out of the binary. go:embed patterns are easy
-// to widen by accident — an "all:" prefix or a bare "." would sweep both in — and
-// nothing else in the build would notice.
-func TestEmbedExcludesTestData(t *testing.T) {
-	for _, name := range []string{"tests", "tests/testdata/snapshot.json", "package.json"} {
-		if _, err := fs.Stat(FS, name); err == nil {
-			t.Errorf("%s is embedded in web.FS and is reachable over HTTP; it must not be", name)
-		}
 	}
 }

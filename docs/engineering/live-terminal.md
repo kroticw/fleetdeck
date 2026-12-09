@@ -2,7 +2,7 @@
 
 These are facts about the live terminal and the layers around it. Each one was established while the live terminal was being built (September 2026, Claude Code 2.1.263, xterm.js 6.0.0, webview_go). They are the facts that cost a day to find and that nothing else in the repository records. Each says how it was established: **measured** (observed on a live system), **read** (in a binary or in code), or **decided** (a choice, with its reason).
 
-The terminals in the macOS window are native (SwiftTerm, `LiveTerminal.swift`); xterm.js, and the xterm facts below, hold for a browser tab only. Read this before changing `web/js/liveterminal.js`, `internal/server/pty.go` or the window, and before building a test stand. The daemon's own wire protocol is in [`docs/protocol/daemon-control-socket.md`](../protocol/daemon-control-socket.md). This page is about what our side does around it.
+The terminals in the macOS window are native (SwiftTerm, `LiveTerminal.swift`). xterm.js, the page, the node tests and the fake DOM below belonged to the browser board, removed in phase 5d (see [window-and-panel.md](window-and-panel.md)); those facts are history, kept for the reasoning. Read this before changing `web/js/liveterminal.js`, `internal/server/pty.go` or the window, and before building a test stand. The daemon's own wire protocol is in [`docs/protocol/daemon-control-socket.md`](../protocol/daemon-control-socket.md). This page is about what our side does around it.
 
 ## 1. The path a byte takes
 

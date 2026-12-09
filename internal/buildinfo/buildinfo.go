@@ -1,15 +1,8 @@
-// Package buildinfo says which build of the panel is running: what it would
-// serve a browser, where the binary is, which commit it came from and when it
-// was built.
+// Package buildinfo says which build of the panel is running: where the
+// binary is, which commit it came from and when it was built.
 //
 // Each field answers its own question, and none of them answers another's:
 //
-//   - Web is a hash of the embedded web interface. It changes exactly when
-//     what a browser would receive changes, and it is the only field the page
-//     compares to decide it is out of date. The commit cannot do that job: a
-//     commit touching only Go code changes it while the page stays the same,
-//     and two builds of one commit with different uncommitted edits share it
-//     while their pages differ.
 //   - Executable is the path of the running binary. More than one install of
 //     fleetdeck can exist on a machine, and "which one is answering on the
 //     port" is otherwise a question for a terminal.
@@ -27,11 +20,6 @@
 package buildinfo
 
 import (
-	"crypto/sha256"
-	"encoding/binary"
-	"encoding/hex"
-	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -48,7 +36,6 @@ var versionOf = version.String
 // known", never "false" or "none": a binary built outside a checkout has no
 // revision to report, and says so by leaving it empty.
 type Fingerprint struct {
-	Web        string    `json:"web"`
 	Version    string    `json:"version,omitempty"`
 	Executable string    `json:"executable,omitempty"`
 	Revision   string    `json:"revision,omitempty"`
@@ -60,40 +47,6 @@ type Fingerprint struct {
 	// terminal say. Not about the build, strictly -- it sits beside Executable
 	// as the other half of "which panel is this".
 	Owner int `json:"owner,omitempty"`
-}
-
-// WebHash hashes every regular file in fsys by path and content.
-//
-// fs.WalkDir visits entries in lexical order, so the result depends only on
-// what the files are, never on the order anything happened to list them. Each
-// file contributes its path, a NUL, its length and then its bytes: without
-// the separator and the length, "ab" holding "c" and "a" holding "bc" would
-// feed the hash the same bytes.
-func WebHash(fsys fs.FS) (string, error) {
-	h := sha256.New()
-	err := fs.WalkDir(fsys, ".", func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		data, err := fs.ReadFile(fsys, path)
-		if err != nil {
-			return err
-		}
-		h.Write([]byte(path))
-		h.Write([]byte{0})
-		var size [8]byte
-		binary.BigEndian.PutUint64(size[:], uint64(len(data)))
-		h.Write(size[:])
-		h.Write(data)
-		return nil
-	})
-	if err != nil {
-		return "", fmt.Errorf("hashing the web interface: %w", err)
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // Executable is the path of the running binary, or "" when it cannot be found.
@@ -110,23 +63,16 @@ func Executable() string {
 	return exe
 }
 
-// Read fingerprints the running binary over the web interface it serves.
-func Read(web fs.FS) (Fingerprint, error) {
+// Read fingerprints the running binary.
+func Read() Fingerprint {
 	info, _ := debug.ReadBuildInfo()
-	f, err := read(web, Executable(), info)
-	if err != nil {
-		return f, err
-	}
+	f := read(Executable(), info)
 	f.Version = versionOf()
-	return f, nil
+	return f
 }
 
-func read(web fs.FS, exe string, info *debug.BuildInfo) (Fingerprint, error) {
-	hash, err := WebHash(web)
-	if err != nil {
-		return Fingerprint{}, err
-	}
-	f := Fingerprint{Web: hash, Executable: exe}
+func read(exe string, info *debug.BuildInfo) Fingerprint {
+	f := Fingerprint{Executable: exe}
 	if info != nil {
 		fromBuildInfo(&f, info)
 	}
@@ -135,7 +81,7 @@ func read(web fs.FS, exe string, info *debug.BuildInfo) (Fingerprint, error) {
 			f.BuiltAt = st.ModTime()
 		}
 	}
-	return f, nil
+	return f
 }
 
 func fromBuildInfo(f *Fingerprint, info *debug.BuildInfo) {

@@ -67,11 +67,11 @@ func count(_ text: String, _ part: String) -> Int { text.components(separatedBy:
 
 func matches(_ text: String, _ pattern: String) -> Bool { text.contains(try! Regex(pattern)) }
 
-/// The panel's own fixture, shared with the JS tests.
+/// The panel's own fixture (internal/state/fixture_test.go writes it from the Go structs).
 func fixtureSnapshot() throws -> Snapshot {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
-    return try Snapshot.decode(Data(contentsOf: root.appending(path: "web/tests/testdata/snapshot.json")))
+    return try Snapshot.decode(Data(contentsOf: root.appending(path: "internal/state/testdata/snapshot.json")))
 }
 
 let fixtureCardNames: Set<String> = {

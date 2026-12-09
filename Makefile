@@ -116,7 +116,7 @@ else
 EXPECT_SEAL := developer-id
 endif
 
-.PHONY: build test test-web lint run verify-ldflags dist verify-dist dist-app verify-dist-app notarize-app dist-dmg verify-dist-dmg notarize-dmg publish-release dmg-background dmg-layout fleetdeck window-app dev-app install icon native-spike test-native swift-layer
+.PHONY: build test lint run verify-ldflags dist verify-dist dist-app verify-dist-app notarize-app dist-dmg verify-dist-dmg notarize-dmg publish-release dmg-background dmg-layout fleetdeck window-app dev-app install icon native-spike test-native swift-layer
 
 # Build every command under ./cmd into $(BINDIR) -- fleetdeck-window only on darwin,
 # see BUILD_BIN_NAMES above.
@@ -159,38 +159,6 @@ test-native:
 # On darwin the window's tests build it with cgo, against DARWIN_SDKROOT.
 test: swift-layer
 	$(DARWIN_SDK_ENV) go test ./... -race -count=1
-
-# The frontend's own tests. Kept out of `make test` deliberately: node is not a
-# build requirement of this project, so a contributor without node still gets a
-# complete check of everything else. CI runs both.
-#
-# No npm and no dependencies: web/package.json exists only to tell node that the
-# files under web/ are ES modules, and web/tests/ sits outside web/embed.go's
-# go:embed patterns so nothing here reaches the binary.
-#
-# The test files are named one by one rather than by handing node the directory:
-# `node --test web/tests/` is read as a module specifier by some node versions and
-# fails with MODULE_NOT_FOUND before a single test runs, which is what CI hit on
-# node 24 while node 26 walked the directory happily.
-#
-# They are found with `find` rather than spelled out as a fixed list of globs.
-# A fixed list named only web/tests/, and the 23 tests under web/js/_tests/ went
-# unrun for as long as they existed while this target — and the CI job that calls
-# it — reported success: the tests were written, reviewed and merged, and nothing
-# ever executed them. There are two test directories because they are excluded
-# from the binary in two different ways (web/tests/ sits outside the go:embed
-# patterns; web/js/_tests/ sits inside js/ but is skipped because the "all:"
-# prefix is deliberately absent and plain directory walking ignores a leading
-# "_"), and a third one would be added the same way. `find` cannot miss it.
-#
-# `find` finding the right files does not by itself prove node ran every test
-# in them: a file whose test() call sits behind a condition that never holds
-# still exits 0, the same way the missing-file bug above did, because nothing
-# is left standing to fail. scripts/run-web-tests.sh runs node and then checks
-# its own output for exactly that — see the script's own comment for why a
-# plain pass/fail count was tried first and was not enough.
-test-web:
-	@scripts/run-web-tests.sh
 
 lint:
 	@command -v golangci-lint >/dev/null 2>&1 || { \

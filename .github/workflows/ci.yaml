@@ -67,20 +67,6 @@ jobs:
       - run: make build
       - run: make verify-ldflags
 
-  web-tests:
-    # The frontend has no build step and no dependencies, so this needs node and
-    # nothing else — not the Go toolchain, and not both operating systems the
-    # `check` matrix covers: these tests exercise pure ES modules against a stubbed
-    # fetch and a stub document, and nothing in them can be platform-specific.
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: '24'
-      - run: make test-web
-
   docs-parity:
     # A documentation check has no reason to run on both operating systems the
     # `check` job matrix covers, and needs no Go toolchain at all.
@@ -290,8 +276,8 @@ jobs:
         run: scripts/ci-window-stand.sh new/fleetdeck.app 7875 out/wizard-dark exec wizard
       # With the new card form open: frosted glass over content, and the
       # capsules around it are held to the window's material by
-      # scripts/standcheck, from what the pages measure of themselves
-      # (web/js/standcontrols.js). Glass, dark and light, here; opaque below.
+      # scripts/standcheck, from what the window measures of itself.
+      # Glass, dark and light, here; opaque below.
       # The fleet menu is checked in a frame of its own, so that the form's
       # frame shows the form alone.
       - name: This build's window in its frame, glass, dark, with the new card form open
