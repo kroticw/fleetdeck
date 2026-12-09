@@ -12,13 +12,13 @@ import (
 	"unsafe"
 )
 
-// frame is the glass frame over the board's web view (frame_darwin.c). Every
-// method is AppKit and runs on the main thread.
+// frame is the glass frame on the window's wall (Frame.swift). Every method is
+// AppKit and runs on the main thread.
 type frame struct{ p unsafe.Pointer }
 
-// installFrame puts the frame into window, the pointer webview's Window()
-// returns, around the web view that is its content view. The panels take their
-// material from setMode and their place from layout.
+// installFrame puts the frame into window, the pointer the app window's
+// Window() returns, over the wall that is its content view. The panels take
+// their material from setMode and their place from layout.
 func installFrame(window unsafe.Pointer) *frame {
 	return &frame{p: C.fd_frame_install(window)}
 }
@@ -70,7 +70,7 @@ func fleetdeckResize(side *C.char, phase C.int, x C.double) {
 	}
 }
 
-// panelContent is the view a side surface's web view goes into.
+// panelContent is the view a native side panel goes into.
 func (f *frame) panelContent(side string) unsafe.Pointer {
 	if side == "sessions" {
 		return C.fd_frame_panel_content(f.p, 1)
@@ -95,10 +95,6 @@ func (f *frame) board() unsafe.Pointer    { return C.fd_frame_board(f.p) }
 
 // boardLayer is the view the native board goes into.
 func (f *frame) boardLayer() unsafe.Pointer { return C.fd_frame_board_layer(f.p) }
-
-// boardObserved says whether installing the frame set WebKit's navigation
-// delegate on the board; observeBoardNavigation says where its events go.
-func (f *frame) boardObserved() bool { return C.fd_frame_board_observed(f.p) != 0 }
 
 func fdRect(r rect) C.fd_rect {
 	return C.fd_rect{x: C.double(r.X), y: C.double(r.Y), w: C.double(r.W), h: C.double(r.H)}

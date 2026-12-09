@@ -18,11 +18,10 @@ import (
 // keeps it in a file, and exits with the status a panic exits with. Nothing is
 // recovered into running on.
 //
-// On the main thread the guard is deferred right after the web view's
+// On the main thread the guard is deferred right after the window's
 // Destroy, so it runs before it. A panic inside a block on the main dispatch
-// queue — a w.Dispatch callback, a binding, or Go that AppKit or WebKit calls
-// on the main thread — unwinds through the C frames into main's deferred
-// calls. The first of them to run used to be w.Destroy(), and webview's
+// queue — a w.Dispatch callback, a binding, or Go that AppKit calls on the
+// main thread — unwinds through the C frames into main's deferred calls. The first of them to run used to be w.Destroy(), and webview's
 // destructor posts a block to the main queue and turns the run loop until that
 // block has run (deplete_run_loop_event_queue). The main queue is still inside
 // the block that panicked, so it never runs: the window spun at full CPU with

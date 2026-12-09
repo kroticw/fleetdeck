@@ -11,24 +11,22 @@ import (
 
 // The native board is the board: it is made with the side surfaces when the
 // panel answers for a fleet's board, and the band the window is dragged by is
-// its word while the frame is up, the word of the page in the board's web
-// view -- the start page, the wizard, the window's own -- otherwise.
+// its word while the frame is up. With the frame down a screen of the
+// window's own is up, which keeps the title bar's band itself
+// (Frame.applyBand): the controller gives none.
 
-func TestTheBandIsTheNativeBoardsWhileTheFrameIsUpAndThePagesOtherwise(t *testing.T) {
+func TestTheBandIsTheNativeBoardsWhileTheFrameIsUp(t *testing.T) {
 	c := started()
-	if got := c.topBand(30); !reflect.DeepEqual(got, []effect{setDragBand{Height: 30}}) {
-		t.Fatalf("the page's word with no frame: %#v", got)
+	if got := c.dragBand(); got != (setDragBand{Height: 0}) {
+		t.Fatalf("no frame: %#v, want none of the controller's", got)
 	}
 	c.boardUp("work")
-	if got := c.topBand(20); !reflect.DeepEqual(got, []effect{setDragBand{Height: 0}}) {
-		t.Fatalf("a page's word with the frame up: %#v, want the native board's none yet", got)
-	}
 	if got := c.nativeTopBand(52); !reflect.DeepEqual(got, []effect{setDragBand{Height: 52}}) {
 		t.Fatalf("the native board's word: %#v", got)
 	}
 	c.boardShowsOwnPage()
-	if got := c.dragBand(); got != (setDragBand{Height: 20}) {
-		t.Fatalf("the frame down: %#v, want the page's band again", got)
+	if got := c.dragBand(); got != (setDragBand{Height: 0}) {
+		t.Fatalf("the frame down: %#v, want none", got)
 	}
 }
 

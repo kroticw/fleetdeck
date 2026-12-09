@@ -97,6 +97,24 @@ func defaultsDouble(key string, fallback float64) float64 {
 	return v
 }
 
+// lastFleetKey is the fleet the window last showed a board of, which the start
+// screen marks (the page kept it in localStorage, web/js/fleet.js
+// rememberedFleet).
+const lastFleetKey = "lastFleet"
+
+func defaultsString(key string) string {
+	c := C.CString(key)
+	defer C.free(unsafe.Pointer(c))
+	return C.GoString(C.fd_defaults_string(c))
+}
+
+func setDefaultsString(key, value string) {
+	k, v := C.CString(key), C.CString(value)
+	defer C.free(unsafe.Pointer(k))
+	defer C.free(unsafe.Pointer(v))
+	C.fd_defaults_set_string(k, v)
+}
+
 func defaultsBool(key string) bool {
 	c := C.CString(key)
 	defer C.free(unsafe.Pointer(c))

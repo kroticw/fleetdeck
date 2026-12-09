@@ -205,7 +205,7 @@ It passes only when the new window reports `alive`, `panel`, `swapped` and `done
 
 The measurements below were taken when the job ran from v0.10.0 alone, as `update-from-v0-10-0`.
 
-**Measured on the runner, 2026-09-14.** Before the new window took the panel over ahead of making its window, the job failed by the deadline in every run: making the web view alone took 1.1–1.6 s after the process started, the glass frame another 0.8 s or more, and the takeover had not begun when v0.10.0 gave up. With the takeover first, the new window reported `alive` 51 ms, `panel` 399 ms, `swapped` 809 ms and `done` 963 ms after it was started, against v0.10.0's 2436 ms. One `lsregister -dump` took 8 s.
+**Measured on the runner, 2026-09-14.** Before the new window took the panel over ahead of making its window, the job failed by the deadline in every run: making the web view alone took 1.1–1.6 s after the process started, the glass frame another 0.8 s or more, and the takeover had not begun when v0.10.0 gave up. With the takeover first, the new window reported `alive` 51 ms, `panel` 399 ms, `swapped` 809 ms and `done` 963 ms after it was started, against v0.10.0's 2436 ms. One `lsregister -dump` took 8 s. (Since phase 5c the window makes no web view; the takeover still runs before the window is made.)
 
 Each mutant was a temporary commit on the branch, reverted after its run:
 
@@ -231,7 +231,7 @@ This job therefore requires nothing of LaunchServices while the bundle swapped o
 
 - **The button, the download and the seal, in CI's update from a release.** `update-from-release` replaces exactly three things: the source — this branch's app is unpacked from a local archive, where the release downloads one; `Seal.Verify` — not asked, since this branch's app is sealed ad hoc on a runner with no certificate; and the press — `Update.Run` is called directly. A green check means the release's handover reaches done with this branch's window on a runner. It does not mean the button, the download or the signature check were tried.
 - **The releases between.** Only the previous release and v0.10.0 are updated from. That v0.10.1 and v0.11.0 to v0.13.0 match a profile says how their window starts things, not that their own `Update.Run` was run.
-- **The press itself.** Everything above the button is measured; the button calls `supervisor.Update` through `runUpdate`, and the acceptance calls `supervisor.Update`. A click into a WKWebView cannot be made from a test.
+- **The press itself.** Everything above the button is measured; the button calls `supervisor.Update` through `runUpdate`, and the acceptance calls `supervisor.Update`. A click into the window (a WKWebView then; native SwiftUI since phase 5c) cannot be made from a test.
 - **An app in `/Applications` replacing itself**, rather than a stand at a path of its own. The difference is the directory's permissions, which are checked and refused in words, and App Translocation, which needs a quarantine attribute this never sets.
 - **Two published releases.** The stand was built locally rather than downloaded, so "the app a person installed" has still not been the thing doing the updating.
 - **A machine with no Xcode and no Command Line Tools.** `codesign` and `spctl` are part of macOS and are called by absolute path, so this is expected to hold; it is read from where the binaries live, not measured on such a machine.

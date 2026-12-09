@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -63,10 +64,12 @@ func TestAWindowInAStagingDirectoryWithNothingInstalledBesideItSaysSo(t *testing
 		t.Fatalf("whereToRun(%q) with nothing installed = %+v; want a refusal naming /Applications/fleetdeck.app", exe, got)
 	}
 	page := stagedPage(got)
-	for _, want := range []string{"/Applications/.fleetdeck-update/fleetdeck.app", "/Applications/fleetdeck.app"} {
-		if !strings.Contains(page, want) {
-			t.Errorf("the refusal page does not name %s:\n%s", want, page)
-		}
+	if page.State != ownStaged || page.URL != "/Applications/.fleetdeck-update/fleetdeck.app" || page.Installed != "/Applications/fleetdeck.app" || page.Detail != "" {
+		t.Errorf("the refusal page: %+v, want both bundles named", page)
+	}
+	got.err = errors.New("open: exit status 1")
+	if page := stagedPage(got); page.Detail != "open: exit status 1" {
+		t.Errorf("an open that failed: %+v, want why", page)
 	}
 }
 

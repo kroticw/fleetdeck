@@ -6,8 +6,7 @@ import FleetdeckGoExports
 // main thread.
 
 /// The target of Reload and Check for Updates…: the window, not the responder
-/// chain. WKWebView's own reload: would reach only the focused one of the
-/// window's three web views.
+/// chain: the window reloads every native surface, not only the focused one.
 @MainActor
 private final class MenuTarget: NSObject {
     static let shared = MenuTarget()
@@ -39,7 +38,7 @@ public func installMenu(_ appName: UnsafePointer<CChar>) {
                                    action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         menubar.addItem(submenu: appMenu, titled: name)
 
-        // The menu is the only route for Cmd+X/C/V/A/Z into the web views. A
+        // The menu is the only route for Cmd+X/C/V/A/Z into the text fields. A
         // capital "Z" is Cmd+Shift+Z: AppKit reads the case as Shift.
         let edit = NSMenu(title: "Edit")
         edit.addItem(NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z"))
@@ -75,7 +74,7 @@ private extension NSMenu {
 // --- close-to-hide ---------------------------------------------------------
 //
 // Closing the window must not decide the panel's or a session's fate: the red
-// button hides the window, the process and its web views keep running, and a
+// button hides the window, the process and its surfaces keep running, and a
 // Dock click brings the same window back.
 
 @MainActor

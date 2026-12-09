@@ -4,9 +4,9 @@ package main
 
 import "net/url"
 
-// navDecision is what a surface's web view does with a navigation (spec 6.7):
-// load it, hand it to the board, or open it in the system browser. The zero
-// value cancels it.
+// navDecision is what a native surface's way to an address comes to (spec
+// 6.7): its own page, the window's to open, or the system browser's. The zero
+// value goes nowhere.
 type navDecision struct {
 	Allow    bool
 	Board    string
@@ -15,8 +15,8 @@ type navDecision struct {
 
 // navigationDecision keeps a surface on its own page. panelURL is the panel's
 // address, pageURL the surface's page on it, target where the page is going.
-// Another page of the panel -- the setup page, another fleet, the start page --
-// opens in the board, where pages are shown; another site opens in the browser;
+// Another address of the panel -- the wizard, another fleet, the start -- is
+// the window's to open (boardopen.go); another site opens in the browser;
 // anything that is not http or https goes nowhere.
 func navigationDecision(panelURL, pageURL, target string) navDecision {
 	t, err := url.Parse(target)

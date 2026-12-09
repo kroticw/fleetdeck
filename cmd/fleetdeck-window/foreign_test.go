@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"html"
 	"os"
 	"path/filepath"
@@ -125,25 +126,23 @@ func TestAPanelOfAnotherBuildIsNamedWithBothBuildsAndItsBinary(t *testing.T) {
 	if n == nil {
 		t.Fatal("no notice for a panel of another build")
 	}
-	page := noticeHTML(n)
+	page := drawn(n)
 	for _, want := range []string{testURL, "de3aa16", "v0.9.0", "/Users/op/.local/bin/fleetdeck"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the notice lacks %q:\n%s", want, page)
 		}
 	}
-	if !n.CanReplace || !strings.Contains(page, replaceBindingName) {
-		t.Errorf("a panel from a terminal is not offered to be replaced: %+v\n%s", n, page)
-	}
 	// The button names the panel it replaces: the PID on the port when the
 	// notice was drawn, which the press hands back.
-	if !strings.Contains(page, `data-fleetdeck-arg="31337"`) {
-		t.Errorf("the button does not name the panel it replaces:\n%s", page)
+	if !n.CanReplace || n.view().PID != terminalPID {
+		t.Errorf("a panel from a terminal is not offered to be replaced: %+v\n%s", n, page)
 	}
-	// The header is the panel's, and says the panel's build; the notice marks
-	// it as the panel's, not the app's.
-	if !strings.Contains(page, "#header .build-rev::before") {
-		t.Errorf("the notice does not mark the header's build as the panel's:\n%s", page)
-	}
+}
+
+// drawn is the notice as the native strip is handed it, as JSON.
+func drawn(n *notice) string {
+	raw, _ := json.Marshal(n.view())
+	return string(raw)
 }
 
 // Without the PID on the port a press could not be checked against what is
@@ -151,7 +150,7 @@ func TestAPanelOfAnotherBuildIsNamedWithBothBuildsAndItsBinary(t *testing.T) {
 func TestAPanelWhoseProcessWasNotFoundIsNotOfferedToBeReplaced(t *testing.T) {
 	holder := &supervisor.PanelBuild{Revision: oldRev, Executable: "/Users/op/.local/bin/fleetdeck"}
 	n := noticeFor(release, testURL, answering(holder), t.TempDir())
-	if n == nil || n.CanReplace || strings.Contains(noticeHTML(n), replaceBindingName) {
+	if n == nil || n.CanReplace || n.view().PID != 0 {
 		t.Fatalf("noticeFor = %+v, want a notice with no button", n)
 	}
 }
@@ -194,7 +193,7 @@ func TestAPanelTheLaunchAgentKeepsIsNamedWithTheAgentAndHowToRemoveIt(t *testing
 	if n == nil || n.Agent == nil || !n.Agent.Holds {
 		t.Fatalf("noticeFor = %+v, want the agent named as what keeps the panel", n)
 	}
-	page := noticeHTML(n)
+	page := drawn(n)
 	for _, want := range []string{launchAgentLabel, agent, "launchctl bootout gui/$(id -u)/" + launchAgentLabel, "rm "} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the notice lacks %q:\n%s", want, page)
@@ -202,13 +201,13 @@ func TestAPanelTheLaunchAgentKeepsIsNamedWithTheAgentAndHowToRemoveIt(t *testing
 	}
 	// launchd would start the panel again the moment it was stopped: removing
 	// the agent is the person's, and a button here would only fight launchd.
-	if n.CanReplace || strings.Contains(page, replaceBindingName) {
+	if n.CanReplace || n.view().PID != 0 || !n.view().AgentHolds {
 		t.Errorf("a panel the agent keeps is offered to be replaced:\n%s", page)
 	}
 }
 
 // The command is copied into a terminal: it must survive a quote in the path,
-// as a shell reads it, once the page's own escaping is undone.
+// as a shell reads it.
 func TestTheCommandToRemoveTheAgentSurvivesAQuoteInItsPath(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "o'brien")
 	exe := filepath.Join(home, ".local", "bin", "fleetdeck")
@@ -218,8 +217,8 @@ func TestTheCommandToRemoveTheAgentSurvivesAQuoteInItsPath(t *testing.T) {
 		t.Fatalf("noticeFor = %+v, want the agent named", n)
 	}
 	want := "rm '" + strings.ReplaceAll(agent, "'", `'\''`) + "'"
-	if page := html.UnescapeString(noticeHTML(n)); !strings.Contains(page, want) {
-		t.Errorf("the notice does not carry %s:\n%s", want, page)
+	if got := n.view().RemoveAgent; !strings.Contains(got, want) {
+		t.Errorf("the notice does not carry %s:\n%s", want, got)
 	}
 	if got := shellQuote(`a'b`); got != `'a'\''b'` {
 		t.Errorf(`shellQuote("a'b") = %s`, got)
@@ -238,7 +237,7 @@ func TestAnAgentStartingAnotherBinaryIsNamedButNotAsThePanelsKeeper(t *testing.T
 	if !n.CanReplace {
 		t.Error("a panel the agent does not keep is not offered to be replaced")
 	}
-	if page := noticeHTML(n); !strings.Contains(page, launchAgentLabel) {
+	if page := drawn(n); !strings.Contains(page, launchAgentLabel) || n.view().AgentHolds {
 		t.Errorf("the notice does not name the agent:\n%s", page)
 	}
 }
@@ -260,11 +259,11 @@ func TestAPanelOfAnotherWindowStillOpenSaysSoAndOffersNoReplace(t *testing.T) {
 	if n == nil {
 		t.Fatal("no notice for another window's panel of another build")
 	}
-	page := noticeHTML(n)
-	if !strings.Contains(page, "4242") {
+	page := drawn(n)
+	if n.view().OtherWindow != 4242 {
 		t.Errorf("the notice does not name the other window:\n%s", page)
 	}
-	if n.CanReplace || strings.Contains(page, replaceBindingName) {
+	if n.CanReplace || n.view().PID != 0 {
 		t.Errorf("the panel of a window still open is offered to be replaced:\n%s", page)
 	}
 }
@@ -274,47 +273,24 @@ func TestSomethingThatIsNotAPanelIsSaidToBeNone(t *testing.T) {
 	if n == nil || !n.NotAPanel {
 		t.Fatalf("noticeFor(not a panel) = %+v, want a notice saying so", n)
 	}
-	page := noticeHTML(n)
-	if !strings.Contains(page, "не панель fleetdeck") {
+	page := drawn(n)
+	if !n.view().NotAPanel {
 		t.Errorf("the notice does not say it is not a fleetdeck panel:\n%s", page)
 	}
-	if n.CanReplace || strings.Contains(page, replaceBindingName) {
+	if n.CanReplace || n.view().PID != 0 {
 		t.Errorf("something that is not a panel is offered to be replaced:\n%s", page)
 	}
 }
 
-func TestANoticeOfNothingIsNoMarkup(t *testing.T) {
-	if got := noticeHTML(nil); got != "" {
-		t.Fatalf("noticeHTML(nil) = %q, want empty", got)
-	}
-}
-
-func TestTheNoticeEscapesWhatThePanelSaysOfItself(t *testing.T) {
-	const evil = `"></style><script>alert(1)</script>`
-	holder := &supervisor.PanelBuild{Version: evil, Revision: evil, Executable: evil, PID: terminalPID}
-	page := noticeHTML(noticeFor(build{Version: evil, Revision: releaseRev}, "http://x/"+evil, answering(holder), t.TempDir()))
-	if strings.Contains(page, "<script>alert(1)</script>") || strings.Count(page, "</style>") != 1 {
-		t.Fatalf("the notice carries what the panel said unescaped:\n%s", page)
-	}
-}
-
-// The page half of the notice is a script the window puts into every page it
-// loads; the Go half is the bindings it calls. Two languages, one agreement.
-func TestTheNoticeScriptCallsTheBindingsTheWindowBinds(t *testing.T) {
-	for _, name := range []string{noticeBindingName, noticeShownBindingName, noticeRepaintFunction, noticeElementID, "fleetdeckArg"} {
-		if !strings.Contains(noticeScript, name) {
-			t.Errorf("the notice script does not use %q", name)
-		}
-	}
-	n := noticeFor(release, testURL, answering(&supervisor.PanelBuild{Revision: oldRev, PID: terminalPID}), t.TempDir())
-	if page := noticeHTML(n); !strings.Contains(page, `id="`+noticeElementID+`"`) {
-		t.Errorf("the notice is not the element the script looks for:\n%s", page)
+func TestANoticeOfNothingDrawsNothing(t *testing.T) {
+	var n *notice
+	if got := n.view(); got != nil {
+		t.Fatalf("(*notice)(nil).view() = %+v, want none", got)
 	}
 }
 
 // A press is taken only for the notice shown now, and only for a panel it
-// offers to replace. The page belongs to the panel and can call the binding
-// itself, with any number; a page left from an earlier notice can too.
+// offers to replace: a press can come from a strip drawn for an earlier notice.
 func TestAPressIsTakenOnlyForTheNoticeShownNow(t *testing.T) {
 	holder := &supervisor.PanelBuild{Revision: oldRev, Executable: "/Users/op/.local/bin/fleetdeck", PID: terminalPID}
 	n := noticeFor(release, testURL, answering(holder), t.TempDir())
@@ -386,8 +362,8 @@ func TestTheLogLineQuotesWhatThePanelSaysOfItself(t *testing.T) {
 	}
 }
 
-// Every look of the keeper can bring the same notice again; the page is
-// repainted, and the log written, only when what it says changes.
+// Every look of the keeper can bring the same notice again; the strip is
+// drawn again, and the log written, only when what it says changes.
 func TestTheNoticeCountsAsChangedOnlyWhenItSaysSomethingElse(t *testing.T) {
 	var p panelNotice
 	other := func() *notice {
@@ -397,8 +373,8 @@ func TestTheNoticeCountsAsChangedOnlyWhenItSaysSomethingElse(t *testing.T) {
 	if !p.set(first) {
 		t.Error("the first notice did not count as a change")
 	}
-	if p.page() != noticeHTML(other()) {
-		t.Errorf("page() = %q, want the notice's markup", p.page())
+	if p.drawn != *other().view() {
+		t.Errorf("drawn = %+v, want the notice's", p.drawn)
 	}
 	if p.current() != first {
 		t.Errorf("current() = %+v, want the notice set", p.current())
@@ -406,8 +382,8 @@ func TestTheNoticeCountsAsChangedOnlyWhenItSaysSomethingElse(t *testing.T) {
 	if p.set(other()) {
 		t.Error("the same notice again counted as a change")
 	}
-	if !p.set(nil) || p.page() != "" || p.current() != nil {
-		t.Errorf("clearing the notice: page() = %q, current() = %+v", p.page(), p.current())
+	if !p.set(nil) || p.drawn != (noticeView{}) || p.current() != nil {
+		t.Errorf("clearing the notice: drawn = %+v, current() = %+v", p.drawn, p.current())
 	}
 	if p.set(nil) {
 		t.Error("no notice after no notice counted as a change")
@@ -418,7 +394,7 @@ func TestTheScreenSaysAPanelIsReplacedBecauseThePersonAsked(t *testing.T) {
 	s := &screen{url: testURL, logPath: "/log"}
 	s.on(supervisor.Event{State: supervisor.Answering})
 	_, html := s.on(supervisor.Event{State: supervisor.Replacing, Asked: true, Detail: "the panel at " + testURL})
-	if !strings.Contains(html, "Заменяю панель") || strings.Contains(html, "оставленная прежним окном") {
+	if html.String() != ownReplacing || !html.Asked {
 		t.Fatalf("on(Replacing, asked) = %q; want the replacing page, not the one about a left-behind panel", html)
 	}
 }

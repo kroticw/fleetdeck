@@ -20,6 +20,10 @@ double fd_defaults_double(const char *key, int *found);
 void fd_defaults_set_double(const char *key, double value);
 int fd_defaults_bool(const char *key);
 void fd_defaults_set_bool(const char *key, int value);
+// A string default, "" for a key never set; the string is the Swift layer's
+// until the next call.
+const char *fd_defaults_string(const char *key);
+void fd_defaults_set_string(const char *key, const char *value);
 // fd_defaults_use_suite sends every later default of this process to the suite
 // named name instead of the app's own defaults.
 void fd_defaults_use_suite(const char *name);

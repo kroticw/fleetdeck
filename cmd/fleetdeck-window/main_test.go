@@ -33,11 +33,12 @@ func TestDefaultURLMatchesTheStatusReporterConvention(t *testing.T) {
 // to run the binary -- exactly the "quiet failure disguised as success"
 // class this project has spent this session catching in other packages.
 //
-// hasWebKitDylib is a thin wrapper around debug/macho, part of the Go
+// hasDylib says whether the binary at path links framework ("WebKit.framework",
+// "Cocoa.framework"). A thin wrapper around debug/macho, part of the Go
 // standard library -- no external tool (otool, lipo) has to exist on
 // whatever runs this test, so the check itself can never silently skip for
 // a missing tool.
-func hasWebKitDylib(path string) (bool, error) {
+func hasDylib(path, framework string) (bool, error) {
 	f, err := macho.Open(path)
 	if err != nil {
 		return false, err
@@ -48,7 +49,7 @@ func hasWebKitDylib(path string) (bool, error) {
 		if !ok {
 			continue
 		}
-		if strings.Contains(dylib.Name, "WebKit.framework") {
+		if strings.Contains(dylib.Name, framework) {
 			return true, nil
 		}
 	}
@@ -67,33 +68,37 @@ func buildBinary(t *testing.T, dir, pkgDir string) string {
 	return out
 }
 
-// TestWindowBinaryLinksAgainstWebKit is the loud-failure guarantee itself:
+// TestWindowBinaryLinksAppKitAndNoWebKit is the loud-failure guarantee itself:
 // the actual cmd/fleetdeck-window binary, built the same way any build of
-// this repository builds it, must really be linked against WebKit.framework
-// -- not merely present as a file on disk.
-func TestWindowBinaryLinksAgainstWebKit(t *testing.T) {
+// this repository builds it, must really be linked against Cocoa.framework
+// -- cgo engaged, not merely a file on disk -- and, since phase 5c, the window
+// has no web view: nothing in it links WebKit.framework.
+func TestWindowBinaryLinksAppKitAndNoWebKit(t *testing.T) {
 	if runtime.GOOS != "darwin" {
-		t.Skip("WebKit.framework is a macOS concept; this only means something on darwin")
+		t.Skip("frameworks are a macOS concept; this only means something on darwin")
 	}
 	wd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
 	bin := buildBinary(t, t.TempDir(), wd)
-	ok, err := hasWebKitDylib(bin)
+	cocoa, err := hasDylib(bin, "Cocoa.framework")
 	if err != nil {
 		t.Fatalf("reading %s as Mach-O: %v", bin, err)
 	}
-	if !ok {
-		t.Fatal("cmd/fleetdeck-window's own binary is not linked against WebKit.framework -- cgo did not really engage")
+	if !cocoa {
+		t.Fatal("cmd/fleetdeck-window's own binary is not linked against Cocoa.framework -- cgo did not really engage")
+	}
+	if webkit, _ := hasDylib(bin, "WebKit.framework"); webkit {
+		t.Fatal("cmd/fleetdeck-window links WebKit.framework: the window has no web view any more")
 	}
 }
 
-// TestHasWebKitDylibSaysNoOnAPlainBinary is the mutation self-check the task
-// asked for: hasWebKitDylib is itself untested code until something proves
-// it can say "no". Without this, TestWindowBinaryLinksAgainstWebKit passing
-// would be indistinguishable from a checker that always returns true.
-func TestHasWebKitDylibSaysNoOnAPlainBinary(t *testing.T) {
+// TestHasDylibSaysNoOnAPlainBinary is the mutation self-check the task asked
+// for: hasDylib is itself untested code until something proves it can say
+// "no". Without this, TestWindowBinaryLinksAppKitAndNoWebKit passing would be
+// indistinguishable from a checker that always returns true.
+func TestHasDylibSaysNoOnAPlainBinary(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("the comparison only means something against darwin Mach-O binaries")
 	}
@@ -105,11 +110,11 @@ func TestHasWebKitDylibSaysNoOnAPlainBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := buildBinary(t, dir, dir)
-	ok, err := hasWebKitDylib(bin)
+	ok, err := hasDylib(bin, "Cocoa.framework")
 	if err != nil {
 		t.Fatalf("reading %s as Mach-O: %v", bin, err)
 	}
 	if ok {
-		t.Fatal("a plain, non-cgo binary must not report a WebKit link -- the checker would always say yes")
+		t.Fatal("a plain, non-cgo binary must not report a Cocoa link -- the checker would always say yes")
 	}
 }

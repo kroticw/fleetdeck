@@ -22,7 +22,6 @@ func (f *fakeNatives) focus(surface string)         { f.calls = append(f.calls, 
 func (f *fakeNatives) navigateBoard(url string)     { f.calls = append(f.calls, "navigate "+url) }
 func (f *fakeNatives) openExternal(url string)      { f.calls = append(f.calls, "external "+url) }
 func (f *fakeNatives) reloadSurface(surface string) { f.calls = append(f.calls, "reload "+surface) }
-func (f *fakeNatives) showWindowPage(page string)   { f.calls = append(f.calls, "page "+page) }
 func (f *fakeNatives) setAppearance(choice string)  { f.calls = append(f.calls, "appearance "+choice) }
 func (f *fakeNatives) applyGeometry(geometry)       { f.calls = append(f.calls, "geometry") }
 func (f *fakeNatives) saveWidths(panelWidths)       { f.calls = append(f.calls, "save") }
@@ -68,7 +67,6 @@ func TestEffectsRunInTheOrderTheControllerGaveThem(t *testing.T) {
 		navigateBoard{URL: "u"},
 		openExternal{URL: "https://x"},
 		reloadSurface{Surface: "sessions"},
-		showWindowPage{HTML: "<h1>x</h1>"},
 		setAppearance{Choice: "dark"},
 		applyGeometry{},
 		saveWidths{},
@@ -85,7 +83,7 @@ func TestEffectsRunInTheOrderTheControllerGaveThem(t *testing.T) {
 		openSettings{URL: "u", Section: "panel"},
 	})
 	want := []string{
-		"destroy", "navigate u", "external https://x", "reload sessions", "page <h1>x</h1>", "appearance dark",
+		"destroy", "navigate u", "external https://x", "reload sessions", "appearance dark",
 		"geometry", "save", "capsules", "frame opaque", "send nativeboard theme", "focus board", "reload board", "drag band 40",
 		`sheet abc u "dark" 2`, `card sheet /b/T-1.md "report" u "" 3`, "close sheet", `review sheet /b/T-1.md "" u "dark" 4`,
 		`settings u "panel"`,

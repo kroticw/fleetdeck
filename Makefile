@@ -274,7 +274,8 @@ verify-dist:
 #
 # It runs after `dist` into the same directory and removes only zips of its own
 # making, so `make dist dist-app` leaves the whole release there. macOS only: the
-# window needs cgo against WebKit, and the bundle needs lipo, codesign and ditto.
+# window needs cgo against AppKit and the Swift layer, and the bundle needs lipo,
+# codesign and ditto.
 #
 # BUNDLE_ID is the bundle identifier the app is built under, for this target and
 # window-app alike, and the one verify-dist-app and verify-dist-dmg demand. It defaults

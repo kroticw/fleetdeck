@@ -2,7 +2,8 @@
 #
 # ci-window-stand.sh starts the window of one app bundle on a stand and says how far
 # it got: whether the window was loaded and started, whether the panel it started
-# looked for no daemon, and whether the panel's page reported itself loaded. CI's
+# looked for no daemon, and whether what the window draws natively reported
+# itself on screen. CI's
 # window-on-macos-26 runs it on a runner and nowhere else: it opens a window, and
 # on a person's machine a window needs a moment they agree to
 # (docs/engineering/window-and-panel.md, "Test stands on a machine with a live fleet").
@@ -12,14 +13,18 @@
 #   <how>     exec   the window binary started directly, the way a terminal starts it
 #             open   the bundle opened through LaunchServices, the way Finder opens it
 #
-#   <expect>  page   (the default) the panel's page says "panel"
+#   <expect>  wizard (the default) the panel has no configuration file, as on a
+#                    first launch: the window asks it for its start, the panel
+#                    answers 503 from its setup surface, and the window puts the
+#                    wizard up natively (cmd/fleetdeck-window/wizard_darwin.go).
+#                    scripts/standcheck -wizard folder holds its last report to
+#                    the folder step, with a folder proposed and both of its
+#                    buttons. Nothing is pressed: no workspace is made.
 #             frame  the glass frame comes up too: the stand configures a fleet, the
 #                    window asks the panel for that fleet's board, which answers
-#                    (the board's page is not loaded: cmd/fleetdeck-window/boardopen.go),
-#                    and the orchestrator's and the sessions' surfaces say "panel"
-#                    as well (surfacePageSays in cmd/fleetdeck-window/glasswindow.go).
-#                    / is the start page, which is no board. A window from before
-#                    the frame never says it.
+#                    (cmd/fleetdeck-window/boardopen.go), and the orchestrator's
+#                    and the sessions' native panels say "panel" as well
+#                    (surfacePageSays in cmd/fleetdeck-window/glasswindow.go).
 #             content  frame, on a fleet with something in it: the stand builds
 #                    scripts/standdaemon from this checkout and hands its socket to
 #                    the window, so the board has a card in every stage, the
@@ -41,6 +46,23 @@
 #                    sessions panel, the selected tab a capsule, the window's
 #                    buttons concentric in the orchestrator panel's corner with
 #                    the header's row on their line.
+#             failed   the panel the window starts does not start: the stand's
+#                    configuration carries a key the panel does not know, so it
+#                    refuses it and exits. The window has to put its own page up
+#                    natively, saying so (cmd/fleetdeck-window/panelstate_darwin.go):
+#                    its report has to say "failed", and scripts/standcheck holds
+#                    it to saying why, what the panel last wrote and where its log
+#                    is, with a button to start the panel again. There is no
+#                    frame, and the panel never gets as far as the daemon.
+#             start    the start screen, drawn natively: the stand configures two
+#                    fleets over scripts/standdaemon's sessions and opens the
+#                    window on /, which names no fleet. The window asks the panel
+#                    and puts its start screen up (cmd/fleetdeck-window/startscreen_darwin.go);
+#                    scripts/standcheck -start holds its last report to listing
+#                    every fleet in order -- main, the unnamed top-level one
+#                    (internal/config FleetList), then stand and other -- with
+#                    their running sessions counted,
+#                    the first not deletable, and offering "Start a fleet".
 #
 # FLEETDECK_STAND_OPEN=session, for content: the board asks the window to open
 # the first session the panel lists, and the window opens its native session
@@ -88,15 +110,16 @@
 # AppKit drew the app before its theme was given (window_darwin.go). `defaults`
 # says what was written, and a screenshot of glass menus says nothing.
 #
-# The stand is the documented one: its own HOME with a configuration naming <port>,
-# and FLEETDECK_STAND_SOCKET naming the stand's socket -- nothing listens on it but
-# standdaemon, for content -- so the panel never looks for the fleet daemon. "panel" is what the window's page script reports for a
-# page that loaded with its styles and its scripts (pagePanel in
-# cmd/fleetdeck-window/owner.go); a window process that merely stays up is not that.
+# The stand is the documented one: its own HOME -- with a configuration naming
+# <port>, but for wizard -- and FLEETDECK_STAND_SOCKET naming the stand's socket
+# -- nothing listens on it but standdaemon, for content -- so the panel never
+# looks for the fleet daemon. What it waits for is each native screen's own
+# word that it is on screen; a window process that merely stays up is not that.
 #
-# Everything it saw goes to <out-dir>. It exits 0 only when every page it expects
-# said "panel", the window was still running when asked, and the panel's log says it
-# looks for no daemon.
+# Everything it saw goes to <out-dir>. It exits 0 only when every screen it
+# expects reported itself, the window was still running when asked, and the
+# panel's log says it looks for no daemon -- or, for wizard, that it waits to be
+# set up.
 #
 # Its screenshot is the whole screen, so it is taken on GitHub Actions only
 # (scripts/stand-capture.sh): on a person's Mac it would be everything they have open.
@@ -108,7 +131,7 @@ set -eu
 . "$(dirname "$0")/stand-column-scroll.sh"
 
 if [ "$#" -ne 4 ] && [ "$#" -ne 5 ]; then
-	echo "usage: $0 <app> <port> <out-dir> <exec|open> [page|frame|content]" >&2
+	echo "usage: $0 <app> <port> <out-dir> <exec|open> [wizard|frame|content|failed|start]" >&2
 	exit 2
 fi
 
@@ -118,9 +141,9 @@ app=$(cd "$1" && pwd)
 port=$2
 out=$3
 how=$4
-expect=${5:-page}
+expect=${5:-wizard}
 case $expect in
-	page | frame | content) ;;
+	wizard | frame | content | failed | start) ;;
 	*)
 		echo "unknown expectation: $expect" >&2
 		exit 2
@@ -139,13 +162,19 @@ case $expect in
 		printf 'server:\n  port: %s\nfleets:\n  - name: stand\n    board:\n      path: "%s"\n' "$port" "$stand/board" >"$stand/home/.config/fleetdeck/config.yaml"
 		url="http://127.0.0.1:$port/?fleet=stand"
 		;;
-	content)
+	content | start)
 		# The orchestrator pinned is standdaemon's orchestratorShort, the session
 		# whose attach shows a terminal. The documents are the board's docs
 		# directory, where standdaemon writes the ones a card's tabs open.
 		mkdir -p "$stand/board"
 		printf 'server:\n  port: %s\nfleets:\n  - name: stand\n    board:\n      path: "%s"\n    docs:\n      paths:\n        - "%s/docs"\n    orchestrator:\n      session: 0c7e1a2b\n' "$port" "$stand/board" "$stand/board" >"$stand/home/.config/fleetdeck/config.yaml"
 		url="http://127.0.0.1:$port/?fleet=stand"
+		if [ "$expect" = start ]; then
+			# A second fleet, with an empty board, and the window on /.
+			mkdir -p "$stand/other/cards"
+			printf '  - name: other\n    board:\n      path: "%s"\n' "$stand/other" >>"$stand/home/.config/fleetdeck/config.yaml"
+			url="http://127.0.0.1:$port/"
+		fi
 		(cd "$(dirname "$0")/.." && go build -o "$stand/standdaemon" ./scripts/standdaemon)
 		(cd "$(dirname "$0")/.." && go build -o "$stand/standcheck" ./scripts/standcheck)
 		(cd "$(dirname "$0")/.." && go build -o "$stand/standpointer" ./scripts/standpointer)
@@ -162,9 +191,17 @@ case $expect in
 			exit 1
 		fi
 		;;
-	*)
-		printf 'server:\n  port: %s\n' "$port" >"$stand/home/.config/fleetdeck/config.yaml"
+	failed)
+		# A key the panel does not know: it refuses the whole file and exits.
+		printf 'server:\n  port: %s\nthe_stand_breaks_the_panel: true\n' "$port" >"$stand/home/.config/fleetdeck/config.yaml"
 		url="http://127.0.0.1:$port/"
+		(cd "$(dirname "$0")/.." && go build -o "$stand/standcheck" ./scripts/standcheck)
+		;;
+	wizard)
+		# No configuration file at all: the panel serves its setup surface on
+		# the port the window hands it.
+		url="http://127.0.0.1:$port/"
+		(cd "$(dirname "$0")/.." && go build -o "$stand/standcheck" ./scripts/standcheck)
 		;;
 esac
 window_bin="$app/Contents/MacOS/fleetdeck-window"
@@ -202,18 +239,25 @@ case $how in
 		;;
 esac
 
-# missing names the pages that have not said "panel" yet.
+# missing names the screens that have not reported themselves yet.
 loaded=no
-missing="every page (the window went before it was looked at)"
+missing="every screen (the window went before it was looked at)"
 for _ in $(seq 60); do
 	kill -0 "$window" 2>/dev/null || break
 	missing=
-	# A page in the board's web view says "panel"; a fleet's board is the
-	# panel's answer, its page not loaded (cmd/fleetdeck-window/main.go).
-	board_said="the panel's page says \"panel\""
-	[ "$expect" = page ] || board_said="the panel answers with the fleet's board"
+	# Every screen is drawn natively and reports itself, the board by the
+	# panel's answer for it (cmd/fleetdeck-window/main.go).
+	case $expect in
+		# The wizard, drawn natively, at its folder step.
+		wizard) board_said='the wizard reports: .*"step":"folder"' ;;
+		frame | content) board_said="the panel answers with the fleet's board" ;;
+		# The window's own page, drawn natively, says the start failed.
+		failed) board_said='the panel state screen reports: .*"state":"failed"' ;;
+		# The start screen, drawn natively, once it lists the panel's fleets.
+		start) board_said='the start screen reports: .*"name":"other"' ;;
+	esac
 	grep -q "$board_said" "$out/window.log" 2>/dev/null || missing="the board"
-	if [ "$expect" != page ]; then
+	if [ "$expect" = frame ] || [ "$expect" = content ]; then
 		grep -q "the orchestrator surface's page says \"panel\"" "$out/window.log" 2>/dev/null ||
 			missing="${missing:+$missing, }the orchestrator surface"
 		grep -q "the sessions surface's page says \"panel\"" "$out/window.log" 2>/dev/null ||
@@ -409,7 +453,11 @@ done
 
 cp "$stand/home/Library/Logs/fleetdeck.log" "$out/panel.log" 2>/dev/null || echo "(no panel log)" >"$out/panel.log"
 discovery=no
-if grep -q 'daemon discovery disabled' "$out/panel.log"; then
+# A panel that refused its configuration never looks for anything, and one
+# waiting to be set up looks for nothing until it is.
+if [ "$expect" = wizard ]; then
+	grep -q 'waiting to be set up' "$out/panel.log" && discovery=yes
+elif [ "$expect" = failed ] || grep -q 'daemon discovery disabled' "$out/panel.log"; then
 	discovery=yes
 fi
 
@@ -487,6 +535,27 @@ if [ "$expect" = content ]; then
 	# find reported open: the new card form, the fleet menu's list.
 	"$stand/standcheck" -log "$out/window.log" -fullscreen-trips "$trips" -open "${FLEETDECK_STAND_OPEN:-}" >"$out/standcheck.txt" 2>&1 || frame=no
 	echo "--- the frame's properties (scripts/standcheck)"
+	cat "$out/standcheck.txt"
+fi
+
+# For failed, the window's own page as scripts/standcheck reads its report.
+if [ "$expect" = failed ]; then
+	"$stand/standcheck" -log "$out/window.log" -panel-state failed >"$out/standcheck.txt" 2>&1 || frame=no
+	echo "--- the window's page for a panel that did not start (scripts/standcheck)"
+	cat "$out/standcheck.txt"
+fi
+
+# For wizard, the wizard as scripts/standcheck reads its report.
+if [ "$expect" = wizard ]; then
+	"$stand/standcheck" -log "$out/window.log" -wizard folder >"$out/standcheck.txt" 2>&1 || frame=no
+	echo "--- the wizard (scripts/standcheck)"
+	cat "$out/standcheck.txt"
+fi
+
+# For start, the start screen as scripts/standcheck reads its report.
+if [ "$expect" = start ]; then
+	"$stand/standcheck" -log "$out/window.log" -start main,stand,other >"$out/standcheck.txt" 2>&1 || frame=no
+	echo "--- the start screen (scripts/standcheck)"
 	cat "$out/standcheck.txt"
 fi
 
@@ -623,7 +692,7 @@ if [ -n "${FLEETDECK_STAND_SYSTEM:-}" ]; then
 	[ "$system_said" = "$system_want" ] || system=no
 fi
 
-echo "--- $app ($how, $expect): every page said panel: $loaded${missing:+ (not yet: $missing)}, window still running: $alive, panel looks for no daemon: $discovery, content shown: $content_shown, scroll bars as the islands ask: $scrollbar, the board down its height as the islands ask: $board_down, a scrolled column kept across snapshots: $column_kept, the sessions island on one ground: $grounds, the band with a session open: $band, the frame's properties: $frame, full screen ${FLEETDECK_STAND_FULLSCREEN:-off}: $fullscreen, panels folded ${FLEETDECK_STAND_FOLD:-unset}: $folded, appearance ${FLEETDECK_STAND_APPEARANCE:-unset}: $appearance, capsules ${FLEETDECK_STAND_CAPSULES:-unset}: $capsules${capsules_said:+ ($capsules_said)}, system ${FLEETDECK_STAND_SYSTEM:-unset}: $system${system_said:+ ($system_said)}"
+echo "--- $app ($how, $expect): every screen reported itself: $loaded${missing:+ (not yet: $missing)}, window still running: $alive, panel looks for no daemon: $discovery, content shown: $content_shown, scroll bars as the islands ask: $scrollbar, the board down its height as the islands ask: $board_down, a scrolled column kept across snapshots: $column_kept, the sessions island on one ground: $grounds, the band with a session open: $band, the frame's properties: $frame, full screen ${FLEETDECK_STAND_FULLSCREEN:-off}: $fullscreen, panels folded ${FLEETDECK_STAND_FOLD:-unset}: $folded, appearance ${FLEETDECK_STAND_APPEARANCE:-unset}: $appearance, capsules ${FLEETDECK_STAND_CAPSULES:-unset}: $capsules${capsules_said:+ ($capsules_said)}, system ${FLEETDECK_STAND_SYSTEM:-unset}: $system${system_said:+ ($system_said)}"
 full_screen_ok=yes
 if [ "$expect" = content ] && [ "${FLEETDECK_STAND_FULLSCREEN:-}" = on ] && [ "$fullscreen" = no ]; then
 	full_screen_ok=no

@@ -56,7 +56,7 @@ What a dev panel may write to it, each only when asked from its page:
 - `orchestrator.session`, pinning or unpinning the orchestrator;
 - `session_labels`, a session's name;
 - `fleets`, a fleet added;
-- a fleet's orchestrator, appointed from the wizard.
+- a fleet's orchestrator, appointed from the wizard (drawn natively in the window since phase 5c).
 
 At the next start all of that is replaced from the operator's config, with one exception: **a fleet made from a dev panel is kept**, since it was made there and the operator's config does not have it. Beside each copy, `copied-fleets.json` records the names of the operator's fleets it was made with. A fleet of the previous copy that is not among them was made in a dev app, and is carried into the new copy whole, unless a fleet of the operator's config has its name now — that one stays — or its board or orchestrator, when the copy would not load with both, and the window's log says the fleet was left out. A fleet the operator removed or renamed since the previous copy is not brought back.
 
@@ -74,7 +74,7 @@ Why a copy: a panel reads its config once, at its start, and changes it by readi
 
 ## Several trees at once
 
-Every tree builds its dev app under the same identifier and, by default, the same port. A second dev app on a port where another one's panel answers uses that panel as it is, and names it over its page as a panel of another build. Give each tree its own `DEV_PORT`; each port has its own config copy. `dev.fleetdeck.dev` may open any of the trees' bundles by name; open a dev app by its path, as `make dev-app` does. To have LaunchServices forget a dev bundle that is gone or no longer wanted:
+Every tree builds its dev app under the same identifier and, by default, the same port. A second dev app on a port where another one's panel answers uses that panel as it is, and names it in a strip across the window's bottom as a panel of another build. Give each tree its own `DEV_PORT`; each port has its own config copy. `dev.fleetdeck.dev` may open any of the trees' bundles by name; open a dev app by its path, as `make dev-app` does. To have LaunchServices forget a dev bundle that is gone or no longer wanted:
 
 ```bash
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u /path/to/bin/fleetdeck-dev.app

@@ -8,8 +8,8 @@ typedef struct {
 } fd_rect;
 
 // fd_frame_install puts the frame into window: a flipped root view becomes the
-// content view, the board -- the web view that was the content view -- its
-// first subview, and above it two panels and the capsule row. The panels are
+// content view, the board -- the window's wall, which was the content view --
+// its first subview, and above it two panels and the capsule row. The panels are
 // laid out and given their material by fd_frame_layout and fd_frame_set_mode.
 void *fd_frame_install(void *window);
 
@@ -43,18 +43,13 @@ void *fd_frame_panel_content(void *frame, int side);
 void *fd_frame_capsules(void *frame);
 void *fd_frame_board(void *frame);
 // fd_frame_board_layer is the view the native board goes into: over the
-// board's web view, under the scrim, the sheets, the band and the panels.
+// wall, under the scrim, the sheets, the band and the panels.
 void *fd_frame_board_layer(void *frame);
 
 // fd_frame_set_drag_band makes the band at the window's top, height points tall
 // across the window, drag the window: above the board, below the panels, the
 // capsules and the width strips. 0 takes it away.
 void fd_frame_set_drag_band(void *frame, double height);
-
-// fd_frame_board_observed says whether fd_frame_install set the navigation
-// delegate on the board (fleetdeck_observe_navigation): 0 when the window's
-// content view was not a WKWebView.
-int fd_frame_board_observed(void *frame);
 
 // fd_frame_titlebar_inset is where the window's zoom button ends, in points
 // from the window's left edge: 0 when the window has no zoom button or it is

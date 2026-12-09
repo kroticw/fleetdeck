@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
-	"time"
 )
 
 func started() *controller {
@@ -69,80 +68,10 @@ func TestNothingIsSentToASurfaceBeforeItSaysItLoaded(t *testing.T) {
 	}
 }
 
-func TestALeavingSurfaceGetsNothingUntilItLoadsAgain(t *testing.T) {
-	c := loadedFrame()
-	c.pageLoaded("sessions", "leaving")
-	for _, e := range c.panel("sessions", true) {
-		if msg, ok := e.(sendTo); ok && msg.Surface == "sessions" {
-			t.Fatalf("sent to a leaving surface: %#v", msg)
-		}
-	}
-}
-
-// onClock puts c on a clock the test moves.
-func onClock(c *controller) *time.Time {
-	now := time.Date(2026, 9, 14, 15, 0, 0, 0, time.UTC)
-	c.now = func() time.Time { return now }
-	return &now
-}
-
-// framedOnClock is a window the panel answered for a board in, on a clock the test
-// moves from the moment the surfaces were asked for.
-func framedOnClock() (*controller, *time.Time) {
-	c := started()
-	clock := onClock(c)
-	c.boardUp("work")
-	return c, clock
-}
-
-// windowPage is the heading of the page of the window's own effects put up, ""
-// for none.
-func windowPage(effects []effect) string {
-	for _, e := range effects {
-		if p, ok := e.(showWindowPage); ok {
-			return pageHeading(p.HTML)
-		}
-	}
-	return ""
-}
-
-// The same rules as the board's (navscreen_test.go), for the surfaces: their
-// web views start with the board's web content process, and a surface that
-// gave up on its page at the old 531 ms would take the frame down over a
-// panel that answers, as T-059 found for the board on the macos-15 runner.
-
-func TestABrokenSurfaceIsAskedForAgainAfterAPauseAndThenTheWindowSaysSo(t *testing.T) {
-	c, clock := framedOnClock()
-	for try := 1; try < pageLoadTries; try++ {
-		if got := c.pageLoaded("orchestrator", "broken"); len(got) != 0 {
-			t.Fatalf("try %d: a broken page: %#v, want nothing yet", try, got)
-		}
-		brokenAt := *clock
-		*clock = brokenAt.Add(100 * time.Millisecond)
-		if got := c.tick(); len(got) != 0 {
-			t.Fatalf("try %d: tick 100 ms after the broken page: %#v, want nothing yet", try, got)
-		}
-		*clock = brokenAt.Add(300 * time.Millisecond)
-		if got := c.tick(); !reflect.DeepEqual(got, []effect{reloadSurface{Surface: "orchestrator"}}) {
-			t.Fatalf("try %d: tick after the pause: %#v, want the orchestrator asked for again", try, got)
-		}
-	}
-	c.pageLoaded("orchestrator", "broken")
-	*clock = clock.Add(300 * time.Millisecond)
-	got := c.tick()
-	if len(got) == 0 || got[0] != (destroySurfaces{}) || windowPage(got) != "Страница панели не загрузилась" {
-		t.Fatalf("after %d broken pages: %#v, want the frame down and the failure page", pageLoadTries, got)
-	}
-}
-
 func TestNoSurfaceIsWatchedWithoutAFrame(t *testing.T) {
 	c := started()
-	onClock(c)
 	if got := c.pageLoaded("sessions", pagePanel); len(got) != 0 {
-		t.Fatalf("a page load word with no frame: %#v", got)
-	}
-	if got := c.tick(); len(got) != 0 {
-		t.Fatalf("a tick with no frame: %#v", got)
+		t.Fatalf("a drawn word with no frame: %#v", got)
 	}
 }
 
@@ -689,20 +618,14 @@ func TestReloadReloadsTheNativeSurfacesOrThePage(t *testing.T) {
 // counted from the start, and nothing is sent to them until they load again.
 func TestAReloadAsksForTheSurfacesAfresh(t *testing.T) {
 	c := loadedFrame()
-	clock := onClock(c)
-	c.pageLoaded("sessions", "leaving")
-	c.reload()
-	for _, e := range c.panel("sessions", true) {
-		if msg, ok := e.(sendTo); ok && msg.Surface == "sessions" {
-			t.Fatalf("sent to a surface asked for again: %#v", msg)
-		}
+	want := []effect{reloadSurface{Surface: "orchestrator"}, reloadSurface{Surface: "sessions"}, reloadSurface{Surface: nativeBoardSurface}}
+	if got := c.reload(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("a reload: %#v, want every surface read afresh", got)
 	}
-	for try := 1; try < pageLoadTries; try++ {
-		c.pageLoaded("sessions", "broken")
-		*clock = clock.Add(300 * time.Millisecond)
-		if got := c.tick(); !reflect.DeepEqual(got, []effect{reloadSurface{Surface: "sessions"}}) {
-			t.Fatalf("try %d after the reload: %#v, want the surface asked for again, not given up on", try, got)
-		}
+	// The side panels say they are drawn again as they load; until then they
+	// are still sent what they show.
+	if got := c.panel("sessions", true); len(got) < 3 {
+		t.Fatalf("a fold after a reload: %#v, want the panel told", got)
 	}
 }
 

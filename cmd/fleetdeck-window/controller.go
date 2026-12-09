@@ -9,11 +9,10 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 )
 
 // The window's decisions about the glass frame, kept apart from AppKit: each
-// method takes what happened -- a page's report, a press, a resize -- and
+// method takes what happened -- a surface's report, a press, a resize -- and
 // answers with effects, which effects.go carries out on the main thread. What
 // the rules are is in the spec (sections 6.6, 6.7 and 8) and pinned by
 // controller_test.go.
@@ -33,18 +32,17 @@ type (
 		Surface string
 		Message map[string]any
 	}
-	focusSurface   struct{ Surface string }
-	navigateBoard  struct{ URL string }
-	openExternal   struct{ URL string }
-	reloadSurface  struct{ Surface string }
-	showWindowPage struct{ HTML string }
-	setAppearance  struct{ Choice string }
-	applyGeometry  struct{ G geometry }
-	saveWidths     struct{ W panelWidths }
-	setCapsules    struct{ Model json.RawMessage }
-	setFrameMode   struct{ Mode glassMode }
-	reloadBoard    struct{}
-	setDragBand    struct{ Height float64 }
+	focusSurface  struct{ Surface string }
+	navigateBoard struct{ URL string }
+	openExternal  struct{ URL string }
+	reloadSurface struct{ Surface string }
+	setAppearance struct{ Choice string }
+	applyGeometry struct{ G geometry }
+	saveWidths    struct{ W panelWidths }
+	setCapsules   struct{ Model json.RawMessage }
+	setFrameMode  struct{ Mode glassMode }
+	reloadBoard   struct{}
+	setDragBand   struct{ Height float64 }
 	// showToolbar is the window's empty toolbar shown or hidden: it places the
 	// buttons out of full screen, and in full screen would only make the strip
 	// a pointer at the top of the screen brings out twice as tall.
@@ -75,12 +73,12 @@ type (
 )
 
 // sheetSurface is the native session sheet's kind among the surfaces: it is
-// no side surface, has no page to watch, and comes and goes on its own.
+// no side surface, says nothing of being drawn, and comes and goes on its own.
 const sheetSurface = "session"
 
 // cardSurface, readerSurface and reviewSurface are the native card sheet,
 // the document reader and a card's review among the surfaces: like the
-// session sheet they have no page, lie in its place over the board, and only
+// session sheet they say nothing of being drawn, lie in its place over the board, and only
 // one of them is open at a time.
 const (
 	cardSurface   = "card"
@@ -90,9 +88,8 @@ const (
 
 // nativeBoardSurface is the native board among the surfaces: made with the
 // side surfaces and taken down with them, in the board's room between the
-// panels, with no page of its own to watch. It draws the domain windows too.
-// The board's page is not loaded in the window: the frame comes up on the
-// panel's own answer for the fleet (boardopen.go).
+// panels. It draws the domain windows too. The frame comes up on the panel's
+// own answer for the fleet (boardopen.go).
 const nativeBoardSurface = "nativeboard"
 
 // nativeSheets is every kind that lies in the sheet's place over the board.
@@ -120,22 +117,19 @@ type controller struct {
 	// themeChoice is the theme the bar's model last named ("light", "dark",
 	// "auto" for the system's); "" until it has named one.
 	themeChoice string
-	// loads is each side surface's page asked for, by WebKit's word and the
-	// page's, as the board's is (pageWatch, spec 6.6): nothing is sent to a
-	// surface whose page has not said it loaded. now is the controller's clock.
-	loads map[string]*pageWatch
-	now   func() time.Time
+	// ready is each side surface that has said it is drawn ("panel" through
+	// pageLoadedBindingName, spec 6.6): nothing is sent to one that has not.
+	ready map[string]bool
 	// generation is that of the surfaces made last (layout): the side surfaces'
 	// words are taken only from it (current).
 	generation int
 	// dragging is the panel whose edge is being dragged, "" when none.
 	dragging string
-	// pageBand is how far down from the top the page in the board's web view
-	// says nothing is (topBand) -- the start page, the wizard, the window's
-	// own -- and nativeBand the native board's word on the same
-	// (nativeTopBand): the band the window is dragged by, out of full screen,
-	// is the native board's while the frame is up, the page's otherwise.
-	pageBand, nativeBand float64
+	// nativeBand is the native board's word on how far down from the top it
+	// draws nothing (nativeTopBand): the band the window is dragged by, out
+	// of full screen, while the frame is up. With it down a screen of the
+	// window's own is up, which keeps the title bar's (Frame.applyBand).
+	nativeBand float64
 	// rowMin is the capsule row's narrowest form as last drawn (capsuleRow),
 	// 0 until the row is drawn.
 	rowMin float64
@@ -143,7 +137,7 @@ type controller struct {
 	titlebar float64
 	// sheet is the session open in the native sheet over the board, "" with
 	// none; sheetGen counts the sheets opened, each a surface name of its own.
-	// The sheet is the window's, so a reload of the board's page keeps it.
+	// The sheet is the window's, so a reload of the native surfaces keeps it.
 	sheet    string
 	sheetGen int
 	// paper is the kind of the card sheet, reader or review open in the
@@ -162,7 +156,7 @@ func newController(panelURL string, widths panelWidths, glass glassMode) *contro
 		u.RawQuery, u.Fragment = "", ""
 		base = u.String()
 	}
-	return &controller{baseURL: base, widths: widths, glass: glass, system: glass, loads: map[string]*pageWatch{}, now: time.Now}
+	return &controller{baseURL: base, widths: widths, glass: glass, system: glass, ready: map[string]bool{}}
 }
 
 func (c *controller) pageURL(fleet string) string {
@@ -170,9 +164,9 @@ func (c *controller) pageURL(fleet string) string {
 }
 
 // to is a message for a side surface, or nothing: it gets messages only while
-// the frame is up and once its page has loaded.
+// the frame is up and once it has said it is drawn.
 func (c *controller) to(surface string, message map[string]any) []effect {
-	if !c.framed || c.loads[surface] == nil || !c.loads[surface].showingPanel {
+	if !c.framed || !c.ready[surface] {
 		return nil
 	}
 	return []effect{sendTo{Surface: surface, Message: message}}
@@ -192,7 +186,7 @@ func (c *controller) folded(side string) bool {
 // takeDown drops the frame; the caller says what replaces it.
 func (c *controller) takeDown() {
 	c.framed = false
-	c.loads = map[string]*pageWatch{}
+	c.ready = map[string]bool{}
 	c.sheet = ""
 	c.paper = ""
 	c.nativeBand = 0
@@ -212,24 +206,20 @@ func (c *controller) boardUp(fleet string) []effect {
 	}
 	c.takeDown()
 	c.framed, c.fleet = true, fleet
-	for _, side := range sideSurfaces {
-		c.loads[side] = &pageWatch{}
-		c.loads[side].ask(c.now())
-	}
 	c.generation++
 	return append(out, createSurfaces{Fleet: fleet, URL: c.pageURL(fleet), Glass: c.glass, Gen: c.generation}, applyGeometry{G: c.geometry()})
 }
 
-// pageLoaded is a side surface's page saying where its load is (spec 6.6),
-// taken as the board's page's word is: a page that loaded broken is asked for
-// again after a pause, by tick; a document that has begun is given its wait.
+// pageLoaded is a side surface saying it is drawn (spec 6.6): from then on it
+// is sent what it shows, the theme, the glass and the fold first -- again
+// each time it says so, as it does after every load.
 func (c *controller) pageLoaded(surface, state string) []effect {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	w := c.loads[surface]
-	if !c.framed || w == nil || !w.pageSays(state, "", c.now()) || state != pagePanel {
+	if !c.framed || !slices.Contains(sideSurfaces, surface) || state != pagePanel {
 		return nil
 	}
+	c.ready[surface] = true
 	var out []effect
 	if c.themeChoice != "" {
 		out = append(out, c.to(surface, map[string]any{"type": "theme", "choice": c.themeChoice})...)
@@ -250,8 +240,8 @@ func (c *controller) pageLoaded(surface, state string) []effect {
 // between them.
 func (c *controller) current(name string) (string, bool) {
 	kind, gen, ok := parseSurfaceName(name)
-	// The sheets and the native board have no page: nothing of a page's load
-	// or navigation is theirs.
+	// The sheets and the native board say nothing of being drawn, and go
+	// nowhere: nothing of that is theirs.
 	if !ok || slices.Contains(nativeSheets, kind) || kind == nativeBoardSurface {
 		return "", false
 	}
@@ -277,41 +267,6 @@ func (c *controller) navigateFrom(name, target string) (allow bool, effects []ef
 		return false, nil
 	}
 	return c.navigate(target)
-}
-
-// tick is time going by for the side surfaces' pages asked for.
-func (c *controller) tick() []effect {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	var out []effect
-	for _, side := range sideSurfaces {
-		// A surface given up on takes the frame down, and the other's watch
-		// with it.
-		if w := c.loads[side]; c.framed && w != nil {
-			v, waited := w.due(c.now())
-			out = append(out, c.follow(side, v, waited)...)
-		}
-	}
-	return out
-}
-
-// follow does for a side surface what its page watch says. A page given up on
-// takes the frame down, and the board says why, the way it does for its own.
-func (c *controller) follow(surface string, v loadVerdict, waited time.Duration) []effect {
-	switch v {
-	case loadAskAgain:
-		c.loads[surface].ask(c.now())
-		return []effect{reloadSurface{Surface: surface}}
-	case loadFailed:
-		page := pageFailedPage(c.pageURL(c.fleet), waited)
-		c.takeDown()
-		return []effect{destroySurfaces{}, showWindowPage{HTML: page}}
-	case loadKeepsFalling:
-		page := processLostPage(c.pageURL(c.fleet))
-		c.takeDown()
-		return []effect{destroySurfaces{}, showWindowPage{HTML: page}}
-	}
-	return nil
 }
 
 // open is opening something from any surface. A session opens in the native
@@ -595,8 +550,8 @@ func (c *controller) capsuleAction(action string) []effect {
 	return nil
 }
 
-// leaveFor takes the frame down and puts url in the board: a switch changes
-// all three web views. The caller holds c.mu.
+// leaveFor takes the frame down and has the window open url: a switch changes
+// every surface. The caller holds c.mu.
 func (c *controller) leaveFor(url string) []effect {
 	var out []effect
 	if c.framed {
@@ -606,9 +561,9 @@ func (c *controller) leaveFor(url string) []effect {
 	return append(out, navigateBoard{URL: url})
 }
 
-// boardShowsOwnPage is a page going up in the board's web view -- one of the
-// window's own (starting, taking over, a failure), or a panel page that is no
-// fleet's board (the start page, the wizard): no board, so no frame.
+// boardShowsOwnPage is a screen going up that is no fleet's board -- one of
+// the window's own (starting, taking over, a failure), the start screen, the
+// wizard: no board, so no frame.
 func (c *controller) boardShowsOwnPage() []effect {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -632,16 +587,6 @@ func (c *controller) resized(width, height float64, fullscreen bool) []effect {
 		return out
 	}
 	return append(out, c.dragBand(), showToolbar{Visible: !fullscreen})
-}
-
-// topBand is the word of the page in the board's web view on how far down from
-// its top nothing is (web/js/topband.js): the band the window is dragged by
-// while no board is up, never taller than the board's top inset.
-func (c *controller) topBand(height float64) []effect {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.pageBand = math.Max(0, math.Min(height, boardInsetTop))
-	return []effect{c.dragBand()}
 }
 
 // nativeTopBand is the native board's word on the room above it, which it
@@ -680,7 +625,7 @@ func (c *controller) dragBand() effect {
 	if c.framed {
 		return setDragBand{Height: c.nativeBand}
 	}
-	return setDragBand{Height: c.pageBand}
+	return setDragBand{Height: 0}
 }
 
 // glassChanged is the system's glass changing (Reduce Transparency).
@@ -707,9 +652,8 @@ func (c *controller) applyGlass() []effect {
 }
 
 // reload is a person's reload (Cmd+R, Reload in the menu) or a surface's: with
-// the frame up the native surfaces read the panel afresh, the side panels'
-// tries counted afresh; with it down the page in the board's web view is
-// asked for again.
+// the frame up the native surfaces read the panel afresh; with it down what
+// the window shows is asked of the panel again.
 func (c *controller) reload() []effect {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -718,11 +662,7 @@ func (c *controller) reload() []effect {
 	}
 	var out []effect
 	for _, side := range sideSurfaces {
-		if w := c.loads[side]; w != nil {
-			w.tries = 0
-			w.ask(c.now())
-			out = append(out, reloadSurface{Surface: side})
-		}
+		out = append(out, reloadSurface{Surface: side})
 	}
 	return append(out, reloadSurface{Surface: nativeBoardSurface})
 }

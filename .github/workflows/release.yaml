@@ -99,7 +99,7 @@ jobs:
       # The app a person installs: fleetdeck.app, universal, signed with the Developer
       # ID imported above, zipped. It goes into the same dist/ after the archives, and
       # removes only zips of its own. This is the reason the job must run on macOS
-      # rather than merely prefer it: the window is built with cgo against WebKit, and
+      # rather than merely prefer it: the window is built with cgo against AppKit and the Swift layer, and
       # the bundle with lipo, codesign and ditto.
       #
       # SIGN_IDENTITY is what turns the ad-hoc seal every other build gets into a real

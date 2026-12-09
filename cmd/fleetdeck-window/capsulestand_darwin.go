@@ -62,16 +62,16 @@ func (n *standNatives) setFrameMode(m glassMode) {
 
 func (n *standNatives) send(string, map[string]any) {}
 
-func (n *standNatives) focus(string)           {}
-func (n *standNatives) navigateBoard(string)   {}
-func (n *standNatives) openExternal(string)    {}
-func (n *standNatives) reloadSurface(string)   {}
-func (n *standNatives) showWindowPage(string)  {}
-func (n *standNatives) setAppearance(string)   {}
-func (n *standNatives) saveWidths(panelWidths) {}
-func (n *standNatives) reloadBoard()           {}
-func (n *standNatives) setDragBand(float64)    {}
-func (n *standNatives) showToolbar(bool)       {}
+func (n *standNatives) focus(string)            {}
+func (n *standNatives) navigateBoard(string)    {}
+func (n *standNatives) openExternal(string)     {}
+func (n *standNatives) reloadSurface(string)    {}
+func (n *standNatives) showWindowPage(*ownPage) {}
+func (n *standNatives) setAppearance(string)    {}
+func (n *standNatives) saveWidths(panelWidths)  {}
+func (n *standNatives) reloadBoard()            {}
+func (n *standNatives) setDragBand(float64)     {}
+func (n *standNatives) showToolbar(bool)        {}
 
 func (n *standNatives) openSheet(string, string, string, int) {}
 func (n *standNatives) closeSheet()                           {}

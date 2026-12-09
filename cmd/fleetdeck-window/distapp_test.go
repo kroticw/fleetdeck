@@ -199,11 +199,15 @@ func TestDistAppBuildsAnAppAPersonCanInstall(t *testing.T) {
 				if bin != window && !macOSAtMost(s.minos, wantMinimumMacOS) {
 					t.Errorf("%s (%s) is built for macOS %s, newer than %s: it assumes a macOS the plist does not ask for", filepath.Base(bin), cpu, s.minos, wantMinimumMacOS)
 				}
-				// The window is WebKit or it is nothing; the panel must not be a
-				// second copy of it. Checked per slice: a cross-built slice is
+				// The window is AppKit or it is nothing; the panel must not be a
+				// second copy of it, and nothing links WebKit since the window
+				// lost its web view. Checked per slice: a cross-built slice is
 				// exactly where cgo quietly targets the wrong thing.
-				if isWindow := bin == window; s.webkit != isWindow {
-					t.Errorf("%s (%s) links WebKit = %v, want %v", filepath.Base(bin), cpu, s.webkit, isWindow)
+				if isWindow := bin == window; s.cocoa != isWindow {
+					t.Errorf("%s (%s) links Cocoa = %v, want %v", filepath.Base(bin), cpu, s.cocoa, isWindow)
+				}
+				if s.webkit {
+					t.Errorf("%s (%s) links WebKit: the window has no web view", filepath.Base(bin), cpu)
 				}
 			}
 		}
@@ -471,6 +475,7 @@ type slice struct {
 	goarch  string
 	ldflags string
 	webkit  bool
+	cocoa   bool
 	// minos is the macOS the slice's LC_BUILD_VERSION says it was built for.
 	minos string
 }
@@ -513,6 +518,9 @@ func fatSlices(t *testing.T, path string) map[string]slice {
 			if d, ok := l.(*macho.Dylib); ok && strings.Contains(d.Name, "WebKit.framework") {
 				s.webkit = true
 			}
+			if d, ok := l.(*macho.Dylib); ok && strings.Contains(d.Name, "Cocoa.framework") {
+				s.cocoa = true
+			}
 			// build_version_command: cmd, cmdsize, platform, minos, sdk, ntools.
 			// minos is a packed xxxx.yy.zz, the way vtool -show-build prints it.
 			if raw, ok := l.(macho.LoadBytes); ok && len(raw) >= 16 && arch.ByteOrder.Uint32(raw) == loadCmdBuildVersion {
@@ -551,11 +559,11 @@ func sealOf(t *testing.T, path string) string {
 //
 // The list freshman-desktop keeps is four entries long and none of them belongs
 // here. allow-jit and allow-unsigned-executable-memory are Chromium's: V8
-// compiles in the browser process itself. This window is WKWebView, whose
-// JavaScript runs in Apple's own WebContent process under Apple's own signature.
-// disable-library-validation is for loading native modules built by somebody
-// else; this app links system frameworks and nothing more, which
-// TestWindowBinaryLinksAgainstWebKit already holds it to. And network.client is
+// compiles in the browser process itself. This window runs no JavaScript at
+// all: it is AppKit and SwiftUI. disable-library-validation is for loading
+// native modules built by somebody else; this app links system frameworks and
+// nothing more, which TestWindowBinaryLinksAppKitAndNoWebKit already holds it
+// to. And network.client is
 // an App Sandbox entitlement, which means nothing outside a sandbox.
 //
 // Every entry added here is a hole in the hardened runtime, and a hole opened by

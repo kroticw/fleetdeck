@@ -115,22 +115,21 @@ func TestASnapshotOfNoFleetYetIsAskedAgain(t *testing.T) {
 	}
 }
 
-// opened is a boardOpener whose web view and UI thread are a record: the
-// panel's answers come from answer, and wait waits for the one asked.
+// opened is a boardOpener whose UI thread is a record: the panel's answers
+// come from answer and start, and wait waits for the one asked.
 type opened struct {
-	o         *boardOpener
-	navigated []string
-	answers   []string
-	done      chan struct{}
+	o       *boardOpener
+	answers []string
+	done    chan struct{}
 }
 
-func newOpened(answer func(fleet string) (string, boardAnswer)) *opened {
+func newOpened(answer func(fleet string) (string, boardAnswer), start boardAnswer) *opened {
 	r := &opened{done: make(chan struct{}, 8)}
 	r.o = &boardOpener{
 		panelURL: "http://127.0.0.1:7777/",
 		ask:      answer,
+		askStart: func() boardAnswer { return start },
 		dispatch: func(f func()) { f(); r.done <- struct{}{} },
-		navigate: func(u string) { r.navigated = append(r.navigated, u) },
 		answered: func(target, fleet string, a boardAnswer) {
 			r.answers = append(r.answers, target+" "+fleet+" "+a.String())
 		},
@@ -147,41 +146,54 @@ func (r *opened) wait(t *testing.T) {
 	}
 }
 
-func TestABoardIsAskedOfThePanelAndAnythingElseLoaded(t *testing.T) {
-	r := newOpened(func(fleet string) (string, boardAnswer) { return fleet, boardFound })
-	r.o.open("http://127.0.0.1:7777/")
-	if len(r.navigated) != 1 || len(r.answers) != 0 {
-		t.Fatalf("the start page: navigated %q, answers %q", r.navigated, r.answers)
-	}
-	r.o.open("http://127.0.0.1:7777/?fleet=work")
-	r.wait(t)
-	if len(r.navigated) != 1 || len(r.answers) != 1 || r.answers[0] != "http://127.0.0.1:7777/?fleet=work work the fleet's board" {
-		t.Fatalf("a board: navigated %q, answers %q", r.navigated, r.answers)
+func (r *opened) last() string { return r.answers[len(r.answers)-1] }
+
+// Every address is asked of the panel, or, the wizard's, answered at once:
+// there is no page to load.
+func TestEveryAddressIsAskedOfThePanel(t *testing.T) {
+	r := newOpened(func(fleet string) (string, boardAnswer) { return fleet, boardFound }, startFound)
+	for _, c := range []struct{ target, want string }{
+		{"http://127.0.0.1:7777/?fleet=work", "http://127.0.0.1:7777/?fleet=work work the fleet's board"},
+		{"http://127.0.0.1:7777/", "http://127.0.0.1:7777/  the start screen"},
+		{"http://127.0.0.1:7777/#new", "http://127.0.0.1:7777/#new  the start screen"},
+		// Any other address on the panel is its start.
+		{"http://127.0.0.1:7777/index.html", "http://127.0.0.1:7777/index.html  the start screen"},
+		{"http://127.0.0.1:7777/setup.html?fleet=work", "http://127.0.0.1:7777/setup.html?fleet=work work the wizard"},
+		{"http://127.0.0.1:7777/setup.html", "http://127.0.0.1:7777/setup.html  the wizard"},
+	} {
+		r.o.open(c.target)
+		r.wait(t)
+		if r.last() != c.want {
+			t.Errorf("%s: %q, want %q", c.target, r.last(), c.want)
+		}
 	}
 }
 
-// A panel with no board for the address -- being set up, the wizard its page
-// -- has the address loaded as a page, and the web view's own navigation to it
-// let through once.
-func TestAnAddressWithNoBoardIsLoadedAsAPage(t *testing.T) {
-	const target = "http://127.0.0.1:7777/?fleet=stand"
-	r := newOpened(func(string) (string, boardAnswer) { return "", boardNone })
-	if !r.o.takes(target) {
-		t.Fatal("a board's address from the page is not taken")
-	}
-	r.o.open(target)
+// A panel being set up answers 503 for its start: the wizard comes up there.
+func TestAPanelBeingSetUpHasTheWizardAtItsStart(t *testing.T) {
+	r := newOpened(func(string) (string, boardAnswer) { return "", boardNone }, wizardFound)
+	r.o.open("http://127.0.0.1:7777/")
 	r.wait(t)
-	if len(r.navigated) != 1 || r.navigated[0] != target || len(r.answers) != 1 {
-		t.Fatalf("navigated %q, answers %q", r.navigated, r.answers)
+	if r.last() != "http://127.0.0.1:7777/  the wizard" {
+		t.Fatalf("answers %q", r.answers)
 	}
-	if r.o.takes(target) {
-		t.Fatal("the address let through was taken again")
+}
+
+// A fleet the panel does not have falls back to its start screen, asked at the
+// start address.
+func TestAFleetThePanelDoesNotHaveIsItsStartScreen(t *testing.T) {
+	r := newOpened(func(string) (string, boardAnswer) { return "", boardNone }, startFound)
+	r.o.open("http://127.0.0.1:7777/?fleet=gone")
+	r.wait(t)
+	if r.last() != "http://127.0.0.1:7777/  the start screen" {
+		t.Fatalf("answers %q", r.answers)
 	}
-	if !r.o.takes(target) {
-		t.Fatal("let through more than once")
-	}
-	if r.o.takes("http://127.0.0.1:7777/setup.html?fleet=stand") {
-		t.Fatal("the wizard's own page was taken")
+	// Nothing answering for the fleet is said so, not taken for its start.
+	r = newOpened(func(string) (string, boardAnswer) { return "", boardUnreachable }, startFound)
+	r.o.open("http://127.0.0.1:7777/?fleet=work")
+	r.wait(t)
+	if r.last() != "http://127.0.0.1:7777/?fleet=work  nothing" {
+		t.Fatalf("answers %q", r.answers)
 	}
 }
 
@@ -192,7 +204,7 @@ func TestAnAnswerNoLongerWantedIsDropped(t *testing.T) {
 	r := newOpened(func(fleet string) (string, boardAnswer) {
 		<-release
 		return fleet, boardFound
-	})
+	}, startFound)
 	r.o.open("http://127.0.0.1:7777/?fleet=work")
 	r.o.drop()
 	close(release)
@@ -202,16 +214,83 @@ func TestAnAnswerNoLongerWantedIsDropped(t *testing.T) {
 	}
 }
 
-func TestTheWallFollowsTheAppearanceAndTheGlass(t *testing.T) {
-	glass := wallPage(glassModeGlass)
-	if !strings.Contains(glass, "radial-gradient") || !strings.Contains(glass, "prefers-color-scheme: dark") {
-		t.Fatalf("the glass wall: %s", glass)
+func TestTheStartAddressIsSlashNamingNoFleetOnThePanelsOrigin(t *testing.T) {
+	const panel = "http://127.0.0.1:7777/"
+	for target, want := range map[string]struct{ openNew, ok bool }{
+		"http://127.0.0.1:7777/":               {false, true},
+		"http://127.0.0.1:7777":                {false, true},
+		"http://127.0.0.1:7777/#new":           {true, true},
+		"http://127.0.0.1:7777/#other":         {false, true},
+		"http://127.0.0.1:7777/?fleet=":        {},
+		"http://127.0.0.1:7777/?fleet=work":    {},
+		"http://127.0.0.1:7777/setup.html":     {},
+		"http://127.0.0.1:7778/":               {},
+		"https://127.0.0.1:7777/":              {},
+		"about:blank":                          {},
+		"https://github.com/kroticw/fleetdeck": {},
+	} {
+		openNew, ok := startAddress(panel, target)
+		if openNew != want.openNew || ok != want.ok {
+			t.Errorf("%s: %v %v, want %v %v", target, openNew, ok, want.openNew, want.ok)
+		}
 	}
-	opaque := wallPage(glassModeOpaque)
-	if strings.Contains(opaque, "radial-gradient") || !strings.Contains(opaque, "#0b0c10") || !strings.Contains(opaque, "#ececf1") {
-		t.Fatalf("the opaque wall: %s", opaque)
+}
+
+func TestTheWizardIsSetupHTMLOnThePanelsOrigin(t *testing.T) {
+	const panel = "http://127.0.0.1:7777/?fleet=stand"
+	for target, want := range map[string]struct {
+		fleet string
+		ok    bool
+	}{
+		"http://127.0.0.1:7777/setup.html":                {"", true},
+		"http://127.0.0.1:7777/setup.html?fleet=work":     {"work", true},
+		"http://127.0.0.1:7777/setup.html?fleet=a%20b":    {"a b", true},
+		"http://127.0.0.1:7777/":                          {},
+		"http://127.0.0.1:7777/?fleet=work":               {},
+		"http://127.0.0.1:7778/setup.html":                {},
+		"https://example.com/setup.html":                  {},
+		"http://127.0.0.1:7777/js/setup.js":               {},
+		"http://127.0.0.1:7777/setup.html/../?fleet=work": {},
+	} {
+		fleet, ok := wizardAddress(panel, target)
+		if fleet != want.fleet || ok != want.ok {
+			t.Errorf("%s: %q %v, want %q %v", target, fleet, ok, want.fleet, want.ok)
+		}
 	}
-	if pageHeading(glass) != "" {
-		t.Fatal("the wall has a heading: the log would name it a page of the window's")
+	if got := startOf("http://127.0.0.1:7777/?fleet=stand#x"); got != "http://127.0.0.1:7777/" {
+		t.Fatalf("the start of a fleet's address: %s", got)
+	}
+}
+
+// A panel that is set up answers its snapshot, and the start screen comes up;
+// one being set up answers 503, and the wizard does.
+func TestThePanelIsAskedWhetherItsStartScreenComesUp(t *testing.T) {
+	var asked []string
+	status, body := http.StatusOK, `{"sessions":[]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.RequestURI())
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	ask := func() boardAnswer { return askStart(context.Background(), srv.Client(), srv.URL+"/#new") }
+	// A snapshot of no fleet yet is a panel just started: still its start screen.
+	if a := ask(); a != startFound {
+		t.Fatalf("a snapshot: %v", a)
+	}
+	if strings.Join(asked, " ") != "/api/snapshot" {
+		t.Fatalf("asked %q", asked)
+	}
+	status, body = http.StatusServiceUnavailable, `{"error":"this panel is not set up yet"}`
+	if a := ask(); a != wizardFound {
+		t.Fatalf("a panel being set up: %v, want the wizard", a)
+	}
+	status, body = http.StatusOK, `<!doctype html><title>something else</title>`
+	if a := ask(); a != boardNone {
+		t.Errorf("something else: %v, want no start screen", a)
+	}
+	srv.Close()
+	if a := ask(); a != boardUnreachable {
+		t.Fatalf("nothing answering: %v", a)
 	}
 }

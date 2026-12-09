@@ -3,11 +3,12 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -64,8 +65,8 @@ func TestTheAppBundleCarriesThePanelWhereTheWindowLooksForIt(t *testing.T) {
 	// The panel in the bundle is the panel, not a second copy of the window.
 	// Checked by its links before it is run: a window started here would open
 	// on whatever screen runs the tests.
-	if webkit, err := hasWebKitDylib(panelBinary(window)); err != nil || webkit {
-		t.Fatalf("%s links WebKit (%v, %v): it is a window, not the panel", panelBinary(window), webkit, err)
+	if cocoa, err := hasDylib(panelBinary(window), "Cocoa.framework"); err != nil || cocoa {
+		t.Fatalf("%s links Cocoa (%v, %v): it is a window, not the panel", panelBinary(window), cocoa, err)
 	}
 	out, err := exec.Command(panelBinary(window), "version").CombinedOutput()
 	if err != nil || strings.TrimSpace(string(out)) != probe {
@@ -93,13 +94,13 @@ func TestTheAppBundleCarriesThePanelWhereTheWindowLooksForIt(t *testing.T) {
 func TestTheScreenOpensThePanelOnceItAnswers(t *testing.T) {
 	s := &screen{url: testURL, logPath: "/log"}
 	navigate, html := s.on(supervisor.Event{State: supervisor.Answering})
-	if !navigate || html != "" {
+	if !navigate || html != nil {
 		t.Fatalf("on(Answering) = %v, %q; want to navigate to the panel", navigate, html)
 	}
-	// Once the page says it has loaded, a second Answering -- the keeper taking
-	// a panel after a restart -- does not reload the page under the person.
-	s.pageSays(pagePanel, testURL)
-	if navigate, html := s.on(supervisor.Event{State: supervisor.Answering, Ours: true}); navigate || html != "" {
+	// Once the panel has answered for a screen, a second Answering -- the
+	// keeper taking a panel after a restart -- asks nothing under the person.
+	s.boardShown(testURL)
+	if navigate, html := s.on(supervisor.Event{State: supervisor.Answering, Ours: true}); navigate || html != nil {
 		t.Fatalf("second on(Answering) = %v, %q; want nothing", navigate, html)
 	}
 }
@@ -107,19 +108,19 @@ func TestTheScreenOpensThePanelOnceItAnswers(t *testing.T) {
 func TestTheScreenSaysThePanelIsStartingWhenNothingShowsYet(t *testing.T) {
 	s := &screen{url: testURL, logPath: "/log"}
 	navigate, html := s.on(supervisor.Event{State: supervisor.Starting, PID: 42})
-	if navigate || !strings.Contains(html, "Запускаю панель") {
+	if navigate || html.String() != ownStarting || html.URL != testURL {
 		t.Fatalf("on(Starting) = %v, %q; want the starting page", navigate, html)
 	}
 }
 
-// A panel that died and is being started again is not covered over: its own
-// page already says it is offline and reconnects by itself, keeping whatever
-// the person had open.
+// A panel that died and is being started again is not covered over: the
+// native surfaces already say they are offline and reconnect by themselves,
+// keeping whatever the person had open.
 func TestTheScreenLeavesThePanelsPageAloneDuringARestart(t *testing.T) {
 	s := &screen{url: testURL, logPath: "/log"}
 	s.on(supervisor.Event{State: supervisor.Answering})
-	s.pageSays(pagePanel, testURL)
-	if navigate, html := s.on(supervisor.Event{State: supervisor.Starting, PID: 43}); navigate || html != "" {
+	s.boardShown(testURL)
+	if navigate, html := s.on(supervisor.Event{State: supervisor.Starting, PID: 43}); navigate || html != nil {
 		t.Fatalf("on(Starting) over the panel = %v, %q; want nothing", navigate, html)
 	}
 }
@@ -129,7 +130,7 @@ func TestTheScreenShowsAFailureEvenOverThePanelAndOpensThePanelAgainAfter(t *tes
 	s.on(supervisor.Event{State: supervisor.Answering})
 
 	_, html := s.on(supervisor.Event{State: supervisor.Failed, Err: errors.New("the panel ended: signal: killed")})
-	if !strings.Contains(html, "Панель не запустилась") {
+	if html.String() != ownFailed {
 		t.Fatalf("on(Failed) html = %q; want the failure page", html)
 	}
 	s.on(supervisor.Event{State: supervisor.Starting, PID: 44})
@@ -139,15 +140,13 @@ func TestTheScreenShowsAFailureEvenOverThePanelAndOpensThePanelAgainAfter(t *tes
 }
 
 func TestTheStartingPageShowsAWaitLongerThanTwoSeconds(t *testing.T) {
-	page := startingPage(testURL, false)
-	if !strings.Contains(page, testURL) {
-		t.Fatal("the starting page does not name the address")
-	}
+	s := &screen{url: testURL, logPath: "/log"}
+	_, page := s.on(supervisor.Event{State: supervisor.Starting, PID: 42})
 	if waitShownAfter.Milliseconds() != 2000 {
 		t.Fatalf("waitShownAfter = %s, the agreed threshold is 2 s", waitShownAfter)
 	}
-	if !strings.Contains(page, fmt.Sprintf(">= %d", waitShownAfter.Milliseconds())) {
-		t.Fatal("the starting page does not show the time once the wait passes the threshold")
+	if page == nil || page.URL != testURL || page.ShownAfterMs != waitShownAfter.Milliseconds() {
+		t.Fatalf("the starting page = %+v; want it to name the address and count past %s", page, waitShownAfter)
 	}
 }
 
@@ -157,35 +156,53 @@ func TestTheFailurePageSaysWhyShowsTheLogAndOffersToStartAgain(t *testing.T) {
 		Err:     errors.New("the panel (pid 7) ended: exit status 1"),
 		LogTail: "fleetdeck: load config: yaml: line 3: bad indentation",
 	}, "/Users/op/Library/Logs/fleetdeck.log")
-	for _, want := range []string{
-		"the panel (pid 7) ended: exit status 1",
-		"load config: yaml: line 3: bad indentation",
-		"/Users/op/Library/Logs/fleetdeck.log",
-		"Запустить снова",
-		"window." + startBindingName + "()",
-		// The button changes on the first press, so a second press does not
-		// look like the first one did nothing.
-		"disabled = true",
-	} {
-		if !strings.Contains(page, want) {
-			t.Errorf("the failure page lacks %q", want)
-		}
+	want := &ownPage{State: ownFailed, URL: testURL, Detail: "the panel (pid 7) ended: exit status 1",
+		LogTail: "fleetdeck: load config: yaml: line 3: bad indentation", LogPath: "/Users/op/Library/Logs/fleetdeck.log"}
+	if !reflect.DeepEqual(page, want) {
+		t.Fatalf("the failure page = %+v, want %+v", page, want)
+	}
+	// The button and its words are the native screen's (panelstate_darwin_test.go).
+	if page := failedPage(testURL, supervisor.Event{State: supervisor.Failed}, "/log"); page.Detail != "" {
+		t.Fatalf("a failure with no error says why: %q", page.Detail)
 	}
 }
 
-func TestPagesEscapeEverythingTheyInterpolate(t *testing.T) {
-	const evil = `"><script>alert(1)</script>`
-	for name, page := range map[string]string{
-		"starting":    startingPage("http://x/"+evil, false),
-		"taking over": startingPage("http://x/"+evil, true),
-		"replacing":   replacingPage(evil, false),
-		"failed": failedPage("http://x/"+evil, supervisor.Event{
-			State: supervisor.Failed, Err: errors.New(evil), LogTail: evil,
-		}, "/log/"+evil),
-	} {
-		if strings.Contains(page, "<script>alert(1)</script>") {
-			t.Errorf("the %s page carries the interpolated markup unescaped", name)
+// What the native screens read: the JSON names are a contract with
+// macos/Sources/FleetdeckCore/PanelScreens.swift, whose tests decode the same.
+func TestTheWindowsPagesReachTheSwiftLayerByTheirJSONNames(t *testing.T) {
+	raw, err := json.Marshal(&ownPage{State: ownFailed, URL: "u", Detail: "d", Asked: true, LogTail: "t", LogPath: "p",
+		WaitedMs: 1, ShownAfterMs: 2, Language: "ru"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"state":"failed","url":"u","detail":"d","asked":true,"logTail":"t","logPath":"p","waitedMs":1,"shownAfterMs":2,"language":"ru"}`
+	if string(raw) != want {
+		t.Fatalf("an ownPage as JSON = %s, want %s", raw, want)
+	}
+}
+
+// The window's own pages speak the operator's ui.language; a config that does
+// not name one, or that the panel would refuse, leaves it to the system.
+func TestTheWindowsPagesSpeakTheConfiguredLanguage(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
 		}
+		return path
+	}
+	if got := uiLanguage(write("ru.yaml", "ui:\n  language: ru\n")); got != "ru" {
+		t.Errorf("ui.language ru -> %q", got)
+	}
+	if got := uiLanguage(write("none.yaml", "server:\n  port: 7777\n")); got != "" {
+		t.Errorf("no ui.language -> %q, want the system's", got)
+	}
+	if got := uiLanguage(write("bad.yaml", "nonsense: [\n")); got != "" {
+		t.Errorf("a config that does not parse -> %q, want the system's", got)
+	}
+	if got := uiLanguage(filepath.Join(dir, "missing.yaml")); got != "" {
+		t.Errorf("no config -> %q, want the system's", got)
 	}
 }
 
@@ -235,7 +252,7 @@ func TestTheScreenSaysALeftBehindPanelIsBeingReplacedAndOpensTheNewOne(t *testin
 	s.on(supervisor.Event{State: supervisor.Answering})
 	const whose = "its window (pid 777) is gone"
 	navigate, html := s.on(supervisor.Event{State: supervisor.Replacing, Detail: whose})
-	if navigate || !strings.Contains(html, "Заменяю панель") || !strings.Contains(html, whose) {
+	if navigate || html.String() != ownReplacing || html.Detail != whose {
 		t.Fatalf("on(Replacing) = %v, %q; want the replacing page naming whose panel it was", navigate, html)
 	}
 	s.on(supervisor.Event{State: supervisor.Starting, PID: 45})

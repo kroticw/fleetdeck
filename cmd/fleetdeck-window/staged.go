@@ -4,7 +4,6 @@ package main
 
 import (
 	"fmt"
-	"html"
 	"os/exec"
 	"path/filepath"
 
@@ -101,26 +100,12 @@ func goToInstalled(w runWhere) error {
 }
 
 // stagedPage is what a window in a staging directory shows when it cannot
-// open the installed app.
-func stagedPage(w runWhere) string {
-	why := "Установленного приложения рядом нет: <code>" + html.EscapeString(w.installed) + "</code> не найдено."
+// open the installed app: a state screen of the window's own, drawn natively
+// (panelstate_darwin.h) in a frame with nothing else in it.
+func stagedPage(w runWhere) *ownPage {
+	why := ""
 	if w.err != nil {
-		why = "Открыть установленное приложение <code>" + html.EscapeString(w.installed) + "</code> не удалось: " + html.EscapeString(w.err.Error())
+		why = w.err.Error()
 	}
-	return fmt.Sprintf(`<!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-<title>fleetdeck</title>
-%s
-</head>
-<body>
-<main>
-  <h1>Это не установленное приложение</h1>
-  <p>Окно запущено из <code>%s</code> — каталога, куда обновление кладёт новую версию и где после обмена остаётся прежняя.</p>
-  <p>%s</p>
-  <p>Поэтому окно не запускает панель и не обновляется. Откройте установленный fleetdeck или установите его заново.</p>
-</main>
-</body>
-</html>`, pageStyle, html.EscapeString(w.staged), why)
+	return &ownPage{State: ownStaged, URL: w.staged, Installed: w.installed, Detail: why}
 }

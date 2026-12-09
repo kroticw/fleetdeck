@@ -1,7 +1,7 @@
 package main
 
 /*
-#cgo LDFLAGS: -framework Cocoa -framework WebKit -framework SwiftUI
+#cgo LDFLAGS: -framework Cocoa -framework SwiftUI
 #include <stdlib.h>
 #include "frame_darwin.h"
 #include "nativeboard_darwin.h"
@@ -261,11 +261,12 @@ type surfaceProbe struct {
 	clickOnEdgeReachesStrip bool
 	subviewsAfterChurn      int
 	eventsSet               bool
-	boardObserved           bool
-	nativeLiveAfterCreate   int
-	nativeLiveAfterChurn    int
-	nativeLiveAfterFirst    int
-	nativeLeftBy            map[string]int
+	// wallClass is the class of what lies under the frame: the wall.
+	wallClass             string
+	nativeLiveAfterCreate int
+	nativeLiveAfterChurn  int
+	nativeLiveAfterFirst  int
+	nativeLeftBy          map[string]int
 	// The native panel's stand reports (fd_test_native_sessions_reports), each
 	// a JSON array: open on glass, folded to its strip, open and opaque.
 	nativeStandOpen, nativeStandFolded, nativeStandOpaque, nativeStandLegacy string
@@ -284,6 +285,12 @@ type surfaceProbe struct {
 	board boardProbe
 	// The native Settings window, a window of its own.
 	settings settingsProbe
+	// The window's own pages and the notice, put up in the frame.
+	panelScreens panelScreensProbe
+	// The start screen, put up in the frame.
+	startScreen startScreenProbe
+	// The wizard, put up in the frame.
+	wizard wizardProbe
 }
 
 func probeSurfacesForTest() surfaceProbe {
@@ -292,9 +299,7 @@ func probeSurfacesForTest() surfaceProbe {
 	f := installFrame(window)
 	f.layout(layoutFor(1512, 982, panelWidths{Orchestrator: 368, Sessions: 348}))
 	f.setMode(glassModeGlass)
-	// The board moved under the frame is still the web view WebKit reports on:
-	// installing the frame, as the window does, set the delegate on it.
-	out.boardObserved = f.boardObserved()
+	out.wallClass = C.GoString(C.fd_test_class_name(f.board()))
 	out.liveTerminal = probeLiveTerminalForTest(f.panelContent("orchestrator"))
 	setSurfaceEvents(func(string, string, string, bool) {})
 	surfaceEvents.Lock()
@@ -306,6 +311,9 @@ func probeSurfacesForTest() surfaceProbe {
 	out.review = probeNativeReviewForTest(f)
 	out.board = probeNativeBoardForTest(f)
 	out.settings = probeNativeSettingsForTest()
+	out.panelScreens = probePanelScreensForTest(f)
+	out.startScreen = probeStartScreenForTest(f)
+	out.wizard = probeWizardForTest(f)
 
 	// The sessions panel is at x 1156-1504: its edge is the width strip's.
 	out.clickOnEdgeReachesStrip = C.fd_test_hit_within(f.p, 1156, 491, C.fd_test_strip(f.p, 1)) != 0

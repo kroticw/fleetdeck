@@ -103,6 +103,18 @@ public func defaultsSetBool(_ key: UnsafePointer<CChar>, _ value: Int32) {
     defaults.set(value != 0, forKey: String(cString: key))
 }
 
+private let defaultsText = ReturnedString()
+
+@_cdecl("fd_defaults_string")
+public func defaultsString(_ key: UnsafePointer<CChar>) -> UnsafePointer<CChar> {
+    defaultsText.hand(defaults.string(forKey: String(cString: key)) ?? "")
+}
+
+@_cdecl("fd_defaults_set_string")
+public func defaultsSetString(_ key: UnsafePointer<CChar>, _ value: UnsafePointer<CChar>) {
+    defaults.set(String(cString: value), forKey: String(cString: key))
+}
+
 // --- word of the window changing ----------------------------------------------
 
 private func tell(_ kind: String) {

@@ -3,15 +3,13 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
-	"html"
-	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	appconfig "github.com/kroticw/fleetdeck/internal/config"
 	"github.com/kroticw/fleetdeck/internal/supervisor"
 )
 
@@ -111,144 +109,193 @@ const takenPanelPoll = 2 * time.Second
 // time it has taken so far.
 const waitShownAfter = 2 * time.Second
 
-// startBindingName is the function the failure page calls to have the window
-// start the panel again.
-const startBindingName = "fleetdeckStartPanel"
+// ownPage is one of the window's own pages: what the native state screen over
+// the window's wall says (panelstate_darwin.h) while no screen of the panel's
+// is up. State names which; the rest are its particulars. The words are the
+// Swift layer's, in the window's language
+// (macos/Sources/FleetdeckCore/PanelScreens.swift). nil is no page of the
+// window's.
+type ownPage struct {
+	State string `json:"state"`
+	URL   string `json:"url"`
+	// Detail is whose panel is being replaced, for ownReplacing, why the
+	// start failed, for ownFailed, and why the installed app did not open,
+	// for ownStaged.
+	Detail string `json:"detail,omitempty"`
+	// Asked: a person asked for the replacement, from the notice about a panel
+	// of another build (foreign.go).
+	Asked bool `json:"asked,omitempty"`
+	// LogTail is what the panel last wrote, LogPath its whole log, for ownFailed.
+	LogTail string `json:"logTail,omitempty"`
+	LogPath string `json:"logPath,omitempty"`
+	// WaitedMs is how long the window waited after its first try, for ownNotLoaded.
+	WaitedMs int64 `json:"waitedMs,omitempty"`
+	// ShownAfterMs: past this the starting screens count the seconds.
+	ShownAfterMs int64 `json:"shownAfterMs,omitempty"`
+	// Language is ui.language from the operator's config as the page is put
+	// up, "" to follow the system: the panel that would say it is not there.
+	Language string `json:"language,omitempty"`
+	// Installed is the installed app beside the staging directory, for ownStaged.
+	Installed string `json:"installed,omitempty"`
+}
 
-// screen is what the window shows for each thing the keeper reports. It is
-// driven from the UI thread only.
+// String is what the page is of, as the window's log names it; "" for none.
+func (p *ownPage) String() string {
+	if p == nil {
+		return ""
+	}
+	return p.State
+}
+
+// uiLanguage is ui.language in the config at path, "" -- the system's -- when
+// it names none or cannot be read: a config the panel refused to start on is
+// one of the reasons a page of the window's is up.
+func uiLanguage(path string) string {
+	cfg, err := appconfig.Load(path)
+	if err != nil {
+		return ""
+	}
+	return cfg.UI.Language
+}
+
+// What an ownPage is of. The names are a contract with the Swift layer
+// (PanelScreens.swift); panelstate_darwin_test.go holds both sides.
+const (
+	// ownStarting: a panel the window started has not answered yet.
+	ownStarting = "starting"
+	// ownTakingOver: the window an update started is taking the panel over.
+	ownTakingOver = "takingOver"
+	// ownReplacing: a panel is being stopped for the window to start its own.
+	ownReplacing = "replacing"
+	// ownFailed: the keeper's panel did not start; it offers to start it again.
+	ownFailed = "failed"
+	// ownNotLoaded: the panel runs and did not answer the window's request for
+	// what it shows -- a fleet's board, the start screen; it offers to ask
+	// again.
+	ownNotLoaded = "pageFailed"
+	// ownStaged: the window was started from an update's staging directory
+	// and could not open the installed app (staged.go).
+	ownStaged = "staged"
+)
+
+// screen is what the window shows for each thing the keeper reports, and for
+// each answer of the panel's to what the window asked of it (boardopen.go). It
+// is driven from the UI thread only.
 //
-// A navigation is a request, not a page. Until 2026-09-14 the screen took the
-// panel's first answer, and the navigation it asked for, as the panel's page
-// being shown, and let every later answer go by. An update restarts its panel
-// a moment after that first answer, so the page was cut off while it loaded:
-// one window was left white -- the document had come, its styles and scripts
-// had not -- and the next stayed on its "Принимаю пульт" page, the navigation
-// refused before anything arrived. The board had no navigation delegate, so
-// nothing said so. Now the page says it has loaded (pageLoadScript), and until
-// it has, the window asks for it again: when a panel answers again, when WebKit
-// says the navigation failed, and when its wait goes by (navscreen.go).
+// An ask is a request, not a screen. Until 2026-09-14 the window took the
+// panel's first answer as its page shown; an update restarts its panel a
+// moment after that first answer, and the page was cut off while it loaded.
+// The window has no web view since phase 5c: what it shows is asked of the
+// panel's API (askBoard, askStart), and a screen is up only once the panel
+// has answered for it. Until it has, the window asks again: when a panel
+// answers again, and shortly after an ask nothing answered.
 type screen struct {
 	url     string
 	logPath string
-	// The board's page asked for and shown, by WebKit's word and the page's
-	// (navscreen.go).
-	pageWatch
+	// href is the address the window last asked for and was answered at, ""
+	// for its own URL.
+	href string
+	// showing: a screen of the panel's -- a fleet's board, the start screen,
+	// the wizard -- is up, by the panel's answer.
+	showing bool
+	// asked: what the window shows is asked of the panel, and not answered
+	// yet. askedAt is the first ask in a row, tries how many in a row.
+	asked   bool
+	askedAt time.Time
+	tries   int
 	// answering: a panel answers, as the keeper last reported.
 	answering bool
 	// startingUp: the starting page is on screen.
 	startingUp bool
 	// takingOver: this window was started by an update to take the panel over
 	// from the previous version, rather than because nothing answered. Until
-	// handed, the handover is still restarting the panel, and its page is not
-	// asked for.
+	// handed, the handover is still restarting the panel, and nothing is
+	// asked of it.
 	takingOver bool
 	handed     bool
 	now        func() time.Time
 }
 
-// What the panel's page says of itself, through pageLoadedBindingName.
-const (
-	// pagePanel: it loaded, and its styles and its scripts came with it.
-	pagePanel = "panel"
-	// pageBroken: it loaded without its styles or without its scripts -- the
-	// white window.
-	pageBroken = "broken"
-	// pageLeaving: it is going away, to be replaced by another load.
-	pageLeaving = "leaving"
-	// pageLoading: its document has begun, and its styles and scripts are on
-	// their way.
-	pageLoading = "loading"
-)
-
-// How long a document WebKit has committed has, from the commit, to say it is
-// the panel before it is asked for again: the slowest seen, three times over.
-//
-// It was 840 ms: one load of 280 ms on an update stand, timed from the ask
-// before the window could tell the ask from the commit. On GitHub's macos-15
-// runner, in PR #166's window-on-oldest-macos run of 2026-09-14, the board's
-// first document said it was the panel 952 ms after its commit, and the wait
-// cut it off. Every window log the runner kept that day -- PR #166, T-058's
-// three runs, T-059's two diagnostic runs -- timed from commit to panel: 28
-// documents nothing cut off took 34-740 ms, and the one that was cut off 952 ms.
-// A committed document that fails, or loses its web content process, is not
-// waited on (navscreen.go); this bound is for one that goes quiet.
-const (
-	measuredWorstCommitToPanel = 952 * time.Millisecond
-	pageLoadingWait            = measuredWorstCommitToPanel * pageLoadMargin
-)
-
+// pagePanel is what a native side panel says through pageLoadedBindingName
+// once it is drawn (spec 6.6), as the panel's page once said it loaded: the
+// window sends it the theme, the glass and the fold from then on.
 const (
 	pageLoadedBindingName = "fleetdeckPageLoaded"
-	// pageRunningMarker is the data attribute web/js/main.js sets on the
-	// document once it and every module it imports have arrived. The name is
-	// a contract across two languages; pageload_test.go holds both sides.
-	pageRunningMarker = "fleetdeckPage"
+	pagePanel             = "panel"
 )
 
-// How many times in a row the panel's page is asked for before the window
-// says it did not load, the margin every measured wait is given, and how often
-// the window looks at a page asked for. How long each wait is follows from
-// what WebKit and the page have said (navscreen.go, waitFor).
-//
-// There was once a short wait here, pageLoadWait: the worst of twenty page
-// loads measured on a stand, 177 ms, three times over. It asked again every
-// 531 ms while the page said nothing, and on the operator's update of
-// 2026-09-14 that was every ask until the web content process, paused for
-// 1.38 s, answered the third; see navscreen.go.
+// How many times in a row the panel is asked before the window says it did
+// not answer, and the pause after an ask that nothing answered: long enough
+// that the tries are not spent within milliseconds on a panel not listening
+// for a moment.
 const (
-	pageLoadMargin = 3
-	pageLoadTries  = 3
-	// pageLoadTick is how often the window looks at a page asked for: often
-	// enough that no wait is stretched by much.
-	pageLoadTick = 100 * time.Millisecond
+	askTries          = 3
+	askAgainAfterMiss = 250 * time.Millisecond
 )
 
-// on returns what to do for e: navigate to the panel, or show html, or --
-// both zero -- nothing.
-func (s *screen) on(e supervisor.Event) (navigate bool, page string) {
+// on returns what to do for e: ask the panel for what the window shows, or
+// put up a page of the window's own, or -- both zero -- nothing.
+func (s *screen) on(e supervisor.Event) (ask bool, page *ownPage) {
 	switch e.State {
 	case supervisor.Answering:
 		s.answering = true
-		if s.showingPanel || (s.takingOver && !s.handed) {
-			return false, ""
+		if s.showing || (s.takingOver && !s.handed) {
+			return false, nil
 		}
 		s.tries = 0
-		return s.ask(), ""
+		return s.ask(), nil
 	case supervisor.Starting:
 		s.answering = false
-		if s.showingPanel {
-			// A restart after a crash: the panel's own page already says it is
-			// offline and reconnects by itself, keeping what the person had
-			// open. Covering it with a page of the window's would lose that.
-			return false, ""
+		if s.showing {
+			// A restart after a crash: the native surfaces say they are
+			// offline and reconnect by themselves, keeping what the person
+			// had open. Covering them with a page of the window's would lose
+			// that.
+			return false, nil
 		}
 		if s.startingUp {
 			// Already up, counting: the handover's second start, or a panel
 			// that died before it answered.
-			return false, ""
+			return false, nil
 		}
 		s.asked, s.startingUp = false, true
-		return false, startingPage(s.url, s.takingOver)
+		state := ownStarting
+		if s.takingOver {
+			state = ownTakingOver
+		}
+		return false, &ownPage{State: state, URL: s.url, ShownAfterMs: waitShownAfter.Milliseconds()}
 	case supervisor.Replacing:
-		// Covers the panel's page too: that page belongs to the panel being
-		// stopped, and it would only go offline under the person.
+		// Covers the panel's screens too: they belong to the panel being
+		// stopped, and would only go offline under the person.
 		s.answering = false
 		s.cover()
-		return false, replacingPage(e.Detail, e.Asked)
+		return false, &ownPage{State: ownReplacing, URL: s.url, Detail: e.Detail, Asked: e.Asked}
 	case supervisor.Failed:
 		s.answering = false
 		s.cover()
 		return false, failedPage(s.url, e, s.logPath)
 	}
-	return false, ""
+	return false, nil
 }
 
-// ask is a navigation to the panel, counted. It has not begun until the page
-// says so.
+// failedPage says why the panel is not there, with what the panel itself last
+// wrote and where its whole log is, and offers to start it again.
+func failedPage(url string, e supervisor.Event, logPath string) *ownPage {
+	why := ""
+	if e.Err != nil {
+		why = e.Err.Error()
+	}
+	return &ownPage{State: ownFailed, URL: url, Detail: why, LogTail: e.LogTail, LogPath: logPath}
+}
+
+// ask is the panel asked, counted.
 func (s *screen) ask() bool {
 	s.startingUp = false
-	s.pageWatch.ask(s.time())
+	if !s.asked || s.tries == 0 {
+		s.askedAt = s.time()
+	}
+	s.showing, s.asked = false, true
+	s.tries++
 	return true
 }
 
@@ -262,26 +309,25 @@ func (s *screen) time() time.Time {
 
 // cover is one of the window's own pages going up.
 func (s *screen) cover() {
-	s.startingUp = false
-	s.pageWatch.cover()
+	s.startingUp, s.showing, s.asked = false, false, false
 }
 
-// reopen is a navigation to the panel asked for by a person or by the page
-// itself, rather than by the keeper: counted like the keeper's.
+// reopen is the panel asked by a person or by a screen of the window's,
+// rather than by the keeper: counted afresh.
 func (s *screen) reopen() {
 	s.tries = 0
 	s.ask()
 }
 
-// reload is a person's reload of the board -- Cmd+R, Reload in the menu. It
-// says whether to navigate: the panel's page is asked for again, as a first
-// try, only where the screen would ask for it itself -- a panel answering and
-// no handover still restarting it. Over the window's own pages it does
-// nothing: the starting page is replaced when the panel answers, the handover
-// page when the handover is done, and the keeper's failure page has its own
-// button to start the panel, which a reload should not become a second way to
-// press. The page saying the panel's page did not load is shown with a panel
-// answering, and a reload asks again there, as its button does.
+// reload is a person's reload of the window -- Cmd+R, Reload in the menu --
+// with no fleet's board up. It says whether to ask: the panel is asked again,
+// as a first try, only where the screen would ask it itself -- a panel
+// answering and no handover still restarting it. Over the window's own pages
+// it does nothing: the starting page is replaced when the panel answers, the
+// handover page when the handover is done, and the keeper's failure page has
+// its own button to start the panel, which a reload should not become a
+// second way to press. The page saying the panel did not answer is shown with
+// a panel answering, and a reload asks again there, as its button does.
 func (s *screen) reload() bool {
 	if !s.answering || (s.takingOver && !s.handed) {
 		return false
@@ -290,36 +336,39 @@ func (s *screen) reload() bool {
 	return true
 }
 
-// pageSays takes the panel's page's word about itself, and the address it
-// said it from.
-func (s *screen) pageSays(state, href string) {
-	s.pageWatch.pageSays(state, href, s.time())
-}
-
-// goTo is the board's web view sent to target by the window or by its page
-// -- a switch of fleet, a link on the start page -- rather than by the
+// goTo is the window sent to target by itself or by a screen -- a switch of
+// fleet, a fleet chosen on the start screen, the wizard -- rather than by the
 // keeper: asked for as a first try, and asked for there again from now on.
 func (s *screen) goTo(target string) {
 	s.href = target
 	s.reopen()
 }
 
-// boardShown is the panel answering for the fleet's board at target
-// (boardopen.go): shown, as a page that said it loaded is.
+// boardShown is the panel answering for what the window asked at target
+// (boardopen.go): a fleet's board, the start screen or the wizard is up.
 func (s *screen) boardShown(target string) {
 	s.startingUp = false
-	s.showingPanel, s.asked, s.tries, s.loading, s.left, s.retrySoon = true, false, 0, false, false, false
+	s.showing, s.asked, s.tries = true, false, 0
 	s.href = target
 }
 
-// boardUnanswered is nothing answering when the panel was asked for a board:
-// a navigation that failed, asked for again or given up on.
-func (s *screen) boardUnanswered() (navigate bool, page string) {
-	return s.follow(s.failed(s.time()))
+// boardUnanswered is nothing answering when the panel was asked: asked again
+// after askAgainAfterMiss, askTries times in a row in all, and then a page
+// saying so, with a button to ask again.
+func (s *screen) boardUnanswered() (askAgain bool, page *ownPage) {
+	if !s.asked {
+		return false, nil
+	}
+	if s.tries < askTries {
+		return true, nil
+	}
+	waited := s.time().Sub(s.askedAt)
+	s.cover()
+	return false, &ownPage{State: ownNotLoaded, URL: s.target(), WaitedMs: waited.Milliseconds()}
 }
 
-// target is the address the window asks for: where the panel's page last
-// said it was, and the window's own URL until it has said.
+// target is the address the window asks for: where it was last answered,
+// and the window's own URL until it has been.
 func (s *screen) target() string {
 	if s.href != "" {
 		return s.href
@@ -328,223 +377,13 @@ func (s *screen) target() string {
 }
 
 // handedOver is the handover this window was started for being done. It says
-// whether to navigate: the panel's page is asked for now if a panel answers,
-// and otherwise when one does.
+// whether to ask: the panel is asked now if one answers, and otherwise when
+// one does.
 func (s *screen) handedOver() bool {
 	s.handed = true
-	if !s.answering || s.showingPanel {
+	if !s.answering || s.showing {
 		return false
 	}
 	s.tries = 0
 	return s.ask()
-}
-
-// tick is time going by: a page asked for and not loaded is asked for again,
-// pageLoadTries times in all, and then said not to have loaded. How long it is
-// given follows from what WebKit and the page have said of it (waitFor).
-func (s *screen) tick() (navigate bool, page string) {
-	return s.follow(s.due(s.time()))
-}
-
-// pageLoadScript is put into every page the window loads. On the panel's own
-// page, and only there, it says whether the page loaded with its styles and
-// its scripts, and when it goes away. The window's own pages carry it too,
-// from another origin, and say nothing.
-func pageLoadScript(panelURL string) string {
-	origin := panelURL
-	if u, err := url.Parse(panelURL); err == nil {
-		origin = u.Scheme + "://" + u.Host
-	}
-	quoted, _ := json.Marshal(origin)
-	return `(() => {
-  if (location.origin !== ` + string(quoted) + `) return;
-  // With the address it says it from: a page the person went to is asked for
-  // again there, not at the window's own URL.
-  const say = (state) => {
-    if (typeof window.` + pageLoadedBindingName + ` === "function") window.` + pageLoadedBindingName + `(state, location.href);
-  };
-  // This script runs as the document starts: the navigation has reached it.
-  say("` + pageLoading + `");
-  window.addEventListener("load", () => {
-    const links = Array.from(document.querySelectorAll('link[rel="stylesheet"]'));
-    const styled = links.length > 0 && links.every((link) => {
-      try {
-        return link.sheet !== null && link.sheet.cssRules.length > 0;
-      } catch {
-        return false;
-      }
-    });
-    const ran = document.documentElement.dataset.` + pageRunningMarker + ` === "running";
-    say(styled && ran ? "` + pagePanel + `" : "` + pageBroken + `");
-  });
-  window.addEventListener("pagehide", () => say("` + pageLeaving + `"));
-})();`
-}
-
-// blankPage is the window's ground before the keeper has said anything: the
-// panel's own background, so a panel that answers at once opens without a
-// white flash in between.
-const blankPage = `<!doctype html><html><head><meta charset="utf-8"><title>fleetdeck</title></head><body style="margin:0;background:#14161a"></body></html>`
-
-// pageHeading is what a page of the window's says first, as it is written in
-// the page, for the log; empty for a page with no heading.
-func pageHeading(page string) string {
-	_, rest, ok := strings.Cut(page, "<h1>")
-	if !ok {
-		return ""
-	}
-	heading, _, _ := strings.Cut(rest, "</h1>")
-	return heading
-}
-
-const pageStyle = `<style>
-  html, body { height: 100%; margin: 0; }
-  body {
-    display: flex; align-items: center; justify-content: center;
-    font-family: system-ui, -apple-system, sans-serif;
-    background: #14161a; color: #e7e9ec;
-  }
-  main { max-width: 40rem; padding: 2rem; }
-  h1 { font-size: 1.1rem; font-weight: 600; margin: 0 0 0.75rem; }
-  p { color: #9aa1ac; font-size: 0.9rem; line-height: 1.5; margin: 0 0 0.75rem; }
-  code { background: #21252c; padding: 0.1em 0.4em; border-radius: 4px; }
-  pre {
-    background: #21252c; color: #c9ced6; padding: 0.75rem; border-radius: 6px;
-    font-size: 0.8rem; line-height: 1.4; overflow-x: auto; white-space: pre-wrap;
-    max-height: 16rem; margin: 0 0 0.75rem;
-  }
-  button {
-    font: inherit; font-size: 0.9rem; padding: 0.4rem 1rem; border-radius: 6px;
-    border: 1px solid #3a404a; background: #2a2f37; color: #e7e9ec; cursor: pointer;
-  }
-  button:disabled { opacity: 0.6; cursor: default; }
-</style>`
-
-// startingPage is shown while a panel the window started has not answered
-// yet. Usually for a fraction of a second; past waitShownAfter it shows how
-// long it has been.
-func startingPage(url string, takingOver bool) string {
-	heading, text := "Запускаю панель", "На <code>"+html.EscapeString(url)+"</code> никто не отвечал, и окно запустило панель само. Обычно это доли секунды."
-	if takingOver {
-		heading, text = "Принимаю пульт", "Это новая версия приложения: она останавливает пульт прежней и запускает свой на <code>"+html.EscapeString(url)+"</code>."
-	}
-	return fmt.Sprintf(`<!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-<title>fleetdeck</title>
-%s
-</head>
-<body>
-<main>
-  <h1>%s</h1>
-  <p>%s</p>
-  <p id="elapsed" hidden>Прошло <span id="seconds"></span> с.</p>
-</main>
-<script>
-  const t0 = Date.now();
-  const line = document.getElementById("elapsed");
-  const seconds = document.getElementById("seconds");
-  setInterval(() => {
-    const ms = Date.now() - t0;
-    if (ms >= %d) {
-      seconds.textContent = Math.floor(ms / 1000);
-      line.hidden = false;
-    }
-  }, 250);
-</script>
-</body>
-</html>`, pageStyle, heading, text, waitShownAfter.Milliseconds())
-}
-
-// pageFailedPage says the panel answers but its page at pageURL never loaded,
-// after the last wait, and offers to ask for it again.
-func pageFailedPage(pageURL string, wait time.Duration) string {
-	return fmt.Sprintf(`<!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-<title>fleetdeck</title>
-%s
-</head>
-<body>
-<main>
-  <h1>Страница панели не загрузилась</h1>
-  <p>Панель отвечает, но её страница <code>%s</code> так и не загрузилась целиком: окно ждало её %s после последней попытки.</p>
-  <button id="again">Открыть снова</button>
-</main>
-<script>
-  const again = document.getElementById("again");
-  again.addEventListener("click", () => {
-    again.disabled = true;
-    again.textContent = "Открываю…";
-    window.%s();
-  });
-</script>
-</body>
-</html>`, pageStyle, html.EscapeString(pageURL), wait, reloadBindingName)
-}
-
-// replacingPage is shown while a panel is being stopped for the window to
-// start its own: one an earlier window left behind, whose says why; or, asked,
-// one a person chose to replace from the notice about a panel of another
-// build (foreign.go).
-func replacingPage(whose string, asked bool) string {
-	text := "На месте панели отвечала панель, оставленная прежним окном: " + html.EscapeString(whose) + ". Окно останавливает её и запускает свою."
-	if asked {
-		text = "Окно останавливает панель другой сборки, которую запустило не оно, и запускает свою."
-	}
-	return fmt.Sprintf(`<!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-<title>fleetdeck</title>
-%s
-</head>
-<body>
-<main>
-  <h1>Заменяю панель</h1>
-  <p>%s</p>
-</main>
-</body>
-</html>`, pageStyle, text)
-}
-
-// failedPage says why the panel is not there, with what the panel itself last
-// wrote, and offers to start it again.
-func failedPage(url string, e supervisor.Event, logPath string) string {
-	why := "неизвестно"
-	if e.Err != nil {
-		why = e.Err.Error()
-	}
-	tail := "(лог пуст)"
-	if e.LogTail != "" {
-		tail = e.LogTail
-	}
-	return fmt.Sprintf(`<!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-<title>fleetdeck</title>
-%s
-</head>
-<body>
-<main>
-  <h1>Панель не запустилась</h1>
-  <p>Окно пыталось запустить панель на <code>%s</code>: %s</p>
-  <p>Последнее, что панель написала в лог:</p>
-  <pre>%s</pre>
-  <p>Весь лог: <code>%s</code></p>
-  <button id="again">Запустить снова</button>
-</main>
-<script>
-  const again = document.getElementById("again");
-  again.addEventListener("click", () => {
-    again.disabled = true;
-    again.textContent = "Запускаю…";
-    window.%s();
-  });
-</script>
-</body>
-</html>`, pageStyle, html.EscapeString(url), html.EscapeString(why), html.EscapeString(tail), html.EscapeString(logPath), startBindingName)
 }

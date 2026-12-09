@@ -1,5 +1,7 @@
 # Native shell: parity checklist for the window
 
+**Phase 5c (2026-12-09): the window has no web view.** Every item below about the board's web view, its navigation delegate, the page-load watch (`navscreen.go`), the injected scripts (topband, page load), the board's bindings and the web content process is history: the board, the start screen, the wizard and the window's own screens are native, and the window does not link WebKit. What replaced each: the window asks the panel's API for what it shows (`boardopen.go`: board, start screen, wizard), an unanswered ask is retried three times 250 ms apart and then shown natively (`screen` in `owner.go`); the side panels' `panel` word is a ready flag (`controller.ready`); the drag band is the native board's word while the frame is up and the title bar's while a screen of the window's own is up; ⌘R with the frame down asks the panel again for the start screen or the wizard; the window's wall is `WallView`.
+
 This page lists what `cmd/fleetdeck-window` guarantees today, so that moving its AppKit layer to Swift loses nothing silently. It was collected on 2026-12-03 from [window-and-panel.md](window-and-panel.md), [live-terminal.md](live-terminal.md) §7, [dev-app.md](dev-app.md), [release-app.md](release-app.md), the window's test names and its bridge code. It was not verified by running anything: each line is a claim to check, not a measurement.
 
 Tags: **[Go]** — the logic is pure Go without cgo and can stay where it is; **[platform]** — AppKit or WebKit behaviour the Swift layer has to reproduce. Sources are doc sections or test names.
@@ -10,7 +12,7 @@ Tags: **[Go]** — the logic is pure Go without cgo and can stay where it is; **
 - The panel binary is `Contents/MacOS/fleetdeck`, beside the window binary (`TestThePanelIsLookedForBesideTheWindow`).
 - The default URL is `http://127.0.0.1:7777/`; a URL with no port is refused (`TestAURLWithNoPortIsRefused`, `TestThePortOfTheWindowsURLReachesItsPanel`).
 - The panel lives exactly as long as the window process: it watches the owner PID and exits within 5 s; quit, SIGTERM and SIGKILL all take it down. It refuses to start unless `getppid()` is `--owner-pid`.
-- Keeper (`internal/supervisor`): poll every 2 s; a started panel has 3 s to answer; a panel dying within 10 s of its start is not restarted and the failure page with the log tail and a start-again button (`fleetdeckStartPanel`) is shown; a wait over 2 s shows the starting page with the elapsed time. [Go]
+- Keeper (`internal/supervisor`): poll every 2 s; a started panel has 3 s to answer; a panel dying within 10 s of its start is not restarted and the failure screen with the log tail, the log's path and a start-again button is shown; a wait over 2 s shows the elapsed time on the starting screen. The window's own screens are native (`panelstate_darwin.h`, `PanelState.swift`), in English or Russian by `ui.language` in the operator's config, the system's language when it names none or cannot be read. [Go]
 - A panel already answering at the URL: owner window gone — stop it and start our own; another window still open, started from a terminal, or not a fleetdeck panel — use it as is and never stop it.
 - Never find a process to stop by name: ask `lsof -nP -t -iTCP:<port> -sTCP:LISTEN` at that moment.
 - A panel of another build is used as is and named by a notice (§10). The commit decides (`vcs.revision`, `vcs.modified`); with no commit, release versions (`TestWhichBuildsAreTheSame`).
@@ -67,7 +69,7 @@ Geometry is pure Go (geometry.go, controller.go) [Go]. Points, origin top-left:
 - An 8 pt resize strip over each unfolded panel's inner edge; widths from 220 to 60 % of the window and no more than the room beside the other panel; the frame follows the pointer, the board hears its insets and widths are saved on release; a press on an inactive window drags at once.
 - Persistence in NSUserDefaults: `glassOrchestratorWidth`, `glassSessionsWidth`, `glassOrchestratorFolded`, `glassSessionsFolded`; ≤ 0 or missing means the default; suites `dev.fleetdeck.stand.widths` and `dev.fleetdeck.dev.widths`; a stand with `FLEETDECK_STAND_FOLD` neither reads nor stores.
 - Material [platform]: `NSGlassEffectView`, style Regular, corner radius 18, never Clear. Reduce Transparency or Increase Contrast, or the page's `opaque` setting, gives an opaque 18 pt view and follows the accessibility notification live (`TestThePagesOpaqueSettingRebuildsTheFrameAsReducedTransparencyDoes`). With macOS 26 as the minimum the vibrancy fallback goes away.
-- View order, bottom to top: board web view, drag band, two panel materials, two content views (own frame, 18 pt rounded, not the glass's `contentView`, which swallows clicks), capsule row, two resize strips. Only the capsule row is a glass container. Frame views pass clicks through where no subview is hit (`TestAClickBetweenTheCapsulesReachesTheBoard`). [platform]
+- View order, bottom to top: board web view, native board layer, scrim, sheet, the window's own state screen (while one is up), drag band, two panel materials, two content views (own frame, 18 pt rounded, not the glass's `contentView`, which swallows clicks), capsule row, two resize strips, the notice strip about a panel of another build (while one is up). Only the capsule row is a glass container. Frame views pass clicks through where no subview is hit (`TestAClickBetweenTheCapsulesReachesTheBoard`). [platform]
 - Window: full-size content view, transparent hidden title bar, an empty unified `NSToolbar` that centres the traffic lights on the bar's line (`TestTheWindowsButtonsSitOnTheBarsLine`); restore the frame after the style change; toolbar hidden in full screen. [platform]
 - Full screen adds auto-hiding menu bar and toolbar; the capsule row starts at the margin, there is no drag band, and the orchestrator surface gets `{type:"fullscreen",on}`.
 - The page's theme (`light`, `dark`, `""` for system) sets `NSApp.appearance`; capsules redraw in it; the system appearance is logged only while the app has none of its own.
@@ -83,24 +85,24 @@ Geometry is pure Go (geometry.go, controller.go) [Go]. Points, origin top-left:
 
 ## 6. Side surfaces
 
-- The window does not load the board's page. An address that is a fleet's board (`/?fleet=<name>` on the panel's origin), asked for by the screen, a fleet switch or a link on the start page, is asked of the panel's `GET /api/snapshot?fleet=<name>` instead; the frame comes up when the answer names the fleet, and the board's web view shows the window's own wall under it. Any other answer loads the address as a page (the wizard on a panel being set up); no answer is a failed load. A page of the window's own, the start page or the wizard takes the frame down (boardopen.go, controller.go). [Go]
+- The window does not load the board's page. An address that is a fleet's board (`/?fleet=<name>` on the panel's origin), asked for by the screen, a fleet switch or a link on the start page, is asked of the panel's `GET /api/snapshot?fleet=<name>` instead; the frame comes up when the answer names the fleet, and the board's web view shows the window's own wall under it. The start address (`/` naming no fleet, `#new` for the form) is asked of `GET /api/snapshot` the same way, and a panel that is set up has its start screen drawn natively over the wall (`StartScreen.swift`, `startscreen_darwin.go`): the fleets with running sessions and waiting questions, the last one marked, a new fleet with a home-limited folder chooser and the steps, deleting with a dialog; a row pressed is a fleet switch. Any other answer loads the address as a page (the wizard on a panel being set up, which answers 503); no answer is a failed load. A page of the window's own, the start screen or the wizard takes the frame down (boardopen.go, controller.go). A page of the window's own is drawn natively over the board's web view, which keeps what it had; it goes when the board's web view commits a document of the panel's, or the frame comes up. [Go]
 - Both side panels are native (`NativeOrchestrator.swift`, `NativeSessions.swift`) and load no page; the web columns remain only for a browser tab. Their terminals are SwiftTerm (`LiveTerminal.swift`); xterm.js runs only in a browser tab. A panel posts its calls through `fleetdeckSurfaceMessage`.
 - Surfaces are named `<kind>@<generation>`; a word from another generation is ignored; calls are accepted only from the main frame of the panel's own origin.
 - Nothing is sent to a surface before its page says `panel`; then theme, glass and folded, in that order.
 - Teardown: a panel is destroyed by the window, never inside a call of its own (`TestTheNativeSessionsPanelLeavesNothingBehind`).
 - Navigation from the orchestrator panel (`fleetdeckNavigate`): same page — allow; same origin, other page — open in the board; http(s) elsewhere — system browser; other schemes — nowhere (navigation.go). [Go]
 - `fleetdeckOpen` of a card, doc, domain or session opens it in the board and focuses the board; `orchestrator` focuses the orchestrator panel and sends `focusTerminal`.
-- Fleet switch (`fleetdeckSwitchFleet`, capsule `fleet:<name>`, `fleets`, `newFleet`) drops the frame and navigates the board.
+- Fleet switch (`fleetdeckSwitchFleet`, capsule `fleet:<name>`, `fleets`, `newFleet`) drops the frame and navigates the board; `fleets` and `newFleet` open the native start screen.
 - `fleetdeckPanel({side,folded})` saves widths, relays geometry and insets and tells that surface `folded`.
 - Reload (⌘R, `fleetdeckReload`) with the frame up re-reads the panel in every native surface, the side panels' tries reset; with it down it asks for the page in the board's web view again.
-- The board's page no longer checks the build in the window: the native surfaces are the window's build. The notice about a panel of another build is painted only over pages the board's web view still loads (the start page, the wizard).
+- The board's page no longer checks the build in the window: the native surfaces are the window's build. The notice about a panel of another build is a native strip across the window's bottom, over whatever is up: the start screen, the wizard, the native board, a page of the window's own.
 - Page-load supervision, for the board (with WebKit's navigation events) and each native panel (its own word only) (navscreen.go) [Go]: states `loading`, `panel`, `broken`, `leaving`; 3 tries; `navSilentWait` about 5.08 s, `pageLoadingWait` 2.856 s, retry pause 250 ms, process-loss reset 30 s; cancelled navigations are not failures; a word counts only after a commit since the last ask; after 3 tries the "did not load" page; a lost web content process reloads once, a second loss within 30 s shows the "keeps going down" page; every page the panel serves sets the marker (`TestEveryPageThePanelServesSetsTheMarker…`).
 
 ## 7. Bridge (`window.fleetdeckHost`)
 
 - The board's bindings are synchronous calls on the main thread with JSON arguments. Surfaces post `{id,name,args}` to the `fleetdeck` handler and are answered with `window.fleetdeckHost._reply(id,ok,value)`, one call at a time in order, only to the surface that called (`TestASurfacesCallsAreAnsweredOneAtATimeInTheOrderMade`).
 - An unknown binding answers `unknown binding: <name>`; the bar's model is taken only from the native board (`TestANativeOnlyBindingRefusesEveryOtherCaller`); names are sorted so the script is stable.
-- No host script any more: the pages the board's web view loads are the start page, the wizard and the window's own. Their scripts, in order: topband, notice, page load — all before the first navigation.
+- No host script any more: the one page the board's web view loads is the wizard (the start page is native since phase 5b). Their scripts, in order: topband, page load — all before the first navigation.
 
 | Binding | Surfaces | Meaning |
 | --- | --- | --- |
@@ -113,18 +115,14 @@ Geometry is pure Go (geometry.go, controller.go) [Go]. Points, origin top-left:
 | `fleetdeckReload` | all | reload all views |
 | `fleetdeckUpdate` | native | run the update |
 | `fleetdeckUpdateKnown` | native | last update report |
-| `fleetdeckPanelNotice` | all | notice markup or "" |
-| `fleetdeckPanelNoticeShown` | board | log what was painted |
-| `fleetdeckReplacePanel` | board | the notice's replace button |
-| `fleetdeckStartPanel` | board | keeper retry |
 | `fleetdeckChooseFolder` | board | `NSOpenPanel` for a folder |
 | `fleetdeckReveal` | board | reveal in Finder |
 | `fleetdeckStandReport` | stand | logged verbatim |
 
 - The native sessions panel sends the sessions page's stand reports itself, through the same `fleetdeckStandReport` call, so `scripts/ci-window-stand.sh` and `scripts/standcheck` read them unchanged (`StandProbe.swift`; `TestTheNativeSessionsPanelReportsWhatTheSessionsPageDidOnAStand`). The window tells it it is on a stand when it creates it (`hostOnStand`, the fact the host script gives a page). It measures its AppKit views twice a second and sends each report that changed. **Scrolling:** the width the list's `NSScrollView` scroller takes from its clip view (an overlay scroller, forced whatever the pointing device, takes none; the legacy bar a mouse gets takes 15 pt or more), and the scroller's style. **Grounds:** every drawn view it lies in, by class, with the panel's own ground view as `body`; a hidden view paints nothing, and the scroller belongs to the scrolling report. **Fit:** each view past the panel's edges or a scroll view with a document wider than its clip view. `scrollWidth` is where its widest view ends, because a native panel never scrolls sideways. Folded, it also reports the strip's unfold button and whether the window's hit test at the button's middle reaches it. A page's computed styles, `overflow-y` and background images have no native match. Only a `CAGradientLayer` counts as an image.
 
-- Window to a native surface, only while the frame is up and, for a side panel, once it has said `panel`: `glass`, `theme`, `folded`, `focusTerminal`, `update`, `updateProgress`, `domain`, `setTheme` (the native board saves it as `ui.theme`). Evaluated by name in the board's web view: `window.fleetdeckRepaintPanelNotice()` only.
-- The notice's buttons are wired with `addEventListener`, never inline `onclick`: the panel's CSP is `script-src 'self'`.
+- Window to a native surface, only while the frame is up and, for a side panel, once it has said `panel`: `glass`, `theme`, `folded`, `focusTerminal`, `update`, `updateProgress`, `domain`, `setTheme` (the native board saves it as `ui.theme`). Nothing is evaluated by name in the board's web view.
+- The window's own screens and the notice are no web pages: their buttons call the C export `fleetdeckPanelState` with `{"action":"retry"}`, `{"action":"reload"}` or `{"action":"replace","pid":N}`, handled on the main thread after the press returns (main.go); on a stand each screen logs what it shows (`the panel state screen reports: <json>`, `the panel notice reports: <json>`).
 
 ## 8. Menu and keys [platform]
 
@@ -139,6 +137,7 @@ Geometry is pure Go (geometry.go, controller.go) [Go]. Points, origin top-left:
 
 ## 10. Panel of another build (foreign.go) [Go]
 
+- The notice is the window's, drawn natively from `noticeView` (foreign.go); what the panel says of itself is drawn as text, never read as markup.
 - Offer "Replace with the app's panel" only for a panel the window did not start, not kept by an agent, with no or a dead owner, whose PID `lsof` found. The press carries the PID shown; the keeper re-reads build and PID and signals only while `lsof` still names it.
 - The build is read at every look; a change is reported after two looks in a row; the notice goes after two missed looks.
 
@@ -150,8 +149,8 @@ Geometry is pure Go (geometry.go, controller.go) [Go]. Points, origin top-left:
 
 ## 12. Logging
 
-- The window opens `~/Library/Logs/fleetdeck.log` and hands the descriptor to the panel, which only appends; the failure page shows its tail. The window's own log is stderr, a file only for a dev app.
-- Lines that must survive: `navigation <event>, <t> after the page was asked for`; `the panel's page says "<state>" at <href>`; `asked for the panel's page at <url> (try N)`; `put up the window's page "<heading>"`; `update <step> <detail>`; keeper `panel <state…>`; surfaces logged by kind.
+- The window opens `~/Library/Logs/fleetdeck.log` and hands the descriptor to the panel, which only appends; the failure screen shows its tail and its path. The window's own log is stderr, a file only for a dev app.
+- Lines that must survive: `navigation <event>, <t> after the page was asked for`; `the panel's page says "<state>" at <href>`; `asked for the panel's page at <url> (try N)`; `put up the window's page "<state>"` (`starting`, `takingOver`, `replacing`, `failed`, `pageFailed`, `processLost`); `update <step> <detail>`; keeper `panel <state…>`; surfaces logged by kind.
 
 ## Known inconsistencies in the sources
 

@@ -32,17 +32,18 @@
 // is used as it is (see internal/supervisor's Keeper) -- and, when it is not
 // this window's build, named over its page (foreign.go).
 //
-// The window is WKWebView in AppKit, both from the Swift layer under macos/
-// (Board.swift for the board, linked through cgo), and nothing else -- no
-// bundled browser runtime, no separate frontend dependency chain; it links
-// only against system frameworks (see TestWindowBinaryLinksAgainstWebKit).
-// The window started on github.com/webview/webview_go; Board.swift does what
+// The window is AppKit and SwiftUI from the Swift layer under macos/, linked
+// through cgo, and nothing else: every screen in it is drawn natively and
+// reads the panel's API itself. Since phase 5c it has no web view at all --
+// no WebKit, no bundled browser runtime, no frontend dependency chain; it
+// links only against system frameworks. The window started on
+// github.com/webview/webview_go; Board.swift makes the app and the window as
 // its Cocoa engine did. The wrapper stays deliberately thin -- the panel's
 // keeping lives in internal/supervisor, with no cgo.
 //
 // The //go:build darwin above is load-bearing, not decoration: this project's
-// own CI runs a ubuntu-latest leg too, and this package's cgo links AppKit,
-// WebKit and the Swift layer, none of which that runner has, nor has any
+// own CI runs a ubuntu-latest leg too, and this package's cgo links AppKit
+// and the Swift layer, none of which that runner has, nor has any
 // reason to, since the panel itself is darwin-only (spec section 1). With the
 // tag, the package has no buildable files at all outside darwin, and the
 // standard toolchain treats that as "nothing to build here", not an error, so
@@ -51,6 +52,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
@@ -71,26 +73,6 @@ import (
 // itself failing to load.
 const defaultURL = "http://127.0.0.1:7777/"
 
-// reloadBindingName is the global function the window gives the page. The page
-// (web/js/buildcheck.js) calls it when the panel under it has been replaced by
-// one serving a different interface, and the window navigates it afresh -- no
-// Cmd+Q, no person. Its presence is also how the page knows it is inside this
-// window: in a browser nothing binds it, and the page asks for a click instead.
-// The name is a contract across two languages; reload_test.go checks both
-// sides still spell it the same way.
-const reloadBindingName = "fleetdeckReload"
-
-// reloadBinding is what the page's call runs. It hops to the UI thread before
-// touching the web view -- a bound function is called from the web view's own
-// callback, and the web view is only safe to drive from the UI thread -- and
-// navigates to the panel's URL rather than reloading: a reload may take the
-// document from cache, a navigation asks the server.
-func reloadBinding(dispatch func(func()), navigate func(string), url string) func() {
-	return func() {
-		dispatch(func() { navigate(url) })
-	}
-}
-
 func main() {
 	// Whether this is a dev app is the build's to say, and is needed before the
 	// plan is made: the dev app's own log is opened, and -url's default chosen,
@@ -104,8 +86,8 @@ func main() {
 	toldCanonical := flag.String("canonical", "", "set by an update: the installed app bundle this window replaces")
 	toldHandoverTimeout := flag.Duration(handoverTimeoutFlag, 0, "set by an update: how long the window that started this one gives the handover, from this window's start")
 	flag.Parse()
-	// Milliseconds in the window's log: a handover, the page asked for and its
-	// navigation all happen within one second, and whole seconds tell nothing
+	// Milliseconds in the window's log: a handover and the panel asked for
+	// what the window shows all happen within one second, and whole seconds tell nothing
 	// of which came first or how long each took.
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
 	// Each step of the start, timed from the process's own start (startupsteps.go).
@@ -188,8 +170,8 @@ func main() {
 	}
 
 	// The keeper's word waits in keeperEvents until the window can act on it:
-	// the keeper is made before the window's web views, and nothing it says
-	// may be lost to that.
+	// the keeper is made before the window, and nothing it says may be lost
+	// to that.
 	keeperEvents := supervisor.NewKeeperEvents()
 	keeper := plan.keeper
 	keeper.OnEvent = keeperEvents.Push
@@ -242,7 +224,7 @@ func main() {
 	}
 
 	w := newBoard()
-	startupStep("the web view is made")
+	startupStep("the window is made")
 	defer w.Destroy()
 	// Deferred after Destroy, so it runs first: a panic on the main thread is
 	// kept and ends the process, rather than hanging in Destroy (panicexit.go).
@@ -268,25 +250,29 @@ func main() {
 
 	if where.action == runRefused {
 		log.Printf("fleetdeck-window: started from %s, in an update's staging directory, with no installed app to open at %s; starting no panel", where.staged, where.installed)
-		w.SetHTML(stagedPage(where))
+		// The frame only for its state screen: no panel, no surfaces.
+		f := installFrame(w.Window())
+		f.setMode(currentGlassMode())
+		raw, _ := json.Marshal(stagedPage(where))
+		f.showState(string(raw))
 		w.Run()
 		return
 	}
 
 	scr := &screen{url: *url, logPath: keeper.LogPath, takingOver: *handover != "", now: time.Now}
-	// The board's web view taken to an address: a fleet's board is asked of
-	// the panel and comes up natively, anything else is loaded (boardopen.go).
-	// Its answers are taken on the UI thread, once the frame below is made.
+	// The window taken to an address: a fleet's board, the start screen or
+	// the wizard, asked of the panel and drawn natively (boardopen.go). Its
+	// answers are taken on the UI thread, once the frame below is made.
 	var glass *glassWindow
-	var show func(navigate bool, page string)
+	var show func(ask bool, page *ownPage)
 	askClient := &http.Client{Timeout: boardAskTimeout}
 	opener := &boardOpener{
 		panelURL: *url,
 		ask: func(fleet string) (string, boardAnswer) {
 			return askBoard(context.Background(), askClient, *url, fleet, boardAskTimeout)
 		},
+		askStart: func() boardAnswer { return askStart(context.Background(), askClient, *url) },
 		dispatch: w.Dispatch,
-		navigate: w.Navigate,
 	}
 	opener.answered = func(target, fleet string, a boardAnswer) {
 		since := ""
@@ -299,78 +285,64 @@ func main() {
 		case boardFound:
 			scr.boardShown(target)
 			glass.boardUp(fleet)
-		case boardNone:
-			// Loaded as the page it is: no board, no frame.
-			glass.boardShowsOwnPage()
-		case boardUnreachable:
-			show(scr.boardUnanswered())
+		case startFound:
+			scr.boardShown(target)
+			glass.startUp(target)
+		case wizardFound:
+			scr.boardShown(target)
+			glass.wizardUp(target, fleet)
+		case boardNone, boardUnreachable:
+			again, page := scr.boardUnanswered()
+			if again {
+				// Asked again shortly, unless something else was asked for
+				// or put up meanwhile.
+				asks := opener.asks
+				time.AfterFunc(askAgainAfterMiss, func() {
+					w.Dispatch(func() {
+						if opener.asks == asks && scr.asked {
+							show(scr.ask(), nil)
+						}
+					})
+				})
+			}
+			show(false, page)
 		}
 	}
-	// goTo is the board's web view sent to an address by the window or by
-	// its page, rather than by the keeper.
+	// goTo is the window sent to an address by itself or by a screen, rather
+	// than by the keeper.
 	goTo := func(target string) {
 		scr.goTo(target)
 		log.Printf("fleetdeck-window: asked for %s", target)
 		opener.open(target)
 	}
-	// The glass frame over the board (glasswindow.go): the panels, the native
-	// board and the capsules, up while the panel answers for a fleet's board.
-	// Its bindings are bound here, before the first navigation.
+	// The glass frame on the window's wall (glasswindow.go): the panels, the
+	// native board and the capsules, up while the panel answers for a fleet's
+	// board; the start screen, the wizard and the window's own pages otherwise.
 	glass = newGlassWindow(w, *url, func() {
 		if !scr.reload() {
 			log.Printf("fleetdeck-window: a reload over the window's own page asks for nothing")
 			return
 		}
-		log.Printf("fleetdeck-window: asked for the panel's page again at %s", scr.target())
+		log.Printf("fleetdeck-window: asked the panel again at %s", scr.target())
 		opener.open(scr.target())
-	}, goTo, func(page string) {
-		// A side surface's page given up on: said in the board, as its own is.
-		opener.drop()
-		scr.cover()
-		log.Printf("fleetdeck-window: put up the window's page %q for a side surface", pageHeading(page))
-		w.SetHTML(page)
-	})
+	}, goTo)
 	startupStep("the glass frame is made")
-	// A link on the start page to a fleet, or the wizard done: the board's
-	// web view does not load the board's page, the window asks for the board.
-	setBoardNavigationPolicy(func(href string) bool {
-		if !opener.takes(href) {
-			return false
-		}
-		w.Dispatch(func() { goTo(href) })
-		return true
-	})
 	// show does what the screen says, on the UI thread.
-	show = func(navigate bool, page string) {
+	show = func(ask bool, page *ownPage) {
 		switch {
-		case navigate:
-			log.Printf("fleetdeck-window: asked for the panel's page at %s (try %d)", scr.target(), scr.tries)
+		case ask:
+			log.Printf("fleetdeck-window: asked the panel at %s (try %d)", scr.target(), scr.tries)
 			opener.open(scr.target())
-		case page != "":
-			// In the log by its heading: a page of the window's put up over a
-			// web view that never draws it looks, from outside, like none.
-			log.Printf("fleetdeck-window: put up the window's page %q", pageHeading(page))
+		case page != nil:
+			// In the log by its state: a page of the window's put up that
+			// never draws looks, from outside, like none.
+			log.Printf("fleetdeck-window: put up the window's page %q", page.State)
 			// A page of the window's own is no board: the frame goes, and an
 			// answer about one still to come is not wanted.
 			opener.drop()
 			glass.boardShowsOwnPage()
-			w.SetHTML(page)
+			glass.showState(page)
 		}
-	}
-	// What WKWebView says of each navigation, in the log with the time since
-	// the page was asked for: the page's own word begins only with its
-	// document, and a navigation that is slow before that says nothing.
-	observeBoardNavigation(func(e navEvent) {
-		if scr.asked {
-			log.Printf("fleetdeck-window: navigation %s, %s after the page was asked for", e, time.Since(scr.askedAt).Round(time.Millisecond))
-		} else {
-			log.Printf("fleetdeck-window: navigation %s", e)
-		}
-		// WebKit calls its delegate on the UI thread, where the screen lives.
-		show(scr.navSays(e))
-	})
-	if !glass.frame.boardObserved() {
-		log.Printf("fleetdeck-window: the board is not a WKWebView: WebKit will say nothing of its navigations, and the panel's page is asked for again only every %s", navSilentWait)
 	}
 	notices := &panelNotice{}
 	handleKeeperEvent := func(e supervisor.Event) {
@@ -384,8 +356,7 @@ func main() {
 				} else {
 					log.Printf("fleetdeck-window: the notice about the panel at %s is taken down: %s", *url, describeEvent(e))
 				}
-				// The board's page repaints the notice (noticeScript).
-				glass.w.Eval("window." + noticeRepaintFunction + " && window." + noticeRepaintFunction + "()")
+				glass.showNotice(n)
 			}
 			show(scr.on(e))
 		})
@@ -396,79 +367,80 @@ func main() {
 		keeperEvents.Run(context.Background(), handleKeeperEvent)
 	}()
 
-	// Bound before the first navigation, so the page finds them from its very
-	// first load. A reload the page or a person asks for is a navigation the
-	// screen counts, like the keeper's.
-	// The page it was on, not the window's own URL: a reload from a fleet's
-	// page stays on that fleet.
-	if err := w.Bind(reloadBindingName, reloadBinding(w.Dispatch, func(string) {
+	// The panel asked again by a person or a screen, rather than the keeper:
+	// at the address the window was last answered at, not its own URL -- a
+	// reload over a fleet's screen stays on that fleet.
+	reopen := func(asker string) {
 		scr.reopen()
-		log.Printf("fleetdeck-window: asked for the panel's page again at %s, as the page asked", scr.target())
+		log.Printf("fleetdeck-window: asked the panel again at %s, as %s asked", scr.target(), asker)
 		opener.open(scr.target())
-	}, *url)); err != nil {
-		log.Printf("fleetdeck-window: the page will not be able to reload itself: %v", err)
 	}
-	// From a surface: the native surfaces read the panel afresh.
-	glass.share(reloadBindingName, func() (any, error) {
-		w.Dispatch(func() { glass.run(glass.ctl.reload()) })
-		return nil, nil
-	})
-	if err := w.Bind(pageLoadedBindingName, func(state, href string) {
+	// The buttons of the window's own pages and of the notice
+	// (panelstate_darwin.h), on the UI thread after the press has returned.
+	// The replace press names the panel it was shown -- by the PID on the port
+	// when the notice was drawn -- and is taken only for the notice shown now;
+	// the keeper checks the port again before anything is stopped.
+	setPanelStateEvents(func(m panelStateMessage, raw string) {
 		w.Dispatch(func() {
-			if scr.asked {
-				log.Printf("fleetdeck-window: the panel's page says %q at %s, %s after it was asked for", state, href, time.Since(scr.askedAt).Round(time.Millisecond))
-			} else {
-				log.Printf("fleetdeck-window: the panel's page says %q at %s", state, href)
+			switch m.Action {
+			case "":
+				// The notice's word is the one record, short of a person
+				// looking, that it reached the screen; a page's is a stand's.
+				if line := panelStateReportLine(m, raw); line != "" && (hostOnStand || m.Report == "panelNotice") {
+					log.Print(line)
+				}
+			case panelActionRetry:
+				log.Printf("fleetdeck-window: starting the panel again, as the window's page asked")
+				keeper.Retry()
+			case panelActionReload:
+				reopen("the window's page")
+			case panelActionReplace:
+				want, ok := replaceRequest(notices.current(), m.PID)
+				if !ok {
+					log.Printf("fleetdeck-window: a press to replace the panel at %s (pid %d) is not for the notice shown now; ignored", *url, m.PID)
+					return
+				}
+				log.Printf("fleetdeck-window: replacing the panel at %s (pid %d), as asked from the notice", *url, m.PID)
+				keeper.Replace(want)
 			}
-			scr.pageSays(state, href)
 		})
-	}); err != nil {
-		log.Printf("fleetdeck-window: the window will not know whether the panel's page loaded: %v", err)
-	}
-	if err := w.Bind(startBindingName, keeper.Retry); err != nil {
-		log.Printf("fleetdeck-window: the failure page will not be able to start the panel again: %v", err)
-	}
-	if err := w.Bind(chooseFolderBindingName, chooseFolder); err != nil {
-		log.Printf("fleetdeck-window: the setup page will offer no folder chooser: %v", err)
-	}
-	if err := w.Bind(revealBindingName, revealFile); err != nil {
-		log.Printf("fleetdeck-window: the documents will offer no Finder button: %v", err)
-	}
-	if err := w.Bind(noticeBindingName, notices.page); err != nil {
-		log.Printf("fleetdeck-window: a panel of another build will be shown without a word: %v", err)
-	}
-	glass.share(noticeBindingName, func() (any, error) { return notices.page(), nil })
-	if err := w.Bind(noticeShownBindingName, func(text string) {
-		if text == "" {
-			log.Printf("fleetdeck-window: the page took the notice about the panel down")
-			return
-		}
-		log.Printf("fleetdeck-window: the page shows the notice about the panel: %q", text)
-	}); err != nil {
-		log.Printf("fleetdeck-window: the log will not say whether the notice reached the page: %v", err)
-	}
-	// The press names the panel it was shown -- by the PID on the port when the
-	// notice was drawn -- and is taken only for the notice shown now. The page
-	// belongs to the panel, and its own script can call this as well as the
-	// button can; the keeper checks the port again before anything is stopped.
-	if err := w.Bind(replaceBindingName, func(pid int) {
-		want, ok := replaceRequest(notices.current(), pid)
-		if !ok {
-			log.Printf("fleetdeck-window: a press to replace the panel at %s (pid %d) is not for the notice shown now; ignored", *url, pid)
-			return
-		}
-		log.Printf("fleetdeck-window: replacing the panel at %s (pid %d), as asked from the notice", *url, pid)
-		keeper.Replace(want)
-	}); err != nil {
-		log.Printf("fleetdeck-window: the notice's button will not replace the panel: %v", err)
-	}
-	// After the bindings, so the scripts find them; before the first
-	// navigation, so they run in the first page too. Every page the board's
-	// web view shows tells the window the empty band at its top, which the
-	// window is dragged by (web/js/topband.js).
-	w.Init(topBandScript())
-	w.Init(noticeScript)
-	w.Init(pageLoadScript(*url))
+	})
+	// The start screen's word (startscreen_darwin.h), on the UI thread after
+	// the press has returned: a fleet chosen is its board, opened as a switch
+	// of fleet is; what it shows goes to a stand's log.
+	setStartScreenEvents(func(m startScreenMessage, raw string) {
+		w.Dispatch(func() {
+			switch m.Action {
+			case "":
+				if hostOnStand && m.Report != "" {
+					log.Print(startScreenReportPrefix + raw)
+				}
+			case startActionOpen:
+				if m.Fleet == "" {
+					return
+				}
+				log.Printf("fleetdeck-window: the start screen opens the fleet %q", m.Fleet)
+				glass.run(glass.ctl.switchFleet(m.Fleet))
+			}
+		})
+	})
+	// The wizard's word (wizard_darwin.h), the same way: Open and Skip are the
+	// fleet's board -- the panel's first for a wizard run for none, as the
+	// wizard's page left for "/?fleet=" -- and what it shows goes to a
+	// stand's log.
+	setWizardEvents(func(m wizardMessage, raw string) {
+		w.Dispatch(func() {
+			switch m.Action {
+			case "":
+				if hostOnStand && m.Report != "" {
+					log.Print(wizardReportPrefix + raw)
+				}
+			case wizardActionOpen:
+				log.Printf("fleetdeck-window: the wizard opens the fleet %q", m.Fleet)
+				glass.run(glass.ctl.switchFleet(m.Fleet))
+			}
+		})
+	})
 	// The update button is on screen only while there is something to update
 	// to, and its appearing is the notice (watch.go). A build that cannot
 	// update itself never finds anything to update to, so it shows no button;
@@ -586,10 +558,8 @@ func main() {
 		return nil, nil
 	})
 
-	// The window's own ground until the keeper's first word, which comes within
-	// one look at the URL.
-	w.SetHTML(blankPage)
-	// A window started by an update began taking the panel over before any of
+	// The window's wall is its ground until the keeper's first word, which
+	// comes within one look at the URL. A window started by an update began taking the panel over before any of
 	// this; any other starts its keeper now.
 	if *handover == "" {
 		kept.start()
@@ -607,43 +577,19 @@ func main() {
 		}()
 	}
 
-	// Time going by for a page asked for and not loaded (screen.tick), the
-	// board's and the side surfaces'.
-	ticking, stopTicking := context.WithCancel(context.Background())
-	ticked := make(chan struct{})
-	go func() {
-		defer panics.in("in the page load ticker").guard()
-		defer close(ticked)
-		tick := time.NewTicker(pageLoadTick)
-		defer tick.Stop()
-		for {
-			select {
-			case <-ticking.Done():
-				return
-			case <-tick.C:
-				w.Dispatch(func() {
-					show(scr.tick())
-					glass.tick()
-				})
-			}
-		}
-	}()
-
 	// The window is made: what a takeover begun before it held back for it goes
 	// to the UI thread now, and runs as the window starts to run.
 	gate.open(windowUI{
 		dispatch: w.Dispatch,
 		handedOver: func() {
 			if scr.handedOver() {
-				show(true, "")
+				show(true, nil)
 			}
 		},
 		terminate: w.Terminate,
 	})
 
 	w.Run()
-	stopTicking()
-	<-ticked
 	// The keeper stops here; the panel goes by itself once this process has
 	// ended, having watched it. Waiting for the keeper keeps it from
 	// dispatching onto a window already destroyed.
@@ -669,7 +615,7 @@ func updateLockPath(canonical string) string {
 // whichever source this build has, with each step handed to tell (the board's
 // page and the orchestrator's panel, glassWindow.tellUpdate), and the window
 // quitting once the new one has taken over.
-func runUpdate(w WebView, tell func(report), url, canonical string, source supervisor.Source, kept *keeperRun) {
+func runUpdate(w AppWindow, tell func(report), url, canonical string, source supervisor.Source, kept *keeperRun) {
 	say := func(p supervisor.Progress) { tell(progressReport(p, "")) }
 	// The lock lives beside whatever this build updates from: a source tree
 	// for a build that has one, and otherwise the installed app itself, so
