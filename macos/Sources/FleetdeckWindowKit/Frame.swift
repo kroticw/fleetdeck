@@ -1,15 +1,14 @@
 import AppKit
 import FleetdeckCore
 import FleetdeckGoExports
-import WebKit
 
-// The glass frame over the board, behind the C interface of
+// The glass frame over the window's wall, behind the C interface of
 // cmd/fleetdeck-window/frame_darwin.h. Go calls every entry point on the main
 // thread.
 //
 // A panel is two views: the material (glass, vibrancy or nothing) and, over it
-// with the same frame, the view the surface's web view goes into. Glass does not
-// pass clicks into a content view it is given, so the web view is not its
+// with the same frame, the view the native panel goes into. Glass does not
+// pass clicks into a content view it is given, so the panel is not its
 // content.
 //
 // There is no NSGlassEffectContainerView. A container covering the window sits
@@ -49,12 +48,81 @@ final class FrameView: NSView {
     }
 }
 
+// --- the wall -------------------------------------------------------------------
+//
+// The window's ground, under everything: what the frame's glass samples, and
+// what the start screen, the wizard and the native board lie on. It is the
+// wall the board's page drew under the frame when the window still had a web
+// view (web/app.css, --wall): a soft wash of colour at three corners on
+// glass, flat (--bg) in an opaque frame, in the light or dark the app is
+// drawn in.
+//
+// shortcut: tinted with the default accent, not the panel's ui.accent; hand
+// the bar model's accent in if the tint is missed.
+
+@objc(FleetdeckWall)
+final class WallView: NSView {
+    override var isFlipped: Bool { true }
+
+    /// Flat, with no glass to show a tint through.
+    var flat = false {
+        didSet { if flat != oldValue { needsDisplay = true } }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    private struct Wash {
+        let x, y, rx, ry: CGFloat
+        let color: NSColor
+    }
+
+    private static func rgb(_ hex: UInt32, _ alpha: CGFloat) -> NSColor {
+        NSColor(srgbRed: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255,
+                blue: CGFloat(hex & 0xff) / 255, alpha: alpha)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        if flat {
+            Self.rgb(dark ? 0x0b0c10 : 0xececf1, 1).setFill()
+            bounds.fill()
+            return
+        }
+        Self.rgb(dark ? 0x0a0b10 : 0xe7e8ee, 1).setFill()
+        bounds.fill()
+        let washes = dark
+            ? [Wash(x: 0.10, y: 0.15, rx: 0.55, ry: 0.55, color: Self.rgb(0x8b93ff, 0.42)),
+               Wash(x: 0.90, y: 0.08, rx: 0.45, ry: 0.45, color: Self.rgb(0xa855f7, 0.28)),
+               Wash(x: 0.72, y: 1.00, rx: 0.55, ry: 0.50, color: Self.rgb(0x38bdf8, 0.22))]
+            : [Wash(x: 0.10, y: 0.15, rx: 0.55, ry: 0.55, color: Self.rgb(0x4f56d9, 0.32)),
+               Wash(x: 0.90, y: 0.08, rx: 0.45, ry: 0.45, color: Self.rgb(0xfb92a0, 0.30)),
+               Wash(x: 0.72, y: 1.00, rx: 0.55, ry: 0.50, color: Self.rgb(0x6ee7b7, 0.30))]
+        guard let context = NSGraphicsContext.current else { return }
+        for wash in washes {
+            // radial-gradient(rx ry at x y, color, transparent 70%): an ellipse,
+            // drawn as a circle of radius 1 scaled to it.
+            guard let gradient = NSGradient(colors: [wash.color, wash.color.withAlphaComponent(0)],
+                                            atLocations: [0, 0.7], colorSpace: .sRGB) else { continue }
+            context.saveGraphicsState()
+            let transform = NSAffineTransform()
+            transform.translateX(by: bounds.width * wash.x, yBy: bounds.height * wash.y)
+            transform.scaleX(by: max(bounds.width * wash.rx, 1), yBy: max(bounds.height * wash.ry, 1))
+            transform.concat()
+            gradient.draw(fromCenter: .zero, radius: 0, toCenter: .zero, radius: 1, options: [])
+            context.restoreGraphicsState()
+        }
+    }
+}
+
 // --- the width strip ----------------------------------------------------------
 //
-// A panel's width is dragged at its inner edge, by the window: the web view in
-// the panel fills it, and the geometry is the native layer's. The strip sits
-// over the glass and the surface's web view, and reports a press, a drag and a
-// release in the window's coordinates.
+// A panel's width is dragged at its inner edge, by the window: the native panel
+// fills it, and the geometry is the native layer's. The strip sits over the
+// glass and the panel, and reports a press, a drag and a release in the
+// window's coordinates.
 
 private let stripWidth: CGFloat = 8
 
@@ -76,13 +144,14 @@ final class ResizeStrip: NSView {
 
 // --- the drag band ------------------------------------------------------------
 //
-// The board's web view runs under the transparent title bar, so the title bar
+// The window's content runs under the transparent title bar, so the title bar
 // never sees a press and the window has nothing to be dragged by. The band is a
 // view across the window's top, over the board and under the panels, the
-// capsules and the width strips, as tall as the board's page says nothing is
-// there (web/js/topband.js) -- so it never takes a click meant for the page. A
-// press drags the window as its title bar would; a double click does what the
-// system's "Double-click a window's title bar to" says.
+// capsules and the width strips, as tall as the native board says nothing is
+// there -- or the title bar's height while a screen of the window's own is up
+// -- so it never takes a click meant for what is under it. A press drags the
+// window as its title bar would; a double click does what the system's
+// "Double-click a window's title bar to" says.
 
 nonisolated(unsafe) private var doubleClickOverride: String?
 
@@ -152,9 +221,10 @@ final class SheetScrim: NSView {
 final class Frame {
     let window: NSWindow
     let root: FrameView
+    /// The window's wall (WallView): under everything else.
     let board: NSView?
-    /// The native board's layer (NativeBoard.swift): over the board's web view
-    /// and under the scrim, placed on the board's room between the panels.
+    /// The native board's layer (NativeBoard.swift): over the wall and under
+    /// the scrim, placed on the board's room between the panels.
     let boardLayer: FrameView
     let band: DragBand
     var wrappers: [NSView?] = [nil, nil]
@@ -166,14 +236,15 @@ final class Frame {
     let scrim: SheetScrim
     let sheet: NSView
     var mode = ""
-    /// Whether the board took the navigation delegate.
-    let boardObserved: Bool
-    /// The window's own screen over the board's web view, and the notice strip
-    /// over everything (PanelState.swift); nil while none is up.
+    /// The window's own screen over the wall, and the notice strip over
+    /// everything (PanelState.swift); nil while none is up.
     var stateScreen: PanelStateHost?
-    /// The start screen over the board's web view, under a state screen
-    /// (StartScreen.swift); nil while it is not up.
+    /// The start screen on the wall, under a state screen (StartScreen.swift);
+    /// nil while it is not up.
     var startScreen: StartScreenHost?
+    /// The wizard on the wall, under a state screen (Wizard.swift); nil while
+    /// it is not up.
+    var wizardScreen: WizardHost?
     var noticeHolder: NoticeHolder?
     /// The band the page last said (setDragBand); a state screen keeps at least
     /// the title bar's (applyBand).
@@ -182,14 +253,6 @@ final class Frame {
     init(window: NSWindow) {
         self.window = window
         board = window.contentView
-        // WebKit's word about the board's navigations is set up here, on the board
-        // itself, while it is known: once the root goes in, the window's content
-        // view is no longer the web view.
-        if let webView = board as? WKWebView {
-            boardObserved = observeNavigation(Unmanaged.passUnretained(webView).toOpaque()) != 0
-        } else {
-            boardObserved = false
-        }
 
         // Turning the full-size content view on keeps the content rect and makes
         // the window's frame that rect: the window loses the title bar's height at
@@ -214,8 +277,8 @@ final class Frame {
             board.autoresizingMask = [.width, .height]
             root.addSubview(board)
         }
-        // Over the board's page and under the scrim: the native board, which
-        // the scrim dims as it dims the page.
+        // Over the wall and under the scrim: the native board, which the scrim
+        // dims around a sheet.
         boardLayer = FrameView(frame: .zero)
         boardLayer.autoresizingMask = []
         root.addSubview(boardLayer)
@@ -235,7 +298,7 @@ final class Frame {
         root.addSubview(sheet)
         // Right over the board: the panels go in above it (setMode), the capsules
         // and the strips after it. Width follows the window; the height is the
-        // page's (setDragBand), none until it says.
+        // native board's (setDragBand), none until it says.
         band = DragBand(frame: NSRect(x: 0, y: 0, width: whole.width, height: 0))
         band.autoresizingMask = [.width, .maxYMargin]
         band.isHidden = true
@@ -288,6 +351,7 @@ final class Frame {
 
     func setMode(_ mode: String) {
         self.mode = mode
+        (board as? WallView)?.flat = mode == "opaque"
         for side in 0..<2 {
             let content = contents[side]
             if let old = wrappers[side] {
@@ -435,12 +499,6 @@ public func frameSetDragBand(_ pointer: UnsafeMutableRawPointer, _ height: Doubl
     MainActor.assumeIsolated { frame(pointer).setDragBand(height) }
 }
 
-@_cdecl("fd_frame_board_observed")
-public func frameBoardObserved(_ pointer: UnsafeMutableRawPointer) -> Int32 {
-    nonisolated(unsafe) let pointer = pointer
-    return MainActor.assumeIsolated { frame(pointer).boardObserved ? 1 : 0 }
-}
-
 /// A shown standard window button's frame in the window's base coordinates,
 /// from its bottom left; nil when the window has no such button or it is hidden.
 @MainActor
@@ -487,8 +545,8 @@ private func testWindow(_ width: Double, _ height: Double, _ type: NSWindow.Type
     let window = type.init(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable, .resizable],
                            backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
-    // A plain view stands in for the board's web view.
-    window.contentView = NSView(frame: rect)
+    // The wall, as the app's own window has.
+    window.contentView = WallView(frame: rect)
     return window
 }
 
@@ -816,7 +874,7 @@ public func testHitWithin(_ pointer: UnsafeMutableRawPointer, _ x: Double, _ y: 
 private let hitChain = ReturnedString()
 
 /// What a click at (x, y) lands on, and the views above it up to the root, as
-/// class names: "WKWebView < FleetdeckFrameView < NSGlassEffectView".
+/// class names: "FleetdeckWall".
 @_cdecl("fd_test_hit_chain")
 public func testHitChain(_ pointer: UnsafeMutableRawPointer, _ x: Double, _ y: Double) -> UnsafePointer<CChar> {
     nonisolated(unsafe) let pointer = pointer

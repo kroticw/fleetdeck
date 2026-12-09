@@ -65,8 +65,8 @@ func TestTheAppBundleCarriesThePanelWhereTheWindowLooksForIt(t *testing.T) {
 	// The panel in the bundle is the panel, not a second copy of the window.
 	// Checked by its links before it is run: a window started here would open
 	// on whatever screen runs the tests.
-	if webkit, err := hasWebKitDylib(panelBinary(window)); err != nil || webkit {
-		t.Fatalf("%s links WebKit (%v, %v): it is a window, not the panel", panelBinary(window), webkit, err)
+	if cocoa, err := hasDylib(panelBinary(window), "Cocoa.framework"); err != nil || cocoa {
+		t.Fatalf("%s links Cocoa (%v, %v): it is a window, not the panel", panelBinary(window), cocoa, err)
 	}
 	out, err := exec.Command(panelBinary(window), "version").CombinedOutput()
 	if err != nil || strings.TrimSpace(string(out)) != probe {
@@ -97,9 +97,9 @@ func TestTheScreenOpensThePanelOnceItAnswers(t *testing.T) {
 	if !navigate || html != nil {
 		t.Fatalf("on(Answering) = %v, %q; want to navigate to the panel", navigate, html)
 	}
-	// Once the page says it has loaded, a second Answering -- the keeper taking
-	// a panel after a restart -- does not reload the page under the person.
-	s.pageSays(pagePanel, testURL)
+	// Once the panel has answered for a screen, a second Answering -- the
+	// keeper taking a panel after a restart -- asks nothing under the person.
+	s.boardShown(testURL)
 	if navigate, html := s.on(supervisor.Event{State: supervisor.Answering, Ours: true}); navigate || html != nil {
 		t.Fatalf("second on(Answering) = %v, %q; want nothing", navigate, html)
 	}
@@ -113,13 +113,13 @@ func TestTheScreenSaysThePanelIsStartingWhenNothingShowsYet(t *testing.T) {
 	}
 }
 
-// A panel that died and is being started again is not covered over: its own
-// page already says it is offline and reconnects by itself, keeping whatever
-// the person had open.
+// A panel that died and is being started again is not covered over: the
+// native surfaces already say they are offline and reconnect by themselves,
+// keeping whatever the person had open.
 func TestTheScreenLeavesThePanelsPageAloneDuringARestart(t *testing.T) {
 	s := &screen{url: testURL, logPath: "/log"}
 	s.on(supervisor.Event{State: supervisor.Answering})
-	s.pageSays(pagePanel, testURL)
+	s.boardShown(testURL)
 	if navigate, html := s.on(supervisor.Event{State: supervisor.Starting, PID: 43}); navigate || html != nil {
 		t.Fatalf("on(Starting) over the panel = %v, %q; want nothing", navigate, html)
 	}

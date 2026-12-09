@@ -90,7 +90,7 @@ fail() {
 }
 
 [ "$(go env GOOS)" = darwin ] ||
-	fail "builds a macOS app bundle, which needs a macOS host: cgo against WebKit, lipo, codesign, ditto"
+	fail "builds a macOS app bundle, which needs a macOS host: cgo against AppKit, lipo, codesign, ditto"
 [ -n "$version" ] || fail "version is empty"
 [ -n "$arches" ] || fail "no architectures to build"
 # Asked before the four cross builds below rather than at the signing step after

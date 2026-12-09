@@ -415,8 +415,8 @@ private struct FieldName: View {
     }
 }
 
-/// .setup-path: a box on --surface, rimmed.
-private struct StartField: View {
+/// .setup-path: a box on --surface, rimmed; the wizard's too.
+struct StartField: View {
     let label: String
     @Binding var text: String
 
@@ -503,7 +503,7 @@ final class StartScreenHost: NSHostingView<StartRoot> {
 }
 
 extension Frame {
-    /// Puts the start screen up over the board's web view, under a state
+    /// Puts the start screen up on the window's wall, under a state
     /// screen and the band, or asks it for everything afresh if it is up; nil
     /// takes it down.
     func showStart(_ page: StartPage?) {

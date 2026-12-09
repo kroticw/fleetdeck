@@ -77,13 +77,13 @@ func switched(t *testing.T) (c *controller, old, cur int) {
 	return c, old, cur
 }
 
-// watches is a copy of every side surface's page watch now.
-func watches(c *controller) map[string]pageWatch {
+// watches is a copy of which side surfaces have said they are drawn.
+func watches(c *controller) map[string]bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	out := map[string]pageWatch{}
-	for kind, w := range c.loads {
-		out[kind] = *w
+	out := map[string]bool{}
+	for kind, ready := range c.ready {
+		out[kind] = ready
 	}
 	return out
 }
@@ -98,7 +98,7 @@ func TestNoWordFromAnEarlierGenerationChangesTheSurfacesShownNow(t *testing.T) {
 	before := watches(c)
 	for _, kind := range sideSurfaces {
 		name := surfaceName(kind, old)
-		for range pageLoadTries + 1 {
+		for range 4 {
 			for _, state := range []string{"loading", pagePanel, "leaving", "broken"} {
 				if got := c.pageLoadedFrom(name, state); len(got) != 0 {
 					t.Fatalf("%s: its page saying %q did %#v", name, state, got)

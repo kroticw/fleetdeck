@@ -4,8 +4,8 @@ package main
 
 import "encoding/json"
 
-// natives is what carries the controller's effects out: AppKit and the web
-// views. glasswindow.go is the real one; effects_test.go has a recording one.
+// natives is what carries the controller's effects out: AppKit and the
+// native surfaces. glasswindow.go is the real one; effects_test.go has a recording one.
 // Every method runs on the main thread.
 type natives interface {
 	createSurface(kind, url string, glass glassMode, gen int)
@@ -15,8 +15,6 @@ type natives interface {
 	navigateBoard(url string)
 	openExternal(url string)
 	reloadSurface(surface string)
-	// showWindowPage puts up one of the window's own pages (owner.go).
-	showWindowPage(page *ownPage)
 	setAppearance(choice string)
 	applyGeometry(g geometry)
 	saveWidths(w panelWidths)
@@ -64,8 +62,6 @@ func runEffects(n natives, effects []effect) {
 			n.openExternal(e.URL)
 		case reloadSurface:
 			n.reloadSurface(e.Surface)
-		case showWindowPage:
-			n.showWindowPage(e.Page)
 		case setAppearance:
 			n.setAppearance(e.Choice)
 		case applyGeometry:

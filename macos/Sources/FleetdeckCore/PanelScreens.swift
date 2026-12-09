@@ -1,8 +1,9 @@
 import Foundation
 
-// The window's own screens over the board's web view while the panel's page is
-// not up -- starting, taking over, replacing, a failed start, a page that did
-// not load or keeps crashing -- and the notice about a panel of another build,
+// The window's own screens while no screen of the panel's is up -- starting,
+// taking over, replacing, a failed start, a panel that does not answer, a
+// window started from an update's staging directory -- and the notice about a
+// panel of another build,
 // as cmd/fleetdeck-window hands them (ownPage in owner.go, noticeView in
 // foreign.go). The words are here, in the window's two languages; the window
 // draws them (PanelState.swift in FleetdeckWindowKit).
@@ -18,9 +19,12 @@ public struct OwnPage: Decodable, Equatable, Sendable {
     public var waitedMs: Int?
     public var shownAfterMs: Int?
     public var language: String?
+    /// The installed app beside the staging directory, for "staged".
+    public var installed: String?
 
     public init(state: String, url: String, detail: String? = nil, asked: Bool? = nil, logTail: String? = nil,
-                logPath: String? = nil, waitedMs: Int? = nil, shownAfterMs: Int? = nil, language: String? = nil) {
+                logPath: String? = nil, waitedMs: Int? = nil, shownAfterMs: Int? = nil, language: String? = nil,
+                installed: String? = nil) {
         self.state = state
         self.url = url
         self.detail = detail
@@ -30,6 +34,7 @@ public struct OwnPage: Decodable, Equatable, Sendable {
         self.waitedMs = waitedMs
         self.shownAfterMs = shownAfterMs
         self.language = language
+        self.installed = installed
     }
 }
 
@@ -76,7 +81,7 @@ public enum ScreenBlock: Equatable, Sendable {
 public enum ScreenAction: Equatable, Sendable {
     /// Start the panel again (the keeper's Retry).
     case retry
-    /// Ask for the panel's page again.
+    /// Ask the panel again for what the window shows.
     case reload
     /// Replace the panel of another build with the app's (the keeper's Replace).
     case replace(pid: Int)
@@ -167,15 +172,22 @@ extension PanelScreen {
             action = .retry
             actionTitle = t["own_failed_retry"]
             busyTitle = t["own_failed_retrying"]
-        case "pageFailed", "processLost":
-            let lost = page.state == "processLost"
-            heading = phrases(t, lost ? "own_lost_heading" : "own_notloaded_heading")
+        case "pageFailed":
+            heading = phrases(t, "own_notloaded_heading")
             let wait = t["own_seconds"].replacingOccurrences(
                 of: "{n}", with: String(format: "%.1f", Double(page.waitedMs ?? 0) / 1000))
-            blocks = [.text(phrases(t, lost ? "own_lost_text" : "own_notloaded_text", ["url": url, "wait": Phrase(wait)]))]
+            blocks = [.text(phrases(t, "own_notloaded_text", ["url": url, "wait": Phrase(wait)]))]
             action = .reload
             actionTitle = t["own_reopen"]
             busyTitle = t["own_reopening"]
+        case "staged":
+            heading = phrases(t, "own_staged_heading")
+            let installed = Phrase(page.installed ?? "", code: true)
+            blocks = [.text(phrases(t, "own_staged_text", ["staged": url])),
+                      .text(page.detail?.isEmpty == false
+                          ? phrases(t, "own_staged_failed", ["installed": installed, "why": Phrase(page.detail!)])
+                          : phrases(t, "own_staged_missing", ["installed": installed])),
+                      .text(phrases(t, "own_staged_after"))]
         default:
             heading = [url]
             blocks = []

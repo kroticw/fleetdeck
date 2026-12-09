@@ -12,8 +12,8 @@ import (
 	"unsafe"
 )
 
-// menuReload is what the menu's Reload does: glasswindow.go sets it to reload
-// every web view. Until it is set, Reload does nothing.
+// menuReload is what the menu's Reload does: glasswindow.go sets it to read
+// the panel afresh on every surface. Until it is set, Reload does nothing.
 var menuReload = struct {
 	sync.Mutex
 	run func()

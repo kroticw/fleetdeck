@@ -4,10 +4,11 @@ import FleetdeckGoExports
 import SwiftUI
 
 // The window's own screens, behind the C interface of
-// cmd/fleetdeck-window/panelstate_darwin.h: the state screen over the board's
-// web view while the panel's page is not up (starting, taking over,
-// replacing, a failed start, a page that did not load or keeps crashing), in
-// place of the HTML pages the window once put into the web view; and the
+// cmd/fleetdeck-window/panelstate_darwin.h: the state screen over the
+// window's wall while no screen of the panel's is up (starting, taking over,
+// replacing, a failed start, a panel that does not answer, a window started
+// from an update's staging directory), in place of the HTML pages the window
+// once put into its web view; and the
 // notice about a panel of another build, a strip across the window's bottom
 // over whatever is up. Their words are FleetdeckCore's (PanelScreens.swift).
 // A button press and, for a stand, what each shows go to the window through
@@ -171,7 +172,7 @@ struct PanelNoticeRoot: View {
 }
 
 final class PanelStateHost: NSHostingView<PanelStateRoot> {
-    // Keys go to the screen, not to the page under it.
+    // Keys go to the screen, not to what is under it.
     override var acceptsFirstResponder: Bool { true }
 }
 
@@ -214,16 +215,16 @@ extension Frame {
     /// screen gives the window to be dragged by.
     private var titleBand: Double { max(0, root.bounds.height - window.contentLayoutRect.height) }
 
-    /// The band the window is dragged by: the page's, and at least the title
-    /// bar's while a state screen or the start screen covers the page.
+    /// The band the window is dragged by: the native board's, and at least
+    /// the title bar's while a screen of the window's own is up.
     func applyBand() {
-        let height = stateScreen == nil && startScreen == nil ? pageBand : max(pageBand, titleBand)
+        let height = stateScreen == nil && startScreen == nil && wizardScreen == nil ? pageBand : max(pageBand, titleBand)
         band.frame = NSRect(x: 0, y: 0, width: root.bounds.width, height: max(height, 0))
         band.isHidden = !(height > 0)
     }
 
-    /// Puts page up as the state screen, over the board's web view and under
-    /// the band, or takes the screen down (nil).
+    /// Puts page up as the state screen, over the wall and under the band, or
+    /// takes the screen down (nil).
     func showState(_ page: OwnPage?) {
         guard let page else {
             guard let host = stateScreen else { return }

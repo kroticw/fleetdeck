@@ -3,11 +3,11 @@
 
 // The window's own screens (macos/Sources/FleetdeckWindowKit/PanelState.swift),
 // drawn natively in the frame in place of the HTML pages the window once put
-// into the board's web view.
+// into its web view.
 //
 // fd_frame_show_state puts one of the window's own pages up -- page is an
-// ownPage as JSON (owner.go) -- over the board's web view and the native
-// board's layer, under the band the window is dragged by, which it keeps at
+// ownPage as JSON (owner.go) -- over the window's wall and the native board's
+// layer, under the band the window is dragged by, which it keeps at
 // least as tall as the title bar; it takes the keys. "" takes it down.
 void fd_frame_show_state(void *frame, const char *page);
 // fd_frame_show_notice puts the notice about a panel of another build -- a

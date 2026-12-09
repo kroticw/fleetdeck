@@ -44,12 +44,12 @@ func screensAt(t *testing.T, step string) screensShown {
 // words and its button; the Swift layer knows every state the Go side names.
 func TestEachOfTheWindowsOwnPagesIsDrawnNatively(t *testing.T) {
 	want := map[string]struct{ heading, says, button string }{
-		ownStarting:    {"Starting the panel", probePanelURL, ""},
-		ownTakingOver:  {"Taking over the panel", "starts its own at " + probePanelURL, ""},
-		ownReplacing:   {"Replacing the panel", "pid 7, left by window 6", ""},
-		ownNotLoaded:   {"The panel's page did not load", "waited 2.9 s", "Open again"},
-		ownProcessLost: {"The panel's page keeps crashing", probePanelURL + "?fleet=work", "Open again"},
-		ownFailed:      {"The panel did not start", "fleetdeck: config: unknown field", "Start again"},
+		ownStarting:   {"Starting the panel", probePanelURL, ""},
+		ownTakingOver: {"Taking over the panel", "starts its own at " + probePanelURL, ""},
+		ownReplacing:  {"Replacing the panel", "pid 7, left by window 6", ""},
+		ownNotLoaded:  {"The panel does not answer", "waited 2.9 s", "Ask again"},
+		ownStaged:     {"This is not the installed app", "/Applications/fleetdeck.app is not found", ""},
+		ownFailed:     {"The panel did not start", "fleetdeck: config: unknown field", "Start again"},
 	}
 	for _, p := range probeOwnPages() {
 		s := screensAt(t, p.State).State
@@ -90,7 +90,7 @@ func TestTheButtonsAskTheWindowOnce(t *testing.T) {
 	if s := screensAt(t, "pressed").State; s.ButtonEnabled || s.Button != "Starting…" {
 		t.Errorf("pressed: %+v, want the button waiting", s)
 	}
-	if s := screensAt(t, "again").State; s.ButtonEnabled || s.Button != "Opening…" {
+	if s := screensAt(t, "again").State; s.ButtonEnabled || s.Button != "Asking…" {
 		t.Errorf("a new page, pressed: %+v, want the button waiting again", s)
 	}
 	want := []string{`{"action":"retry"}`, `{"action":"reload"}`, `{"action":"replace","pid":4242}`}

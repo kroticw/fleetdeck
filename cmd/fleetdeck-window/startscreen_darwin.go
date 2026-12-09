@@ -29,7 +29,7 @@ type startPage struct {
 	Glass    string `json:"glass,omitempty"`
 }
 
-// showStart puts the start screen up natively over the board's web view
+// showStart puts the start screen up natively on the window's wall
 // (startscreen_darwin.h), as JSON; "" takes it down. Main thread.
 func (f *frame) showStart(page string) {
 	c := C.CString(page)

@@ -278,6 +278,16 @@ jobs:
           FLEETDECK_STAND_WINDOW_SIZE: 1000x700
           FLEETDECK_STAND_APPEARANCE: light
         run: scripts/ci-window-stand.sh new/fleetdeck.app 7873 out/start-light exec start
+      # The wizard, drawn natively, on a panel with no configuration file: the
+      # first launch. Its report has to be at the folder step with a folder
+      # proposed and both buttons (scripts/standcheck -wizard). No frame, and
+      # nothing pressed.
+      - name: This build's wizard on a panel not set up, dark
+        if: ${{ !cancelled() }}
+        env:
+          FLEETDECK_STAND_WINDOW_SIZE: 1000x700
+          FLEETDECK_STAND_APPEARANCE: dark
+        run: scripts/ci-window-stand.sh new/fleetdeck.app 7875 out/wizard-dark exec wizard
       # With the new card form open: frosted glass over content, and the
       # capsules around it are held to the window's material by
       # scripts/standcheck, from what the pages measure of themselves

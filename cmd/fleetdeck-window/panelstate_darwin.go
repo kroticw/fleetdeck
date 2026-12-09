@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
-	"time"
 	"unsafe"
 
 	"github.com/kroticw/fleetdeck/internal/supervisor"
@@ -122,8 +121,8 @@ func probeOwnPages() []*ownPage {
 		{State: ownStarting, URL: probePanelURL, ShownAfterMs: waitShownAfter.Milliseconds()},
 		{State: ownTakingOver, URL: probePanelURL, ShownAfterMs: waitShownAfter.Milliseconds()},
 		{State: ownReplacing, URL: probePanelURL, Detail: "pid 7, left by window 6"},
-		pageFailedPage(probePanelURL+"?fleet=work", 2856*time.Millisecond),
-		{State: ownProcessLost, URL: probePanelURL + "?fleet=work"},
+		{State: ownNotLoaded, URL: probePanelURL + "?fleet=work", WaitedMs: 2856},
+		stagedPage(runWhere{staged: "/Applications/.fleetdeck-update/fleetdeck.app", installed: "/Applications/fleetdeck.app"}),
 		failedPage(probePanelURL, supervisor.Event{State: supervisor.Failed, Err: errors.New("the panel ended: exit status 1"),
 			LogTail: "fleetdeck: config: unknown field"}, "/tmp/fleetdeck.log"),
 	}
@@ -164,7 +163,7 @@ func probePanelScreensForTest(f *frame) panelScreensProbe {
 	out.states["pressed"] = panelScreensRun(f, "press:state")
 	// Pressed twice, it asks once: the button waits for the window's answer.
 	panelScreensRun(f, "press:state")
-	show(pageFailedPage(probePanelURL, 2856*time.Millisecond))
+	show(&ownPage{State: ownNotLoaded, URL: probePanelURL, WaitedMs: 2856, Language: "en"})
 	out.states["again"] = panelScreensRun(f, "press:state")
 	raw, _ := json.Marshal(probeNotice().view())
 	f.showNotice(string(raw))

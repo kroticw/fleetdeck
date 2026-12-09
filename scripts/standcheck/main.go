@@ -31,16 +31,18 @@
 // stale. The board is held to the native panels' frames.
 //
 // With -panel-state it holds the window's own page instead, drawn natively
-// while the panel's page is not up: a stand on which the panel fails to start
+// while no screen of the panel's is up: a stand on which the panel fails to start
 // has no frame (panelstate.go).
 //
 // Usage: standcheck -log <window.log> [-fullscreen-trips <n>] [-open <names>]
 //
 //	standcheck -log <window.log> -panel-state failed
 //	standcheck -log <window.log> -start <fleet>,<fleet>
+//	standcheck -log <window.log> -wizard folder
 //
 // With -start it holds the start screen instead, drawn natively on a stand
-// that opens the window on / (start.go).
+// that opens the window on / (start.go); with -wizard the wizard, drawn
+// natively on a stand whose panel has no configuration (wizard.go).
 package main
 
 import (
@@ -295,11 +297,23 @@ func main() {
 	open := flag.String("open", "", "what the stand opened, comma-separated (FLEETDECK_STAND_OPEN)")
 	panelState := flag.String("panel-state", "", "the window's own page the stand put up instead of the frame (failed)")
 	start := flag.String("start", "", "the fleets the start screen has to list, in order, comma-separated")
+	wizard := flag.String("wizard", "", "the step the wizard has to be at (folder)")
 	flag.Parse()
 	raw, err := os.ReadFile(*logPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "standcheck: %v\n", err)
 		os.Exit(2)
+	}
+	if *wizard != "" {
+		problems := wizardCheck(string(raw), *wizard)
+		for _, p := range problems {
+			fmt.Println("wizard: " + p)
+		}
+		if len(problems) > 0 {
+			os.Exit(1)
+		}
+		fmt.Println("wizard: the screen is at the " + *wizard + " step, with what it offers")
+		return
 	}
 	if *start != "" {
 		problems := startCheck(string(raw), strings.Split(*start, ","))

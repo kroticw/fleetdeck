@@ -3,10 +3,10 @@
 
 // The start screen (macos/Sources/FleetdeckWindowKit/StartScreen.swift): the
 // start page drawn natively in the frame, in place of the panel's start page
-// the window once loaded into the board's web view.
+// the window once loaded into its web view.
 //
 // fd_frame_show_start puts it up -- page is a startPage as JSON
-// (startscreen_darwin.go) -- over the board's web view and the native board's
+// (startscreen_darwin.go) -- on the window's wall, over the native board's
 // layer, under the window's own state screen and the band the window is
 // dragged by, which it keeps at least as tall as the title bar; it takes the
 // keys. Put up again while up, it reads the panel afresh. "" takes it down.

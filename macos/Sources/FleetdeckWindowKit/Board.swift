@@ -1,13 +1,13 @@
 import AppKit
 import FleetdeckGoExports
-import WebKit
 
-// The app, its window and the board's WKWebView, behind the C interface of
-// cmd/fleetdeck-window/board_darwin.h. What webview_go's Cocoa engine
-// (webview.h, cocoa_wkwebview_engine) did for the window, done the same way:
-// the same launch, window, preferences and bridge. One board a process.
-// Every entry point but fd_board_dispatch and fd_board_terminate is called by
-// Go on the main thread.
+// The app and its window, behind the C interface of
+// cmd/fleetdeck-window/board_darwin.h: the launch and the window webview_go's
+// Cocoa engine (webview.h, cocoa_wkwebview_engine) once made, done the same
+// way, with the window's wall (WallView, Frame.swift) for its content in
+// place of the web view it had. Everything in the window is drawn natively.
+// One window a process. Every entry point but fd_board_dispatch and
+// fd_board_terminate is called by Go on the main thread.
 
 /// Stops NSApp.run: stop: takes effect only once the run loop handles an
 /// event, so one is posted.
@@ -21,7 +21,7 @@ private func stopRunLoop() {
     }
 }
 
-/// Finishes launching inside fd_board_new's run, then stops it, so the board
+/// Finishes launching inside fd_board_new's run, then stops it, so the window
 /// is made with the app launched.
 @MainActor
 private final class BoardAppDelegate: NSObject, NSApplicationDelegate {
@@ -59,39 +59,11 @@ private final class BoardWindowDelegate: NSObject, NSWindowDelegate {
     }
 }
 
-/// The file panel a page's <input type=file> asks for. No new windows:
-/// window.open does nothing.
-@MainActor
-private final class BoardUIDelegate: NSObject, WKUIDelegate {
-    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
-                 initiatedByFrame frame: WKFrameInfo,
-                 completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void) {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = parameters.allowsDirectories
-        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
-        completionHandler(panel.runModal() == .OK ? panel.urls : nil)
-    }
-}
-
-/// A bound function's call, as JSON text, to Go (fleetdeckBoardMessage).
-@MainActor
-private final class BoardMessageHandler: NSObject, WKScriptMessageHandler {
-    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let body = message.body as? String else { return }
-        body.withCString { fleetdeckBoardMessage(UnsafeMutablePointer(mutating: $0)) }
-    }
-}
-
 @MainActor
 private final class Board {
     let appDelegate = BoardAppDelegate()
     let windowDelegate = BoardWindowDelegate()
-    // WKWebView holds its UI delegate weakly.
-    let uiDelegate = BoardUIDelegate()
     var window: NSWindow?
-    var webView: WKWebView?
-    var content: WKUserContentController?
 
     func setUpWindow() {
         autoreleasepool {
@@ -100,39 +72,14 @@ private final class Board {
             window.isReleasedWhenClosed = false
             window.delegate = windowDelegate
             self.window = window
-
-            let configuration = WKWebViewConfiguration()
-            for key in ["fullScreenEnabled", "javaScriptCanAccessClipboard", "DOMPasteAllowed"] {
-                configuration.preferences.setValue(true, forKey: key)
-            }
-            let webView = WKWebView(frame: .zero, configuration: configuration)
-            webView.uiDelegate = uiDelegate
-            content = configuration.userContentController
-            content?.add(BoardMessageHandler(), name: "external")
-            self.webView = webView
-            addScript("""
-                window.external = {
-                  invoke: function(s) {
-                    window.webkit.messageHandlers.external.postMessage(s);
-                  },
-                };
-                """)
-
-            window.contentView = webView
+            window.contentView = WallView(frame: .zero)
             window.makeKeyAndOrderFront(nil)
         }
-    }
-
-    func addScript(_ source: String) {
-        content?.addUserScript(
-            WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
 
     func destroy() {
         autoreleasepool {
             if let window {
-                if let webView, webView === window.contentView { window.contentView = nil }
-                webView = nil
                 // No delegate callbacks while it goes.
                 window.delegate = nil
                 window.close()
@@ -161,9 +108,8 @@ private final class Flag {
 
 @MainActor private var board: Board?
 
-/// Makes the app and finishes its launching, then the window with the board in
-/// it, shown. AppKit's will- and did-finish-launching have both run when this
-/// returns.
+/// Makes the app and finishes its launching, then the window, shown. AppKit's
+/// will- and did-finish-launching have both run when this returns.
 @_cdecl("fd_board_new")
 public func boardNew() {
     MainActor.assumeIsolated {
@@ -201,34 +147,6 @@ public func boardSetSize(_ width: Int32, _ height: Int32) {
     }
 }
 
-@_cdecl("fd_board_navigate")
-public func boardNavigate(_ url: UnsafePointer<CChar>) {
-    var text = String(cString: url)
-    if text.isEmpty { text = "about:blank" }
-    guard let url = URL(string: text) else { return }
-    MainActor.assumeIsolated { _ = board?.webView?.load(URLRequest(url: url)) }
-}
-
-@_cdecl("fd_board_set_html")
-public func boardSetHTML(_ html: UnsafePointer<CChar>) {
-    let html = String(cString: html)
-    MainActor.assumeIsolated { _ = board?.webView?.loadHTMLString(html, baseURL: nil) }
-}
-
-/// A script run at the start of every document of the main frame, before the
-/// page's own.
-@_cdecl("fd_board_init")
-public func boardInit(_ js: UnsafePointer<CChar>) {
-    let js = String(cString: js)
-    MainActor.assumeIsolated { board?.addScript(js) }
-}
-
-@_cdecl("fd_board_eval")
-public func boardEval(_ js: UnsafePointer<CChar>) {
-    let js = String(cString: js)
-    MainActor.assumeIsolated { board?.webView?.evaluateJavaScript(js) }
-}
-
 /// Runs Go's function id (fleetdeckBoardDispatch) on the main queue; from any
 /// thread.
 @_cdecl("fd_board_dispatch")
@@ -251,7 +169,7 @@ public func boardTerminate() {
     }
 }
 
-/// Closes the window and lets go of the board and the app's delegate.
+/// Closes the window and lets go of it and the app's delegate.
 @_cdecl("fd_board_destroy")
 public func boardDestroy() {
     MainActor.assumeIsolated {

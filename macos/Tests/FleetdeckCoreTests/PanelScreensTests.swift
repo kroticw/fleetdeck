@@ -46,12 +46,23 @@ private func notice(_ json: String) throws -> PanelNotice { try JSONDecoder().de
     #expect(asked.text.contains("of another build") && !asked.text.contains("earlier window"))
 }
 
-@Test func thePageScreensOfferToOpenAgain() throws {
+@Test func theUnansweredScreenOffersToAskAgain() throws {
     let failed = PanelScreen(try page(#"{"state":"pageFailed","url":"http://p/?fleet=a","waitedMs":2856,"language":"en"}"#))
+    #expect(failed.heading == [Phrase("The panel does not answer")])
     #expect(failed.text.contains("http://p/?fleet=a") && failed.text.contains("2.9 s"))
-    #expect(failed.action == .reload && failed.actionTitle == "Open again")
+    #expect(failed.action == .reload && failed.actionTitle == "Ask again")
+    // The web content process went with the web view: no such screen.
     let lost = PanelScreen(try page(#"{"state":"processLost","url":"u","language":"ru"}"#))
-    #expect(lost.heading == [Phrase("Страница панели падает")] && lost.action == .reload)
+    #expect(lost.heading == [Phrase("u", code: true)] && lost.action == nil)
+}
+
+@Test func theStagedScreenNamesBothBundlesAndOffersNothing() throws {
+    let missing = PanelScreen(try page(#"{"state":"staged","url":"/A/.fleetdeck-update/fleetdeck.app","installed":"/A/fleetdeck.app","language":"en"}"#))
+    #expect(missing.heading == [Phrase("This is not the installed app")])
+    #expect(missing.text.contains("/A/.fleetdeck-update/fleetdeck.app") && missing.text.contains("/A/fleetdeck.app is not found"))
+    #expect(missing.action == nil)
+    let failed = PanelScreen(try page(#"{"state":"staged","url":"s","installed":"i","detail":"open: exit 1","language":"ru"}"#))
+    #expect(failed.text.contains("Открыть установленное приложение i не удалось: open: exit 1"))
 }
 
 @Test func theNoticeOffersAReplacementOnlyWithAPid() throws {
@@ -72,5 +83,5 @@ private func notice(_ json: String) throws -> PanelNotice { try JSONDecoder().de
     #expect(also.text.contains("it starts /old/fleetdeck before the app") && also.action == .replace(pid: 5))
 
     let foreign = PanelScreen(try notice(#"{"notAPanel":true,"url":"u","language":"en"}"#))
-    #expect(foreign.text == "What answers at u is not a fleetdeck panel.\nThe window shows what answers there as it is: it does not stop other programs. Free the port, and the window will start its own panel.")
+    #expect(foreign.text == "What answers at u is not a fleetdeck panel.\nThe window does not stop other programs. Free the port, and the window will start its own panel.")
 }

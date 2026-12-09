@@ -1,11 +1,10 @@
 import AppKit
-import WebKit
 
 // What cmd/fleetdeck-window's tests need of AppKit, behind the C interface of
 // cmd/fleetdeck-window/testhelpers_darwin.h. Go calls every entry point on the
 // main thread.
 
-/// A window with a bare web view for its content, standing in for the board.
+/// A window with the wall for its content, as the app's own window has.
 @_cdecl("fd_test_board_window")
 public func testBoardWindow(_ width: Double, _ height: Double) -> UnsafeMutableRawPointer {
     let window = MainActor.assumeIsolated {
@@ -13,7 +12,7 @@ public func testBoardWindow(_ width: Double, _ height: Double) -> UnsafeMutableR
         let window = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = WKWebView(frame: rect, configuration: WKWebViewConfiguration())
+        window.contentView = WallView(frame: rect)
         return window
     }
     return Unmanaged.passRetained(window).toOpaque()
