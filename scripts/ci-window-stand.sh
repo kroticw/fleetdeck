@@ -59,7 +59,9 @@
 #                    window on /, which names no fleet. The window asks the panel
 #                    and puts its start screen up (cmd/fleetdeck-window/startscreen_darwin.go);
 #                    scripts/standcheck -start holds its last report to listing
-#                    both fleets in order with their running sessions counted,
+#                    every fleet in order -- main, the unnamed top-level one
+#                    (internal/config FleetList), then stand and other -- with
+#                    their running sessions counted,
 #                    the first not deletable, and offering "Start a fleet".
 #
 # FLEETDECK_STAND_OPEN=session, for content: the board asks the window to open
@@ -453,11 +455,10 @@ cp "$stand/home/Library/Logs/fleetdeck.log" "$out/panel.log" 2>/dev/null || echo
 discovery=no
 # A panel that refused its configuration never looks for anything, and one
 # waiting to be set up looks for nothing until it is.
-if [ "$expect" = failed ] || grep -q 'daemon discovery disabled' "$out/panel.log"; then
+if [ "$expect" = wizard ]; then
+	grep -q 'waiting to be set up' "$out/panel.log" && discovery=yes
+elif [ "$expect" = failed ] || grep -q 'daemon discovery disabled' "$out/panel.log"; then
 	discovery=yes
-fi
-if [ "$expect" = wizard ] && ! grep -q 'waiting to be set up' "$out/panel.log"; then
-	discovery=no
 fi
 
 echo "--- window log ($how)"
@@ -553,7 +554,7 @@ fi
 
 # For start, the start screen as scripts/standcheck reads its report.
 if [ "$expect" = start ]; then
-	"$stand/standcheck" -log "$out/window.log" -start stand,other >"$out/standcheck.txt" 2>&1 || frame=no
+	"$stand/standcheck" -log "$out/window.log" -start main,stand,other >"$out/standcheck.txt" 2>&1 || frame=no
 	echo "--- the start screen (scripts/standcheck)"
 	cat "$out/standcheck.txt"
 fi
