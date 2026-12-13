@@ -46,7 +46,7 @@ private struct SessionList: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if let snap = model.snapshot, model.connected {
-                    if snap.daemonError != nil {
+                    if snap.daemonError != nil && snap.sessions.isEmpty {
                         Head(model: model, live: nil)
                         Empty(text: t["daemon_down"], error: true)
                     } else {
@@ -105,6 +105,7 @@ private struct ListContent: View {
 
 /// .slist-head: the title, how many are live, and the round controls.
 private struct Head: View {
+    @State private var external = false
     let model: SessionsModel
     /// How many are live; nil before the panel knows, or with nothing to count.
     let live: Int?
@@ -118,6 +119,12 @@ private struct Head: View {
                     .padding(.leading, 6)
             }
             Spacer(minLength: Design.gapSm)
+            if model.snapshot?.codexEnabled == true, let endpoints = model.endpoints {
+                Button { external = true } label: { Image(systemName: "text.bubble") }
+                    .buttonStyle(RoundIconButtonStyle())
+                    .help(t["external_title"]).accessibilityLabel(t["external_title"])
+                    .sheet(isPresented: $external) { ExternalSessions(endpoints: endpoints, t: t) }
+            }
             if live != nil {
                 Button { model.openDomain("") } label: { Image(systemName: "folder.badge.plus").font(.system(size: 12)) }
                     .buttonStyle(RoundIconButtonStyle())

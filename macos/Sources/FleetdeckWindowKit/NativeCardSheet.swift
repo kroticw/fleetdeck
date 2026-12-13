@@ -617,6 +617,7 @@ private struct Title: View {
 }
 
 private struct CardHead: View {
+    @State private var changing = false
     let model: CardSheetModel
 
     var body: some View {
@@ -625,6 +626,10 @@ private struct CardHead: View {
         HStack(spacing: Design.gap) {
             Title(text: card?.displayTitle ?? WikiLinks.noteName(model.current))
             Spacer(minLength: Design.gap)
+            if let card, ["new", "active", "blocked", "review"].contains(card.stage ?? ""), let snapshot = model.snapshot, let endpoints = model.endpoints {
+                HeadButton(glyph: "arrow.left.arrow.right", symbol: true, words: t["switch_worker"]) { changing = true }
+                    .sheet(isPresented: $changing) { TransferSheet(endpoints: endpoints, snapshot: snapshot, card: card) }
+            }
             if let card, !(card.session ?? "").isEmpty, !(card.id ?? "").isEmpty {
                 HeadButton(glyph: "checklist", symbol: true, words: t["review_open"]) { model.openReview() }
             }

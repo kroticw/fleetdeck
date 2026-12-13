@@ -158,3 +158,12 @@ extension PanelAPITests {
         await #expect(throws: Refusal("an appointment is under way", status: 409)) { try await client.appoint(.new, lang: "en") }
     }
 }
+
+@Test func codexWizardRoutesNewSession() {
+    #expect(Appointment.codex.body(lang: "en")["executor"] as? String == "codex")
+}
+
+@Test func transferOffersOnlyFreeIdleCandidates() throws {
+    let snap = try wizardSnap(#"{"sessions":[{"short":"a","state":"working"},{"short":"b","state":"idle","needs":"Approve?"},{"short":"c","state":"idle"},{"short":"d","state":"idle","cardPath":"/task"}]}"#)
+    #expect(snap.sessions.filter { canAppoint($0, in: snap) }.map(\.short) == ["c"])
+}

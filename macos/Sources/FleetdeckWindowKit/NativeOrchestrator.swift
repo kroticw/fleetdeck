@@ -21,6 +21,7 @@ nonisolated(unsafe) private var liveOrchestrators: Int32 = 0
 @MainActor @Observable
 final class OrchestratorModel {
     let name: String
+    let pending = RequestModel()
     private(set) var endpoints: PanelEndpoints?
     private(set) var snapshot: Snapshot?
     private(set) var connected = false
@@ -92,6 +93,7 @@ final class OrchestratorModel {
     }
 
     func stop() {
+        pending.reset()
         feed.stop()
         repaint?.invalidate()
         repaint = nil
@@ -111,6 +113,10 @@ final class OrchestratorModel {
     /// Holds a terminal for the session the panel shows, and none when it shows
     /// none; reopened only when that session changes, as syncTerminal does.
     func sync() {
+        if let endpoints {
+            pending.bind(snapshot?.orchestratorSession ?? "", endpoints, strings)
+            pending.pollRequests(snapshot)
+        }
         var wanted: String?
         if case .terminal(let short) = screen { wanted = short }
         if wanted != terminalFor {
@@ -322,6 +328,7 @@ private struct OrchestratorColumn: View {
 /// .o-head: the pinned session's mark, its name with the pencil that renames
 /// it over its model and folder, and the context it has used.
 private struct OrchestratorHead: View {
+    @State private var changing = false
     let model: OrchestratorModel
     @State private var draft = ""
     @FocusState private var focused: Bool
@@ -331,6 +338,11 @@ private struct OrchestratorHead: View {
         let t = model.strings
         let session = OrchestratorScreen.session(model.snapshot)
         HStack(spacing: 9) {
+            if let snap = model.snapshot, !(snap.orchestratorSession ?? "").isEmpty, let endpoints = model.endpoints {
+                Button { changing = true } label: { Image(systemName: "arrow.left.arrow.right") }
+                    .help(t["switch_lead"]).accessibilityLabel(t["switch_lead"])
+                    .sheet(isPresented: $changing) { TransferSheet(endpoints: endpoints, snapshot: snap, card: nil) }
+            }
             if let session { Avatar(mark: sessionMark(session)) }
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
@@ -407,6 +419,7 @@ private struct Screen: View {
             if let terminal = model.terminal {
                 TerminalHost(terminal: terminal) { model.placed($0) }
                     .id(ObjectIdentifier(terminal))
+                    .overlay(alignment: .bottom) { RequestsView(model: model.pending) }
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { model.terminalBox = $0 }
                     .onDisappear { model.terminalBox = nil }
             }

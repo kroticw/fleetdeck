@@ -64,7 +64,12 @@ final class WizardModel {
     var rows: [WizardSession] { wizardRows(snapshot, fleet: fleet, strings) }
     var listNote: String { wizardListNote(snapshot, fleet: fleet, strings) }
     var warning: WizardWarning? { wizardWarning(snapshot, fleet: fleet, chosen: chosen, strings) }
-    var canStart: Bool { preview?.canStart == true }
+    var canAssign: Bool {
+        guard let snapshot, (snapshot.orchestratorSession ?? "").isEmpty else { return false }
+        return snapshot.sessions.contains { $0.short == chosen && canAppoint($0, in: snapshot) }
+    }
+    var useCodex = false
+    var canStart: Bool { (snapshot?.orchestratorSession ?? "").isEmpty && (useCodex ? preview?.codex == true : preview?.canStart == true) }
 
     /// Put up, or asked for again (Cmd+R): the panel asked afresh which step.
     func show(_ page: WizardPage) {
@@ -76,6 +81,7 @@ final class WizardModel {
         creating = false
         made = []
         preview = nil
+        useCodex = false
         snapshot = nil
         chosen = ""
         busy = false
@@ -239,11 +245,11 @@ final class WizardModel {
 
     func appointNew() {
         guard canStart else { return }
-        appoint(.new, working: strings["wizard_starting"])
+        appoint(useCodex ? .codex : .new, working: strings["wizard_starting"])
     }
 
     func appointChosen() {
-        guard !chosen.isEmpty else { return }
+        guard canAssign else { return }
         appoint(.session(chosen), working: strings["wizard_working"])
     }
 
@@ -428,8 +434,18 @@ private struct OrchestratorStep: View {
         para(t["wizard_intro"])
         MessageBlock(model: model)
         Section(title: t["wizard_new_title"]) {
-            para(model.preview?.newText(t) ?? "")
-            if model.preview?.canStart == false {
+            if model.preview?.codex == true {
+                Picker(t["new_card_executor"], selection: $model.useCodex) {
+                    Text("Claude Code").tag(false)
+                    Text("Codex").tag(true)
+                }.pickerStyle(.segmented).disabled(model.busy)
+            }
+            let selected = model.useCodex ? model.preview?.codexModel : model.preview?.claudeModel
+            para((model.useCodex ? "Codex" : "Claude Code") + " · " + (selected ?? t["set_model_default"]))
+            para(model.useCodex ? (model.preview?.board ?? "") : (model.preview?.newText(t) ?? ""))
+            if !(model.snapshot?.orchestratorSession ?? "").isEmpty {
+                para(t["wizard_already_pinned"]).foregroundStyle(Design.attn)
+            } else if !model.canStart {
                 para(t["wizard_new_unavailable"]).foregroundStyle(Design.attn)
             }
             Button(t["wizard_new_button"]) { model.appointNew() }
@@ -444,9 +460,10 @@ private struct OrchestratorStep: View {
             }
             if let warning = model.warning {
                 Warning(warning: warning)
+                if !model.canAssign { para(t["wizard_not_free"]).foregroundStyle(Design.attn) }
                 Button(warning.button) { model.appointChosen() }
                     .buttonStyle(CapsuleButtonStyle(height: Design.buttonLg, primary: true))
-                    .disabled(model.busy)
+                    .disabled(model.busy || !model.canAssign)
             }
         }
         Outcome(model: model)
