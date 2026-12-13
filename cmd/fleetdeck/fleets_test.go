@@ -248,3 +248,17 @@ func TestAFleetsWizardRefusesAnotherFleetsOrchestrator(t *testing.T) {
 		t.Fatal("B's working order was written for a session it will not appoint")
 	}
 }
+
+func TestTransferWithinSecondFleetPreservesFirst(t *testing.T) {
+	path, _, c, _ := twoFleetPanel(t, `{"short":"a0000001"},{"short":"b0000001"}`)
+	if err := switchLead(path, c, "B", "wrong", "c0000001"); err == nil {
+		t.Fatal("stale pin replaced")
+	}
+	if err := switchLead(path, c, "B", "b0000001", "c0000001"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil || cfg.FleetList()[0].Orchestrator != "a0000001" || cfg.FleetList()[1].Orchestrator != "c0000001" {
+		t.Fatal("wrong fleet changed", err)
+	}
+}

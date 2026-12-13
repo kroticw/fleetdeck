@@ -496,7 +496,8 @@ type runOpts struct {
 	watch func(ctx context.Context, boardDir string, onChange func())
 	// live is the configuration as the settings page last left it; nil is
 	// the one the panel started with, which is all a test or a subcommand has.
-	live func() config.Config
+	live      func() config.Config
+	transfers *orchestrator.Transfers
 }
 
 // boardWatch is o.watch, or watchBoard when none was given.
@@ -655,7 +656,10 @@ func serve(parent context.Context, o runOpts) error {
 	p.liveNotify = func() config.NotifyConfig { return collector.Config().Notify }
 
 	live := &liveFleets{ctx: ctx, collector: collector, watch: o.boardWatch(), refresh: p.refresh}
+	o.transfers = orchestrator.NewTransfers(filepath.Join(filepath.Dir(o.configPath), "transfers"))
 	d := deps(p, dc, collector, cfg, o)
+	d.External = externalCodex(o, collector)
+	d.BeginEdit = beginCardEdit(o.transfers)
 
 	// A write answers once its file is written, its commit queued (T-161), and
 	// every socket hears of it at once rather than at its next tick. The queues
@@ -708,6 +712,7 @@ func serve(parent context.Context, o runOpts) error {
 	}
 
 	var wg sync.WaitGroup
+	wg.Go(func() { serveFleetTools(ctx, o, collector, d) })
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -1185,7 +1190,18 @@ func deps(p *panel, dc *daemon.Client, collector *Collector, cfg config.Config, 
 		// was drawn from a reading that may be hours old, and a working
 		// directory deleted since then is exactly the case this must not
 		// dispatch into. See resume.go.
-		ResumeSession: resumeVia(reg),
+		ResumeSession: func(key string) error {
+			if o.transfers != nil {
+				if !o.transfers.Gate.TryRLock() {
+					return executor.ErrConflict
+				}
+				defer o.transfers.Gate.RUnlock()
+				if o.transfers.Reserved(key) || o.transfers.Retired(key) {
+					return executor.ErrConflict
+				}
+			}
+			return resumeVia(reg)(key)
+		},
 		// Returned through a local, not directly: a nil *daemon.Attachment put straight
 		// into the interface would be a non-nil Terminal holding nothing.
 		Attach: func(actx context.Context, session string, cols, rows int) (server.Terminal, error) {

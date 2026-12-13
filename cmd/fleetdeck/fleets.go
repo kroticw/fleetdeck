@@ -1,14 +1,19 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"sync"
 	"time"
 
+	"path/filepath"
+
 	"github.com/kroticw/fleetdeck/internal/board"
+	"github.com/kroticw/fleetdeck/internal/codexruntime"
 	"github.com/kroticw/fleetdeck/internal/config"
 	"github.com/kroticw/fleetdeck/internal/daemon"
+	"github.com/kroticw/fleetdeck/internal/executor"
 	"github.com/kroticw/fleetdeck/internal/fleet"
 	"github.com/kroticw/fleetdeck/internal/orchestrator"
 	"github.com/kroticw/fleetdeck/internal/server"
@@ -57,18 +62,69 @@ func newFleets(o runOpts, dc *daemon.Client, collector *Collector) func(name str
 			BoardDir:  f.BoardPath,
 			DocsRoots: f.DocsPaths,
 			SetOrchestratorSession: func(id string) error {
+				if o.transfers != nil {
+					o.transfers.Gate.Lock()
+					defer o.transfers.Gate.Unlock()
+					current, e := fleet.Select(collector.Config().FleetList(), f.Name)
+					if e != nil {
+						return e
+					}
+					if current.Orchestrator == id {
+						return nil
+					}
+					if current.Orchestrator != "" && (id != "" || o.transfers.Reserved(current.Orchestrator)) {
+						return server.ErrOrchestratorTaken
+					}
+					if id != "" {
+						if o.transfers.Retired(id) || o.transfers.Reserved(id) {
+							return server.ErrOrchestratorTaken
+						}
+						if e = wizard.Vet(id); e != nil {
+							return e
+						}
+					}
+				}
 				return pinOrchestrator(o.configPath, collector, f.Name, id)
 			},
 			OrchestratorPreview: wizard.Preview,
-			Appoint:             wizard.Appoint,
+			Appoint: func(ctx context.Context, r orchestrator.Request) (orchestrator.Result, error) {
+				if o.transfers != nil {
+					if !o.transfers.Gate.TryLock() {
+						return orchestrator.Result{}, orchestrator.ErrBusy
+					}
+					defer o.transfers.Gate.Unlock()
+					if r.Session != "" && (o.transfers.Reserved(r.Session) || o.transfers.Retired(r.Session)) {
+						return orchestrator.Result{}, orchestrator.ErrBusy
+					}
+				}
+				current, err := fleet.Select(collector.Config().FleetList(), f.Name)
+				if err != nil {
+					return orchestrator.Result{}, err
+				}
+				if !r.New && r.Session != "" && r.Session != current.Orchestrator {
+					if e := wizard.Vet(r.Session); e != nil {
+						return orchestrator.Result{Session: r.Session, Steps: []orchestrator.Step{{Name: "session", Error: e.Error()}}}, nil
+					}
+				}
+				if current.Orchestrator != "" {
+					return orchestrator.Result{}, fmt.Errorf("%w: use the transfer preview to replace an orchestrator", orchestrator.ErrBusy)
+				}
+				return wizard.Appoint(ctx, r)
+			},
 			// The ordinary send, not the first-message one: what goes through
 			// here is addressed to a session that has been working for a while
 			// (server.Deps.SendToSession).
 			SendToSession: sendVia(executors(o, fleetConfig(collector.Config(), f), orchestrator.Claude{Send: dc.SendText})),
-			ReviewWorkdir: reviewWorkdir(jobStoreDir),
+			ReviewWorkdir: reviewWorkdir(jobStoreDir, codexStateDir(o.configPath)),
 		}
 		// Left nil without a board, as deps leaves the first fleet's: the route
 		// then says this fleet has no board instead of writing somewhere else.
+		if o.transfers != nil && f.BoardPath != "" {
+			fd.Transfer = func(ctx context.Context, id string, r orchestrator.TransferRequest) (orchestrator.TransferView, error) {
+				return o.transfers.Do(ctx, f.Name, id, r, transferOps(o, collector, dc, f, wizard, dispatcherOf(f)))
+			}
+			fd.Previous = func(key string) []string { return o.transfers.Previous(f.Name, key) }
+		}
 		if f.BoardPath != "" {
 			boardDir := f.BoardPath
 			fd.CreateCard = func(card board.NewCard) (string, error) {
@@ -91,6 +147,9 @@ func newFleets(o runOpts, dc *daemon.Client, collector *Collector) func(name str
 				fd.CleanupSession = c.Cleanup
 			}
 		}
+		if o.transfers != nil {
+			guardFleet(o.transfers, &fd)
+		}
 		return fd, nil
 	}
 }
@@ -105,7 +164,25 @@ func fleetAppointer(o runOpts, f fleet.Fleet, dc *daemon.Client, collector *Coll
 		return pinOrchestrator(o.configPath, collector, f.Name, short)
 	}
 	a.Vet = func(short string) error {
-		return vetPin(collector.Config(), f.Name, short)
+		if err := vetPin(collector.Config(), f.Name, short); err != nil {
+			return err
+		}
+		if err := checkClaims(collector.Config().FleetList(), short, "", ""); err != nil {
+			return server.ErrOrchestratorTaken
+		}
+		if !isClaude(short) {
+			store, e := codexruntime.OpenStore(codexStateDir(o.configPath))
+			if e != nil {
+				return e
+			}
+			defer func() { _ = store.Close() }()
+			record, e := store.Read(short)
+			root, pe := filepath.EvalSymlinks(f.BoardPath)
+			if e != nil || pe != nil || record.Role != executor.Orchestrator || record.Board != root {
+				return server.ErrOrchestratorTaken
+			}
+		}
+		return nil
 	}
 	return a
 }
@@ -167,4 +244,77 @@ func vetPin(cfg config.Config, name, id string) error {
 		return fmt.Errorf("%w: %v", server.ErrOrchestratorTaken, err)
 	}
 	return nil
+}
+
+func switchLead(path string, c *Collector, name, expected, next string) error {
+	cfg := c.Config()
+	if err := vetPin(cfg, name, next); err != nil {
+		return err
+	}
+	if err := config.ReplaceLead(path, name, expected, next); err != nil {
+		return err
+	}
+	if name == cfg.FleetList()[0].Name {
+		c.SetOrchestratorSession(next)
+	} else {
+		c.SetFleetOrchestrator(name, next)
+	}
+	return nil
+}
+
+type gateHeld struct{}
+
+func beginCardEdit(t *orchestrator.Transfers) func(context.Context, string) (context.Context, func(), error) {
+	return func(ctx context.Context, path string) (context.Context, func(), error) {
+		if !t.Gate.TryRLock() {
+			return ctx, nil, orchestrator.ErrBusy
+		}
+		if owner, e := board.ReadOwner(path); e == nil && owner.Session != "" && (t.Reserved(owner.Session) || t.Retired(owner.Session)) {
+			t.Gate.RUnlock()
+			return ctx, nil, orchestrator.ErrBusy
+		}
+		return context.WithValue(ctx, gateHeld{}, t), t.Gate.RUnlock, nil
+	}
+}
+
+func guardFleet(t *orchestrator.Transfers, fd *server.FleetDeps) {
+	if send := fd.SendToSession; send != nil {
+		fd.SendToSession = func(ctx context.Context, key, text string) error {
+			if ctx.Value(gateHeld{}) != t {
+				if !t.Gate.TryRLock() {
+					return executor.ErrConflict
+				}
+				defer t.Gate.RUnlock()
+			}
+			if t.Reserved(key) || t.Retired(key) {
+				return executor.ErrConflict
+			}
+			return send(ctx, key, text)
+		}
+	}
+	if start := fd.StartWork; start != nil {
+		fd.StartWork = func(ctx context.Context, w orchestrator.Work) (orchestrator.Result, error) {
+			if ctx.Value(gateHeld{}) != t {
+				if !t.Gate.TryRLock() {
+					return orchestrator.Result{}, orchestrator.ErrBusy
+				}
+				defer t.Gate.RUnlock()
+			}
+			return start(ctx, w)
+		}
+	}
+	if cleanup := fd.CleanupSession; cleanup != nil {
+		fd.CleanupSession = func(ctx context.Context, a orchestrator.Accepted) (orchestrator.Result, error) {
+			if ctx.Value(gateHeld{}) != t {
+				if !t.Gate.TryRLock() {
+					return orchestrator.Result{}, orchestrator.ErrBusy
+				}
+				defer t.Gate.RUnlock()
+			}
+			if t.Reserved(a.Session) || t.Retired(a.Session) {
+				return orchestrator.Result{}, orchestrator.ErrBusy
+			}
+			return cleanup(ctx, a)
+		}
+	}
 }
