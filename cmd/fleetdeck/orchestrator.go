@@ -25,12 +25,40 @@ var claudePlaces = orchestrator.SystemPlaces
 // documentation and configuration, its daemon client, and the same pin the
 // orchestrator column's picker writes.
 func appointer(o runOpts, cfg config.Config, dc *daemon.Client, collector *Collector) *orchestrator.Appointer {
+	start := sessionStarter(o, cfg.Agent)
+	if start != nil {
+		start = func(ctx context.Context, cwd, name string) (string, error) {
+			model := cfg.Workers.Model
+			if o.live != nil {
+				model = o.live().Workers.Model
+			}
+			var flags []string
+			if model != "" {
+				flags = []string{"--model", model}
+			}
+			return sessionStarter(o, cfg.Agent, flags...)(ctx, cwd, name)
+		}
+	}
 	return &orchestrator.Appointer{
+		Models: func() (string, string) {
+			current := cfg
+			if o.live != nil {
+				current = o.live()
+			}
+			return current.Workers.Model, current.Codex.Model
+		},
+		CodexEnabled: func() bool {
+			if o.live != nil {
+				return codexAllowed(o, o.live())
+			}
+			return codexAllowed(o, cfg)
+		},
+		Executors: executors(o, cfg, orchestrator.Claude{Start: start, List: dc.ListSessions, Send: dc.SendText, SendFirst: dc.SendFirst}),
 		Paths:     orchestrator.Paths{Board: cfg.BoardPath, Docs: cfg.DocsPaths, Config: o.configPath},
 		List:      dc.ListSessions,
 		Send:      dc.SendText,
 		SendFirst: dc.SendFirst,
-		Start:     sessionStarter(o, cfg.Agent),
+		Start:     start,
 		Pin: func(short string) error {
 			return setOrchestratorSession(o.configPath, collector, short)
 		},

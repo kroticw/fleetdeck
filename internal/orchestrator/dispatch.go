@@ -108,7 +108,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, w Work) (Result, error) {
 	name := sessionName(lang, card.ID, card.Title)
 	// Start returns once the session is up; a key returned with an error is
 	// a session that may still come up, and is named in the Result.
-	session, err := adapter.Start(ctx, executor.StartRequest{Card: w.Card, CWD: cwd, Name: name})
+	session, err := adapter.Start(ctx, executor.StartRequest{Role: executor.Worker, Card: w.Card, CWD: cwd, Name: name})
 	short := string(session.Key)
 	res.Session = short
 	if err != nil {

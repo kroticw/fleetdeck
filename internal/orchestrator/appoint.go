@@ -2,12 +2,15 @@ package orchestrator
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
 	"sync"
 	"time"
+
+	"github.com/kroticw/fleetdeck/internal/executor"
 
 	"github.com/kroticw/fleetdeck/internal/daemon"
 )
@@ -37,8 +40,9 @@ const (
 
 // Request is one appointment: a new session, or the existing one Session names.
 type Request struct {
-	New     bool
-	Session string
+	Executor string
+	New      bool
+	Session  string
 	// Lang is the language of the brief and the message; see Lang.
 	Lang string
 }
@@ -62,7 +66,10 @@ type Result struct {
 // test — and a stand — can stand in for the daemon, for claude and for the
 // configuration.
 type Appointer struct {
-	Paths Paths
+	Executors    *executor.Registry
+	CodexEnabled func() bool
+	Models       func() (string, string)
+	Paths        Paths
 	// List is the daemon's session list.
 	List func(ctx context.Context) ([]daemon.Session, error)
 	// Send delivers one message into a session, as the daemon's reply does.
@@ -99,12 +106,24 @@ type Appointer struct {
 // the brief, the session when a new one is started, the message, the pin. The
 // first step that fails ends it.
 func (a *Appointer) Appoint(ctx context.Context, req Request) (Result, error) {
+	id, parseErr := executor.ParseID(req.Executor)
+	if !req.New {
+		source, key, e := executor.ParseKey(req.Session)
+		if e != nil || (req.Executor != "" && id != source) {
+			return Result{}, ErrBadRequest
+		}
+		id = source
+		req.Session = string(key)
+	}
+	if parseErr != nil {
+		return Result{}, ErrBadRequest
+	}
 	switch {
 	case req.New == (req.Session != ""):
 		return Result{}, ErrBadRequest
-	case !req.New && !shortID.MatchString(req.Session):
+	case !req.New && id == executor.Claude && !shortID.MatchString(req.Session):
 		return Result{}, ErrBadRequest
-	case req.New && a.Start == nil:
+	case req.New && id == executor.Claude && a.Start == nil:
 		return Result{}, ErrCannotStart
 	case a.Paths.Board == "":
 		return Result{}, ErrNoBoard
@@ -124,6 +143,12 @@ func (a *Appointer) Appoint(ctx context.Context, req Request) (Result, error) {
 		res.Steps = append(res.Steps, Step{Name: name, Note: note})
 	}
 
+	if a.Executors != nil {
+		return a.appointVia(ctx, req, id)
+	}
+	if id != executor.Claude {
+		return Result{}, ErrCannotStart
+	}
 	// An existing session is looked up before anything is written: a brief
 	// written for a session that is not there points at nothing.
 	if !req.New {
@@ -180,13 +205,17 @@ func (a *Appointer) Appoint(ctx context.Context, req Request) (Result, error) {
 // person chooses: where the brief goes and what it says, the one line the
 // session is sent, and where and under which name a new session starts.
 type Preview struct {
-	Path      string `json:"path"`
-	Message   string `json:"message"`
-	Brief     string `json:"brief"`
-	Workspace string `json:"workspace"`
-	Name      string `json:"name"`
+	ClaudeModel string `json:"claudeModel,omitempty"`
+	CodexModel  string `json:"codexModel,omitempty"`
+	Path        string `json:"path"`
+	Message     string `json:"message"`
+	Brief       string `json:"brief"`
+	Workspace   string `json:"workspace"`
+	Name        string `json:"name"`
 	// CanStart is false on a panel that does not start sessions.
-	CanStart bool `json:"canStart"`
+	CanStart bool   `json:"canStart"`
+	Codex    bool   `json:"codex,omitempty"`
+	Board    string `json:"board,omitempty"`
 }
 
 // Preview builds, in lang, what Appoint would write and send. It writes
@@ -198,13 +227,19 @@ func (a *Appointer) Preview(lang string) (Preview, error) {
 		return Preview{}, err
 	}
 	path := BriefPath(a.Paths)
+	var claude, codex string
+	if a.Models != nil {
+		claude, codex = a.Models()
+	}
 	return Preview{
+		ClaudeModel: claude, CodexModel: codex,
 		Path:      path,
 		Message:   Message(lang, path),
 		Brief:     string(brief),
 		Workspace: filepath.Dir(a.Paths.Board),
 		Name:      words[lang].sessionName,
 		CanStart:  a.Start != nil,
+		Codex:     a.CodexEnabled != nil && a.CodexEnabled(), Board: a.Paths.Board,
 	}, nil
 }
 
@@ -306,4 +341,71 @@ func alive(sessions []daemon.Session, short string) bool {
 		}
 	}
 	return false
+}
+
+// appointVia routes native sessions by key. Only the Claude adapter retries
+// a first send, and only on its explicit not-ready response.
+func (a *Appointer) appointVia(ctx context.Context, req Request, id executor.ID) (Result, error) {
+	adapter, err := a.Executors.ForID(id)
+	if err != nil || adapter.Send == nil || (req.New && adapter.Start == nil) || (!req.New && adapter.List == nil) || (id == executor.Codex && a.CodexEnabled != nil && !a.CodexEnabled()) {
+		return Result{}, ErrCannotStart
+	}
+	res := Result{Session: req.Session}
+	step := func(name, note string, problem error) bool {
+		s := Step{Name: name, Note: note}
+		if problem != nil {
+			s.Error = problem.Error()
+			s.Note = ""
+		}
+		res.Steps = append(res.Steps, s)
+		return problem == nil
+	}
+	if !req.New {
+		sessions, e := adapter.List(ctx)
+		if e != nil {
+			return Result{}, e
+		}
+		available := false
+		for _, s := range sessions {
+			if string(s.Key) == req.Session && s.Lifecycle == "live" && s.Role != "worker" && s.Activity == "idle" && s.NeedsHuman != executor.Yes {
+				available = true
+			}
+		}
+		if !available {
+			return Result{}, ErrCannotStart
+		}
+		if a.Vet != nil {
+			if err := a.Vet(req.Session); err != nil {
+				step("session", "", err)
+				return res, nil
+			}
+		}
+	}
+	p, err := a.Preview(req.Lang)
+	if err == nil {
+		err = WriteBrief(p.Path, []byte(p.Brief))
+	}
+	if !step("brief", p.Path, err) {
+		return res, nil
+	}
+	if req.New {
+		cwd := p.Workspace
+		if id == executor.Codex {
+			cwd = a.Paths.Board
+		}
+		started, e := adapter.Start(ctx, executor.StartRequest{Role: executor.Orchestrator, Board: a.Paths.Board, CWD: cwd, Name: p.Name})
+		res.Session = string(started.Key)
+		if !step("session", res.Session, e) {
+			return res, nil
+		}
+	}
+	if !step("pin", res.Session, a.Pin(res.Session)) {
+		return res, nil
+	}
+	receipt, err := adapter.Send(ctx, executor.Key(res.Session), executor.Message{OperationID: rand.Text(), Text: p.Message, First: req.New})
+	if err == nil && receipt.State != executor.Accepted {
+		err = executor.ErrDeliveryUnknown
+	}
+	res.OK = step("message", res.Session, err)
+	return res, nil
 }

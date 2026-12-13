@@ -118,3 +118,29 @@ func TestACodexReviewRoundCarriesTheAnswersForm(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexAppointmentUsesBoardInsteadOfWorkerCard(t *testing.T) {
+	f := &fleet{}
+	a := appointer(f, workspace(t))
+	var got executor.StartRequest
+	var err error
+	a.Executors, err = executor.NewRegistry(executor.Adapter{ID: executor.Codex,
+		Start: func(_ context.Context, r executor.StartRequest) (executor.Session, error) {
+			got = r
+			return executor.Session{Key: codexKey}, nil
+		},
+		Send: func(_ context.Context, k executor.Key, m executor.Message) (executor.Receipt, error) {
+			if k != codexKey || !strings.Contains(m.Text, BriefPath(a.Paths)) || m.OperationID == "" {
+				t.Fatal("wrong brief routing")
+			}
+			return executor.Receipt{State: executor.Accepted}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := a.Appoint(t.Context(), Request{New: true, Executor: "codex"})
+	if err != nil || !res.OK || f.pinned != codexKey || got.Card != "" || got.Board != a.Paths.Board || got.CWD != a.Paths.Board || got.Role != "orchestrator" {
+		t.Fatalf("appointment %+v %+v %v", res, got, err)
+	}
+}

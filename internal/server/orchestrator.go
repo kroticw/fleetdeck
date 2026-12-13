@@ -53,16 +53,17 @@ func (d Deps) handleAppoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		New     bool   `json:"new"`
-		Session string `json:"session"`
-		Lang    string `json:"lang"`
+		Executor string `json:"executor"`
+		New      bool   `json:"new"`
+		Session  string `json:"session"`
+		Lang     string `json:"lang"`
 	}
 	if !decodeBody(w, r, &body) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), appointTimeout)
 	defer cancel()
-	res, err := d.Appoint(ctx, orchestrator.Request{New: body.New, Session: body.Session, Lang: body.Lang})
+	res, err := d.Appoint(ctx, orchestrator.Request{Executor: body.Executor, New: body.New, Session: body.Session, Lang: body.Lang})
 	switch {
 	case errors.Is(err, orchestrator.ErrBadRequest):
 		fail(w, http.StatusBadRequest, err.Error())
