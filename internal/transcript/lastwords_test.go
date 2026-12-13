@@ -96,3 +96,12 @@ func TestLastWordsSkipThinkingWithNoTextBesideIt(t *testing.T) {
 		t.Fatalf("thinking is not speech, got %q", words)
 	}
 }
+
+func TestRecentAnswersExcludeToolAndUserContent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	writeLines(t, path, assistantText("2026-09-24T10:00:00Z", "first"), userPrompt("2026-09-24T10:01:00Z", "unshared"), `{"type":"assistant","message":{"content":[{"type":"thinking","text":"private"}]}}`, assistantText("2026-09-24T10:02:00Z", "last"))
+	answers, err := RecentAnswers(path, 2, 100)
+	if err != nil || strings.Join(answers, " ") != "last first" {
+		t.Fatal(answers, err)
+	}
+}

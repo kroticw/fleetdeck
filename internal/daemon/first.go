@@ -54,15 +54,7 @@ func (c *Client) SendFirst(parent context.Context, session, text string) error {
 	ctx, cancel := context.WithTimeout(parent, c.firstWait)
 	defer cancel()
 
-	booted := func() (bool, error) {
-		a, err := c.Attach(ctx, session, freshCols, freshRows)
-		if err != nil {
-			return false, err
-		}
-		_ = a.Close()
-		return !a.booting, nil
-	}
-	if err := c.pollFirst(parent, ctx, session, "it is still booting", booted); err != nil {
+	if err := c.awaitFirst(parent, ctx, session); err != nil {
 		return err
 	}
 	if err := c.SendText(ctx, session, text); err != nil {
@@ -109,4 +101,23 @@ func (c *Client) pollFirst(parent, ctx context.Context, session, reason string, 
 		case <-time.After(c.firstPoll):
 		}
 	}
+}
+
+// AwaitFirst checks a newly started prompt without submitting a message.
+func (c *Client) AwaitFirst(parent context.Context, session string) error {
+	ctx, cancel := context.WithTimeout(parent, c.firstWait)
+	defer cancel()
+	return c.awaitFirst(parent, ctx, session)
+}
+
+func (c *Client) awaitFirst(parent, ctx context.Context, session string) error {
+	booted := func() (bool, error) {
+		a, err := c.Attach(ctx, session, freshCols, freshRows)
+		if err != nil {
+			return false, err
+		}
+		_ = a.Close()
+		return !a.booting, nil
+	}
+	return c.pollFirst(parent, ctx, session, "it is still booting", booted)
 }

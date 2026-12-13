@@ -28,16 +28,26 @@ var ErrNoWords = errors.New("the transcript holds nothing the session said")
 // It reads from the tail and stops at the first answer, so a transcript tens of
 // megabytes long costs one chunk of it.
 func LastWords(path string, limit int) (string, error) {
+	answers, err := RecentAnswers(path, 1, limit)
+	if err != nil {
+		return "", err
+	}
+	return answers[0], nil
+}
+
+// RecentAnswers returns up to count assistant text messages, newest first.
+// The transfer preview lets the operator select additional excerpts locally.
+func RecentAnswers(path string, count, limit int) ([]string, error) {
 	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", fmt.Errorf("%w: %s", ErrNoTranscript, path)
+		return nil, fmt.Errorf("%w: %s", ErrNoTranscript, path)
 	}
 	if err != nil {
-		return "", fmt.Errorf("open transcript: %w", err)
+		return nil, fmt.Errorf("open transcript: %w", err)
 	}
 	defer func() { _ = f.Close() }()
 
-	var said string
+	var answers []string
 	visit := func(line []byte) bool {
 		var r struct {
 			Type    string `json:"type"`
@@ -64,16 +74,16 @@ func LastWords(path string, limit int) (string, error) {
 		if len(parts) == 0 {
 			return false
 		}
-		said = strings.Join(parts, "\n")
-		return true
+		answers = append(answers, cut(strings.Join(parts, "\n"), limit))
+		return len(answers) >= count
 	}
 	if err := reverseLines(f, visit); err != nil {
-		return "", err
+		return nil, err
 	}
-	if said == "" {
-		return "", fmt.Errorf("%w: %s", ErrNoWords, path)
+	if len(answers) == 0 {
+		return nil, fmt.Errorf("%w: %s", ErrNoWords, path)
 	}
-	return cut(said, limit), nil
+	return answers, nil
 }
 
 // cut trims text to max runes, never splitting one, and says so when it did.

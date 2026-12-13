@@ -431,3 +431,38 @@ func substituteFleetOrchestrator(raw []byte, name, short string) ([]byte, error)
 	out = append(out, lines[insertAt:]...)
 	return join(out), nil
 }
+
+// ReplaceLead verifies the previous owner under the same lock as settings
+// and keeps unrelated keys and comments byte-for-byte.
+func ReplaceLead(path, name, expected, next string) error {
+	fileMu.Lock()
+	defer fileMu.Unlock()
+	cfg, err := Load(path)
+	if err != nil {
+		return err
+	}
+	f, err := fleet.Select(cfg.FleetList(), name)
+	if err != nil {
+		return err
+	}
+	if f.Orchestrator != expected || strings.ContainsAny(next, "\r\n") {
+		return fmt.Errorf("orchestrator changed, refresh the fleet")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var out []byte
+	if f.Name == cfg.FleetList()[0].Name {
+		out, err = substituteNestedField(raw, []string{"orchestrator", "session"}, next)
+	} else {
+		out, err = substituteFleetOrchestrator(raw, name, next)
+	}
+	if err != nil {
+		return err
+	}
+	if out == nil {
+		return fmt.Errorf("fleet %s no longer exists", name)
+	}
+	return writeCheckedConfig(path, out, "orchestrator")
+}
