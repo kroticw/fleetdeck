@@ -5,6 +5,7 @@ struct TransferSheet: View {
     let endpoints: PanelEndpoints
     let snapshot: Snapshot
     let card: Card?
+    var selectedExecutor: String? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var target = ""
     @State private var existing = ""
@@ -105,7 +106,11 @@ struct TransferSheet: View {
             }.disabled(busy)
         }
         .padding(22).frame(width: 580, height: 480)
-        .onAppear { target = fromCodex || !snapshot.codexEnabled ? "claude" : "codex" }
+        .task {
+            guard target.isEmpty else { return }
+            target = selectedExecutor ?? (fromCodex || !snapshot.codexEnabled ? "claude" : "codex")
+            if selectedExecutor != nil { await run("") }
+        }
         .onDisappear { requests.reset() }
         .interactiveDismissDisabled(busy)
         .confirmationDialog(t["transfer_interrupt"], isPresented: $interrupt) {
@@ -143,7 +148,11 @@ struct TransferSheet: View {
             result = row
             draft = row.summary
         } catch {
-            issue = error.text
+            if action.isEmpty && !source.isEmpty && !fromCodex && snapshot.daemonError != nil && error.text.contains("daemon unavailable") {
+                issue = t["worker_source_offline"]
+            } else {
+                issue = error.text
+            }
             if action == "confirm" || action == "cancel" { needsStatus = true }
         }
     }

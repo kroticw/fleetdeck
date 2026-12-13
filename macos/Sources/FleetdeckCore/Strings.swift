@@ -311,6 +311,8 @@ public struct Strings: Sendable {
         "external_readonly": ("Read only. Codex cannot guarantee exclusive control while another client can write.", "Только чтение. Codex не гарантирует, что другой клиент не сможет писать в этот тред."),
         "external_search": ("Search names and folders", "Поиск по названию и папке"),
         "external_more": ("Earlier messages", "Ранние сообщения"),
+        "executor_changed": ("The card changed. Check its current executor and try again.", "Карточка изменилась. Проверьте текущего исполнителя и повторите выбор."),
+        "worker_source_offline": ("The current executor is unavailable. Reconnect it to verify the session before a handoff.", "Текущий исполнитель недоступен. Для передачи нужно восстановить связь и проверить сессию."),
         "switch_worker": ("Change executor", "Сменить исполнителя"),
         "switch_lead": ("Change orchestrator", "Сменить оркестратора"),
         "transfer_close": ("Close", "Закрыть"),

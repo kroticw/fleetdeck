@@ -77,6 +77,16 @@ final class StubProtocol: URLProtocol {
 
     var seen: [StubProtocol.Seen] { StubProtocol.state.withLock { $0.seen } }
 
+    @Test func aNewCardNeverConfirmsAnExistingWorkersTransfer() async throws {
+        answer(200, #"{"operationId":"other","revision":"r","state":"preview","source":"a1111111","executor":"codex","target":"","summary":"task","warning":"","canInterrupt":false}"#)
+        await #expect(throws: Refusal.self) {
+            try await client.assignExecutor(path: "/c.md", executor: "codex", strings: Strings(language: "en"))
+        }
+        #expect(seen.count == 1)
+        #expect(seen.first?.body?["expectedSession"] == "")
+        #expect(seen.first?.body?["executor"] == "codex")
+    }
+
     @Test func aCardWriteIsAJSONPatchInTheFleet() async throws {
         answer(204)
         let write = try await client.setCardField(path: "/b/T-1.md", field: "progress", value: "40", lang: "ru")

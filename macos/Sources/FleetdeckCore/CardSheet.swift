@@ -228,6 +228,23 @@ public enum CardTab: Equatable, Sendable {
 
 // --- the card itself -----------------------------------------------------------------
 
+extension Card {
+    public enum ExecutorChange: Sendable { case assign, transfer }
+
+    public var workerExecutor: String {
+        if let executor, !executor.isEmpty { return executor }
+        return session?.hasPrefix("codex:") == true ? "codex" : "claude"
+    }
+
+    /// A menu choice may update a preference, but can never reassign a live worker directly.
+    public func executorChange(to target: String, codexEnabled: Bool) -> ExecutorChange? {
+        guard parseError == nil, !(path ?? "").isEmpty, !(id ?? "").isEmpty,
+              target != workerExecutor, target == "claude" || (target == "codex" && codexEnabled) else { return nil }
+        if (session ?? "").isEmpty { return stage == "new" ? .assign : nil }
+        return CardSheet.jumpStages.contains(stage ?? "") ? .transfer : nil
+    }
+}
+
 public enum CardSheet {
     /// The two field vocabularies, exactly as internal/board/write.go accepts
     /// them; progress as strings, which is what the write route takes.

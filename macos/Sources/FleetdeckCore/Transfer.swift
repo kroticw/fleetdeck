@@ -28,6 +28,19 @@ public struct Conversation: Decodable, Sendable {
 }
 
 extension PanelClient {
+    /// Reuse the board's revision check. Only a new card with no session
+    /// allows confirmation from the menu without reviewing a handoff.
+    public func assignExecutor(path: String, executor: String, strings: Strings) async throws(Refusal) {
+        let row = try await transfer(["kind": "card", "card": path, "expectedSession": "",
+                                      "executor": executor, "lang": langCode(strings)])
+        guard row.state == "preview", (row.source ?? "").isEmpty, row.target.isEmpty, row.executor == executor,
+              !row.revision.isEmpty, !row.operationId.isEmpty else { throw Refusal(strings["executor_changed"]) }
+        let result = try await transfer(row.action("confirm", text: ""), id: row.operationId)
+        guard result.state == "sent" else {
+            throw Refusal(result.warning.isEmpty ? strings["executor_changed"] : result.warning)
+        }
+    }
+
     public func transfer(_ body: [String: String], id: String? = nil) async throws(Refusal) -> TransferView {
         let path = id.map { "/api/transfers/\(encodeURIComponent($0))/actions" } ?? "/api/transfers/preview"
         let (data, status) = try await exchange(endpoints.inFleet(path), method: "POST", body: body, timeout: 200)
