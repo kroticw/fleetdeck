@@ -121,3 +121,16 @@ func TestStopWorkFailsWhenWorkSurvives(t *testing.T) {
 		cancel()
 	}
 }
+
+func TestTransferCannotInterruptANewerTurn(t *testing.T) {
+	w := &workNative{turnStatus: "inProgress"}
+	native := newWorkNative(t, w)
+	if interruptTurn(t.Context(), native, nativeThread, "previous") == nil {
+		t.Fatal("accepted a stale turn")
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.interrupted) > 0 {
+		t.Fatal("interrupted another turn")
+	}
+}

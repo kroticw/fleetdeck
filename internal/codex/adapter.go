@@ -49,6 +49,7 @@ func NewAdapter(rt Runtimes) executor.Adapter {
 		Start: func(ctx context.Context, req executor.StartRequest) (executor.Session, error) {
 			spec := rt.spec(req.Board)
 			spec.CWD, spec.Card = req.CWD, req.Card
+			spec.Role, spec.Name = req.Role, req.Name
 			key, client, err := codexruntime.Start(ctx, spec)
 			if err != nil {
 				return executor.Session{Key: key, Executor: executor.Codex}, err
@@ -126,7 +127,19 @@ func (rt Runtimes) spec(board string) codexruntime.StartSpec {
 }
 
 func liveSession(r codexruntime.Record) executor.Session {
-	return executor.Session{Key: r.Key, Executor: executor.Codex, NativeID: r.ThreadID, Name: cardName(r.Card), CWD: r.CWD, PID: r.PID, Lifecycle: "live", Activity: "unknown"}
+	name := r.Name
+	if r.Card != "" {
+		name = cardName(r.Card)
+	}
+	role := r.Role
+	if role == "" {
+		role = executor.Worker
+	}
+	var model *executor.Metric[string]
+	if r.Model != "" {
+		model = &executor.Metric[string]{Value: r.Model, Source: "launch", ObservedAt: r.CreatedAt}
+	}
+	return executor.Session{Key: r.Key, Executor: executor.Codex, NativeID: r.ThreadID, Model: model, Name: name, Role: string(role), CWD: r.CWD, PID: r.PID, Lifecycle: "live", Activity: "unknown"}
 }
 
 func cardName(card string) string { return strings.TrimSuffix(filepath.Base(card), ".md") }
