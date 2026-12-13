@@ -285,7 +285,11 @@ func resumeVia(r *executor.Registry) func(string) error {
 
 func externalCodex(o runOpts, collector *Collector, includeManaged bool) func(context.Context, string, string) (any, error) {
 	var mu sync.RWMutex
-	var refs map[string]string
+	type threadRef struct {
+		profile, id string
+		local       bool
+	}
+	var refs map[string]threadRef
 	var source string
 	salt := rand.Text()
 	return func(ctx context.Context, ref, cursor string) (any, error) {
@@ -314,14 +318,31 @@ func externalCodex(o runOpts, collector *Collector, includeManaged bool) func(co
 				managed[r.ThreadID] = r.Name
 			}
 		}
+		desktop := ""
+		if includeManaged {
+			desktop = os.Getenv("FLEETDECK_CODEX_HISTORY_HOME")
+			if !filepath.IsAbs(desktop) || filepath.Clean(desktop) == filepath.Clean(home) {
+				desktop = ""
+			}
+		}
 		if ref != "" {
 			mu.RLock()
-			id, same := refs[ref], source == home
+			th, same := refs[ref], source == home
 			mu.RUnlock()
-			if _, owned := managed[id]; id == "" || !same || (!includeManaged && owned) {
+			if th.id == "" || !same {
 				return nil, executor.ErrUnavailable
 			}
-			return codexruntime.ExternalHistory(ctx, socket, id, cursor)
+			if th.profile != home {
+				if desktop != th.profile {
+					return nil, executor.ErrUnavailable
+				}
+			} else if _, owned := managed[th.id]; !includeManaged && owned {
+				return nil, executor.ErrUnavailable
+			}
+			if th.local {
+				return codex.LocalHistory(ctx, th.profile, th.id, cursor)
+			}
+			return codexruntime.ExternalHistory(ctx, socket, th.id, cursor)
 		}
 		excluded := make(map[string]bool)
 		if !includeManaged {
@@ -330,19 +351,37 @@ func externalCodex(o runOpts, collector *Collector, includeManaged bool) func(co
 			}
 		}
 		list, err := codexruntime.Discover(ctx, socket, excluded)
-		if err != nil {
+		local := err != nil && includeManaged
+		if local {
+			list, err = codex.LocalThreads(ctx, home)
+		}
+		if err != nil && desktop == "" {
 			return nil, err
 		}
-		next := make(map[string]string, len(list))
+		next := make(map[string]threadRef, len(list))
+		register := func(th *codexruntime.ExternalThread, profile string, fromDisk bool) {
+			key := fmt.Sprintf("%x", sha256.Sum256([]byte(salt+profile+"\x00"+th.ID)))
+			next[key] = threadRef{profile, th.ID, fromDisk}
+			th.ID = key
+		}
 		for i, th := range list {
-			key := fmt.Sprintf("%x", sha256.Sum256([]byte(salt+home+th.ID)))
-			next[key] = th.ID
-			list[i].ID = key
 			if name, ok := managed[th.ID]; ok {
 				list[i].Managed = true
 				if th.Name == "" {
 					list[i].Name = name
 				}
+			}
+			register(&list[i], home, local)
+		}
+		if desktop != "" {
+			extra, readErr := codex.LocalThreads(ctx, desktop)
+			if readErr != nil && len(list) == 0 {
+				return nil, readErr
+			}
+			for _, th := range extra {
+				th.DesktopProfile = true
+				register(&th, desktop, true)
+				list = append(list, th)
 			}
 		}
 		mu.Lock()

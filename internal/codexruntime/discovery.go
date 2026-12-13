@@ -9,13 +9,14 @@ import (
 )
 
 type ExternalThread struct {
-	Managed bool   `json:"managed,omitempty"`
-	Preview string `json:"preview,omitempty"`
-	ID      string `json:"id"`
-	CWD     string `json:"cwd"`
-	Name    string `json:"name"`
-	Updated int64  `json:"updatedAt"`
-	Status  struct {
+	DesktopProfile bool   `json:"desktopProfile,omitempty"`
+	Managed        bool   `json:"managed,omitempty"`
+	Preview        string `json:"preview,omitempty"`
+	ID             string `json:"id"`
+	CWD            string `json:"cwd"`
+	Name           string `json:"name"`
+	Updated        int64  `json:"updatedAt"`
+	Status         struct {
 		Type string `json:"type"`
 	} `json:"status"`
 	Source json.RawMessage `json:"source,omitempty"`
@@ -73,6 +74,7 @@ func Discover(ctx context.Context, socket string, managed map[string]bool) ([]Ex
 				}
 				th.Source = nil
 				th.Managed = false
+				th.DesktopProfile = false
 				if preview := []rune(th.Preview); len(preview) > 240 {
 					th.Preview = string(preview[:240])
 				}

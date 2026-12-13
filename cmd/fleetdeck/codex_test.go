@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kroticw/fleetdeck/internal/codex"
+	"github.com/kroticw/fleetdeck/internal/codexruntime"
 	"github.com/kroticw/fleetdeck/internal/config"
 	"github.com/kroticw/fleetdeck/internal/daemon"
 	"github.com/kroticw/fleetdeck/internal/executor"
@@ -178,5 +179,47 @@ func TestCodexWeeklyOnlyDoesNotManufactureZeroFiveHourWindow(t *testing.T) {
 	raw, err := json.Marshal(accountLimits([]listedSession{row}))
 	if err != nil || !strings.Contains(string(raw), `"sevenDay":{"utilization":18`) || strings.Contains(string(raw), "fiveHour") {
 		t.Fatalf("weekly only: %s %v", raw, err)
+	}
+}
+
+func TestLibraryScopesOpaqueReferencesByProfile(t *testing.T) {
+	stand, desktop := t.TempDir(), t.TempDir()
+	for home, text := range map[string]string{stand: "stand", desktop: "desktop"} {
+		dir := filepath.Join(home, "sessions", "2026", "12", "13")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		raw := `{"type":"session_meta","payload":{"id":"` + runtimeTestThread + `","source":"vscode","cwd":"/repo"}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"` + text + `"}]}}
+`
+		if err := os.WriteFile(filepath.Join(dir, "rollout-date-"+runtimeTestThread+".jsonl"), []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("FLEETDECK_CODEX_HISTORY_HOME", desktop)
+	opts := runOpts{configPath: filepath.Join(stand, "config.yaml")}
+	c := &Collector{cfg: config.Config{Codex: config.CodexConfig{Home: stand, Enabled: true}}}
+	read := externalCodex(opts, c, true)
+	result, err := read(t.Context(), "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := result.([]codexruntime.ExternalThread)
+	if len(rows) != 2 || rows[0].ID == rows[1].ID || rows[0].ID == runtimeTestThread {
+		t.Fatal(rows)
+	}
+	for i, row := range rows {
+		page, err := read(t.Context(), row.ID, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries := page.(codexruntime.History).Entries
+		if len(entries) != 1 || entries[0].Text != []string{"stand", "desktop"}[i] {
+			t.Fatal(entries)
+		}
+	}
+	t.Setenv("FLEETDECK_CODEX_HISTORY_HOME", "")
+	if _, err := read(t.Context(), rows[1].ID, ""); err == nil {
+		t.Fatal("stale profile ref")
 	}
 }
