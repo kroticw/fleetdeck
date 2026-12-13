@@ -62,7 +62,9 @@ Use the switch button in the orchestrator column to replace the lead. Workers re
 
 Review and edit the transfer text before confirming. Open recent replies to add excerpts. For Claude Code, join lines in the editor before confirming so the terminal can submit the message in one turn. History stays in the previous session. Review a new summary if the source changes. After a failure reopen the transfer and refresh its status. If delivery is uncertain, check the target terminal before continuing manually. The panel never automatically resends uncertain deliveries.
 
-Open external Codex threads from the sessions list. Search by name or folder and select a thread to read it. Load earlier messages one page at a time. See [limitations](limitations.md) for the scope of the local App Server.
+Open **Codex sessions** in the sessions header. **External** lists CLI and Desktop threads visible to the selected profile. **Fleetdeck** lists threads that the panel manages, including past sessions. When there are no external threads the panel opens Fleetdeck first. The first matching session opens automatically. Search by name, directory or preview text. Earlier messages load one page at a time. Both tabs are [read only](limitations.md).
+
+The Limits menu shows each Codex window independently. A dash means the account did not report that window. New Codex terminals advertise true color, even when the process that opened the panel inherited `NO_COLOR`.
 
 ## Running `fleetdeck init`
 
@@ -218,6 +220,8 @@ A card does not need the panel either: it is a markdown file with YAML frontmatt
 ## Linking a card to a session
 
 Choose Claude Code or Codex from the Executor menu between Progress and Repository. Changing an unassigned `new` card updates only `executor` without starting a session. For an `active`, `review` or `blocked` card with a linked `session`, choosing another executor opens a transfer preview. Check the recipient, worktree, log and open comments. Complete the decisions, constraints and next step. Confirmation sends exactly the reviewed text. A `done` card keeps its history.
+
+For a previous session that is stopped, missing or unreachable, review the draft from the task, log, linked documents and recent conversation. **Add transcript** imports an excerpt from a local JSONL, TXT or Markdown file into the editor. Only the text you review and confirm is sent. If the panel cannot verify the old session’s status, check that it and its background tasks have stopped before ticking the confirmation. The panel still requires a verified Git working tree. Fix the repository or worktree on the card if the draft cannot be sent.
 
 If the author’s session is unavailable, “Write to the orchestrator” closes the card and expands the orchestrator column. If the pinned session has stopped, click “Bring it back” to resume it. Type in the terminal. The button itself sends nothing.
 

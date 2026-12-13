@@ -35,3 +35,26 @@ import Testing
     card.stage = "active"
     #expect(card.executorChange(to: "claude", codexEnabled: true) == nil)
 }
+
+@Test func codexLibraryOpensTheFirstAvailableThreadAndFiltersWithinItsTab() throws {
+    let data = Data(#"[{"id":"a","managed":true,"name":"Stand","cwd":"/work","status":{"type":"idle"},"updatedAt":3},{"id":"b","name":"","preview":"Plan tests","cwd":"/repo","status":{"type":"idle"},"updatedAt":1}]"#.utf8)
+    let rows = try JSONDecoder().decode([ExternalThread].self, from: data)
+    #expect(ExternalThread.initialTab(rows) == false)
+    #expect(ExternalThread.initialTab([rows[0]]) == true)
+    #expect(ExternalThread.filtered(rows, managed: false, query: "tests").first?.title == "Plan tests")
+    #expect(ExternalThread.filtered(rows, managed: true, query: "tests").isEmpty)
+}
+
+@Test func manualTranscriptExcludesToolsSecretsAndHiddenMessages() throws {
+    let source = #"""
+    {"type":"assistant","message":{"content":[{"type":"thinking","thinking":"hidden"},{"type":"text","text":"Decision"}]}}
+    {"type":"user","message":{"content":[{"type":"tool_result","content":"private"}]}}
+    {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Tested\npassword: secret"}]}}
+    {"type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"hidden"}]}}
+    """#
+    let text = TranscriptExcerpt.read(source, jsonLines: true)
+    #expect(text.contains("Decision") && text.contains("Tested"))
+    #expect(!text.contains("hidden") && !text.contains("secret") && !text.contains("private"))
+    #expect(TranscriptExcerpt.read("not JSON", jsonLines: true).isEmpty)
+    #expect(TranscriptExcerpt.read("notes", jsonLines: false) == "notes")
+}

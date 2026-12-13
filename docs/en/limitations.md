@@ -55,3 +55,5 @@ What the panel can establish is how long the session has owed its next move and 
 The panel lists CLI and Desktop threads visible to the local App Server for the selected `CODEX_HOME`. It does not query other profiles or remote sources. With Codex CLI 0.175.0 two clients could still modify the same thread after `thread/resume`. Browsing provides no input or stop controls. Connecting for writes is blocked until exclusive ownership can be guaranteed.
 
 The approved text is shared between Claude Code and Codex. Check it for secrets and omissions. Claude turns cannot be interrupted from the transfer form. A card with a session needs a verified Git worktree for transfer.
+
+Automatic recovery uses recent conversation excerpts and a bounded selection of Markdown notes linked from the card under the fleet’s documentation roots. Manual import reads up to the last 4 MiB and keeps up to 12 visible messages from JSONL or an excerpt from plain text. Review the text for private data. A manual confirmation of shutdown is your own check and cannot detect a writer on another machine.
