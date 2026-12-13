@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,7 +34,7 @@ type SessionCard struct {
 // A session that took no card has an empty, non-nil history, and so does an
 // empty short id: an untaken card's session field is empty too, and matching
 // the two would hand every untaken card to a session nobody named.
-func SessionCards(boardDir, short string) ([]SessionCard, error) {
+func SessionCards(boardDir, short string, previous ...string) ([]SessionCard, error) {
 	history := []SessionCard{}
 	onBoard, err := Scan(boardDir)
 	if err != nil {
@@ -51,7 +52,7 @@ func SessionCards(boardDir, short string) ([]SessionCard, error) {
 		archived bool
 	}{{onBoard, false}, {archived, true}} {
 		for _, c := range group.cards {
-			if strings.TrimSpace(c.Session) != short {
+			if strings.TrimSpace(c.Session) != short && !slices.ContainsFunc(previous, func(p string) bool { return filepath.Base(p) == filepath.Base(c.Path) }) {
 				continue
 			}
 			history = append(history, SessionCard{

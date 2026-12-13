@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/kroticw/fleetdeck/internal/board"
+	"github.com/kroticw/fleetdeck/internal/codexruntime"
 	"github.com/kroticw/fleetdeck/internal/jobs"
 )
 
@@ -20,13 +21,35 @@ const noWorktree = "the session has not said where it works: its card has no wor
 // Then Claude Code's job record, whose worktreePath follows the session into
 // a worktree its cwd never leaves. The card's repo field is never used: it
 // names a repository, and one machine holds several checkouts of it.
-func reviewWorkdir(jobStore string) func(ctx context.Context, c board.Card) (string, error) {
+func reviewWorkdir(jobStore string, stateDir ...string) func(ctx context.Context, c board.Card) (string, error) {
 	return func(_ context.Context, c board.Card) (string, error) {
 		if c.Worktree != "" {
 			if !filepath.IsAbs(c.Worktree) {
 				return "", fmt.Errorf("the card's worktree field %q must be an absolute path", c.Worktree)
 			}
 			return c.Worktree, nil
+		}
+		if !isClaude(c.Session) {
+			if len(stateDir) == 0 {
+				return "", errors.New(noWorktree)
+			}
+			store, e := codexruntime.OpenStore(stateDir[0])
+			if e != nil {
+				return "", e
+			}
+			defer func() { _ = store.Close() }()
+			record, e := store.Read(c.Session)
+			if e != nil {
+				return "", e
+			}
+			path := c.Path
+			if resolved, e := filepath.EvalSymlinks(path); e == nil {
+				path = resolved
+			}
+			if record.Card == "" || record.Card != path || !filepath.IsAbs(record.CWD) {
+				return "", errors.New(noWorktree)
+			}
+			return record.CWD, nil
 		}
 		if jobStore == "" {
 			return "", errors.New(noWorktree + ", and this panel cannot find Claude Code's job store")

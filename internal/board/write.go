@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/kroticw/fleetdeck/internal/executor"
@@ -69,6 +70,8 @@ func (e *FieldError) Unwrap() error { return e.Err }
 // board's commit queue, and a slow machine committed the second's file under
 // the first's message.
 func SetFields(path string, writes []FieldWrite) error {
+	fieldMu.Lock()
+	defer fieldMu.Unlock()
 	values := make([]string, len(writes))
 	for i, w := range writes {
 		v, err := normalizeField(w.Field, w.Value)
@@ -452,3 +455,6 @@ func atomicWrite(path string, data []byte, mode os.FileMode) error {
 	cleanup = false
 	return nil
 }
+
+// Field edits and ownership changes share the same compare-and-write boundary.
+var fieldMu sync.Mutex

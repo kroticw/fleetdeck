@@ -7,9 +7,13 @@ package review
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -223,4 +227,74 @@ func (g Git) Lines(ctx context.Context, commit, path string) ([]string, error) {
 		return nil, err
 	}
 	return strings.Split(strings.TrimSuffix(out, "\n"), "\n"), nil
+}
+
+// TransferState rejects a path that happens to be a checkout of another repo.
+func (g Git) TransferState(ctx context.Context, repo string) (string, error) {
+	common, err := g.one(ctx, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	want, err := (Git{Dir: repo}).one(ctx, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	if common != want {
+		return "", errors.New("worktree does not belong to this card's repository")
+	}
+	head, err := g.Head(ctx)
+	if err != nil {
+		return "", err
+	}
+	branch, err := g.one(ctx, "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	paths, err := g.Uncommitted(ctx)
+	if err != nil {
+		return "", err
+	}
+	root, err := g.one(ctx, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	index, err := g.run(ctx, "ls-files", "--stage", "-z")
+	if err != nil {
+		return "", err
+	}
+	_, _ = io.WriteString(h, index)
+	for _, p := range paths {
+		if !filepath.IsLocal(p) {
+			return "", errors.New("invalid git path")
+		}
+		path := filepath.Join(root, p)
+		info, e := os.Lstat(path)
+		_, _ = fmt.Fprintf(h, "%q ", p)
+		if os.IsNotExist(e) {
+			continue
+		}
+		if e != nil {
+			return "", e
+		}
+		_, _ = fmt.Fprintf(h, "%v %d ", info.Mode(), info.Size())
+		if info.Mode()&os.ModeSymlink != 0 {
+			link, e := os.Readlink(path)
+			if e != nil {
+				return "", e
+			}
+			_, _ = io.WriteString(h, link)
+		} else if info.Mode().IsRegular() {
+			file, e := os.Open(path)
+			if e != nil {
+				return "", e
+			}
+			_, e = io.Copy(h, file)
+			_ = file.Close()
+			if e != nil {
+				return "", e
+			}
+		}
+	}
+	return fmt.Sprintf("Checkout revision: %x\nWorktree: %s\nBranch: %s\nHEAD: %s\nUncommitted paths: %q", h.Sum(nil), g.Dir, branch, head, paths), nil
 }

@@ -6,6 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/kroticw/fleetdeck/internal/codexruntime"
+	"github.com/kroticw/fleetdeck/internal/executor"
 
 	"github.com/kroticw/fleetdeck/internal/board"
 )
@@ -73,5 +77,34 @@ func TestARelativeWorktreeOnTheCardIsRefused(t *testing.T) {
 	_, err := reviewWorkdir(store)(context.Background(), board.Card{Session: "abc12345", Worktree: "work/tree"})
 	if err == nil || !strings.Contains(err.Error(), "absolute") {
 		t.Fatalf("err = %v, want one saying the worktree must be absolute", err)
+	}
+}
+
+func TestCodexReviewUsesOnlyTheMatchingCardRuntime(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(dir, "runtime")
+	store, err := codexruntime.OpenStore(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	key := executor.Key("codex:" + runtimeTestThread)
+	owner, err := store.Acquire(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = owner.Close() }()
+	path := filepath.Join(dir, "cards", "T-001.md")
+	err = owner.Save(codexruntime.Record{Version: codexruntime.ProtocolVersion, Key: key, Role: executor.Worker, Board: dir, Card: path, CWD: "/tree", Lifecycle: "stopped", PID: 123, ThreadID: runtimeTestThread, Nonce: "test-runtime-identity-32-bytes-long", CreatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := reviewWorkdir("", state)
+	got, err := get(t.Context(), board.Card{Session: string(key), Path: path})
+	if err != nil || got != "/tree" {
+		t.Fatal(got, err)
+	}
+	if _, err = get(t.Context(), board.Card{Session: string(key), Path: path + "2"}); err == nil {
+		t.Fatal("other card")
 	}
 }
