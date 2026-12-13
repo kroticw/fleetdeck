@@ -19,6 +19,11 @@ const liveProbeMarker = "disposable Fleetdeck integration probe\n"
 // Codex in a disposable, marked CODEX_HOME. It registers a thread and opens
 // the TUI without any model turn. Opt-in only.
 func TestRuntimeLiveCleanStart(t *testing.T) {
+	t.Run("worker", func(t *testing.T) { liveCleanStart(t, executor.Worker) })
+	t.Run("orchestrator", func(t *testing.T) { liveCleanStart(t, executor.Orchestrator) })
+}
+
+func liveCleanStart(t *testing.T, role executor.Role) {
 	home, binary := os.Getenv("FLEETDECK_LIVE_CODEX_HOME"), os.Getenv("FLEETDECK_LIVE_BINARY")
 	if home == "" || binary == "" {
 		t.Skip("explicit disposable CODEX_HOME and built binary required")
@@ -35,8 +40,14 @@ func TestRuntimeLiveCleanStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	boardDir, repo := filepath.Join(dir, "board"), filepath.Join(dir, "repo")
+	for _, p := range []string{boardDir, repo} {
+		if err := os.Mkdir(p, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	configPath := filepath.Join(dir, "config.yaml")
-	if err := os.WriteFile(configPath, []byte("executors:\n  codex:\n    enabled: true\n    home: "+home+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(configPath, []byte("board:\n  path: "+boardDir+"\nexecutors:\n  codex:\n    sandbox: workspace-write\n    approval_policy: on-request\n    board_write: true\n    enabled: true\n    home: "+home+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -48,7 +59,13 @@ func TestRuntimeLiveCleanStart(t *testing.T) {
 	})
 	spec := codexruntime.StartSpec{
 		StateDir: filepath.Join(dir, "state"), Command: []string{binary}, ConfigPath: configPath,
-		CWD: dir, Board: dir, Card: filepath.Join(dir, "cards", "T-900-live.md"), Wait: 60 * time.Second,
+		CWD: repo, Board: boardDir, Card: filepath.Join(boardDir, "cards", "T-900-live.md"), Wait: 60 * time.Second,
+	}
+	spec.Role = role
+	if role == executor.Orchestrator {
+		spec.Card = ""
+		spec.Name = "Probe lead"
+		spec.CWD = boardDir
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
@@ -60,7 +77,12 @@ func TestRuntimeLiveCleanStart(t *testing.T) {
 	if err := client.Call(ctx, "status", nil, &status); err != nil || status.ThreadID == "" || !status.Native || !status.Terminal {
 		t.Fatalf("status %+v %v", status, err)
 	}
-	t.Logf("runtime %s serves native thread %s", key, status.ThreadID)
+	if role == executor.Orchestrator {
+		var call codexruntime.FleetCall
+		if err := client.Call(ctx, "fleet.claim", nil, &call); err != nil || call.Tool != "" {
+			t.Fatal("lead channel unavailable", err)
+		}
+	}
 	stream, err := client.AttachTerminal(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -90,7 +112,7 @@ func TestRuntimeLiveCleanStart(t *testing.T) {
 	if status.Activity != "idle" || status.NeedsHuman != executor.No {
 		t.Fatalf("an unused thread must read idle with no one needed: %+v", status)
 	}
-	if err := client.Call(ctx, "stop", nil, nil); err != nil {
+	if err := client.Call(ctx, "transfer.stop", nil, nil); err != nil {
 		t.Fatalf("stop: %v", err)
 	}
 	store, err := codexruntime.OpenStore(spec.StateDir)
@@ -105,14 +127,14 @@ func TestRuntimeLiveCleanStart(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("record after stop: %+v %v", record, err)
+			t.Fatalf("record after stop: %s %v", record.Lifecycle, err)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	// Resume rejoins the same native thread under the same key.
 	resumed, err := codexruntime.Resume(ctx, spec, key)
 	if err != nil || resumed.Record.ThreadID != status.ThreadID {
-		t.Fatalf("resume: %+v %v", resumed.Record, err)
+		t.Fatalf("resume changed thread or failed: %v", err)
 	}
 	if err := resumed.Call(ctx, "stop", nil, nil); err != nil {
 		t.Fatalf("stop after resume: %v", err)

@@ -36,6 +36,7 @@ fleetdeck is configured with a single YAML file. This page lists every key it re
 | `executors.codex.profile` | string | unset (Codex default) | passed as `--profile`; must be a single-line value |
 | `executors.codex.model` | string | unset (Codex default) | passed as `--model`; never inherited from `workers.model` |
 | `executors.codex.sandbox` | string | unset (Codex default) | `read-only`, `workspace-write`, or `danger-full-access` |
+| `executors.codex.board_write` | boolean | `false` | additional board access only with `workspace-write` |
 | `executors.codex.approval_policy` | string | unset (Codex default) | `on-request` or `never`, as supported by the ordinary TUI |
 | `executors.codex.effort` | string | unset (Codex default) | must be one line; the levels are the model's own |
 | `ui.theme` | string | unset (follows the system) | `light` or `dark`: `ui.theme "%s" is not one of light, dark (or empty, to follow the system)` |
@@ -177,7 +178,7 @@ The two installations are told apart by their daemons, and a daemon's runtime di
 
 A card dropped into the board's `active` column without a session is handed to a worker session the panel starts (see [getting-started](getting-started.md)). The worker starts in the repository the card's `repo` field names, a path from your home directory such as `src/fleetdeck`; a card with no `repo`, or with `repo: ~`, is worked in the home directory itself. A card naming a directory that is not there is refused before anything starts.
 
-**By default a worker runs without the sandbox, in auto mode, on `opus`.** It is started with `--model opus --permission-mode auto --settings '{"sandbox":{"enabled":false}}'`, so it works unattended: it does not stop at the first edit to ask, and its Bash commands are not confined by Claude Code's sandbox. That is the default the panel was built for, and it is a real grant of trust: a worker can run any command your user can, in the repository its card names. Set the `workers` section to change it, for every fleet alike:
+**By default a Claude Code worker runs without the sandbox, in auto mode, on `opus`.** It is started with `--model opus --permission-mode auto --settings '{"sandbox":{"enabled":false}}'`, so it works unattended: it does not stop at the first edit to ask, and its Bash commands are not confined by Claude Code's sandbox. That is the default the panel was built for, and it is a real grant of trust: a worker can run any command your user can, in the repository its card names. Set the `workers` section to change it, for every fleet alike:
 
 ```yaml
 workers:
@@ -186,7 +187,9 @@ workers:
   sandbox: true
 ```
 
-Each key left out keeps its default, and the defaults are never written into the file. The three are passed on every start, a default included, so a worker does not take a different value from your own settings file without your saying so here. The orchestrator is not affected: it is started as it always was, with your own settings.
+Set `workers.model` for Claude Code and `executors.codex.model` for Codex. An explicit selection applies to new workers and orchestrators. Without one, Claude keeps its own orchestrator default and uses `opus` for workers. The other `workers` permissions and sandbox options apply only to Claude Code workers. Switching executors leaves global settings alone.
+
+For a board outside the working directory, enable `executors.codex.board_write` with an explicit `workspace-write` policy. Fleetdeck adds that fleet’s board directory to the API and terminal writable roots. This grants access to the whole board, including other cards in that fleet. OS restrictions, Git protections and approval prompts still apply. Codex orchestrators start in the board directory, subject to normal workspace access.
 
 ## Running an isolated stand
 

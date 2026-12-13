@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/kroticw/fleetdeck/internal/codexruntime"
 	"github.com/kroticw/fleetdeck/internal/config"
 	"github.com/kroticw/fleetdeck/internal/executor"
 )
@@ -56,5 +57,43 @@ func TestRuntimeCommandNeedsKeyAndStateDir(t *testing.T) {
 	}
 	if err := runtimeCommand([]string{"--state-dir", t.TempDir()}); err == nil {
 		t.Fatal("runtime started without a key")
+	}
+}
+
+func TestWorkspaceBoardAccess(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := config.CodexConfig{Enabled: true, Sandbox: "workspace-write", Command: []string{"/test/codex"}}
+	s, err := codexService(c, "/state", "codex:"+runtimeTestThread, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = grantBoard(&s, root); err != nil {
+		t.Fatal(err)
+	}
+	argv, _, err := s.Launch(runtimeTestThread)
+	if err != nil || !slices.Contains(argv, "--add-dir") || !slices.Contains(argv, root) || s.Thread["config"] == nil {
+		t.Fatalf("%v %v %v", argv, s.Thread, err)
+	}
+	c.Sandbox = "read-only"
+	s, err = codexService(c, "/state", "codex:"+runtimeTestThread, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if grantBoard(&s, root) == nil {
+		t.Fatal("expanded read-only policy")
+	}
+}
+
+func TestResumeKeepsModelAndDoesNotWidenBoardAccess(t *testing.T) {
+	initial := config.CodexConfig{Model: "first", Profile: "initial", Sandbox: "workspace-write", ApprovalPolicy: "on-request", Effort: "high"}
+	var r codexruntime.Record
+	snapshotLaunch(&r, initial)
+	next := config.CodexConfig{Enabled: true, Model: "other", Sandbox: "danger-full-access", ApprovalPolicy: "never", BoardWrite: true}
+	got := resumeLaunch(r, next)
+	if !got.Enabled || got.Model != "first" || got.Profile != "initial" || got.BoardWrite || got.Sandbox != "workspace-write" || got.ApprovalPolicy != "on-request" || got.Effort != "high" {
+		t.Fatalf("resume inherited changed defaults: %+v", got)
 	}
 }
