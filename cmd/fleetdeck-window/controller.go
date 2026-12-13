@@ -146,17 +146,10 @@ type controller struct {
 	paper string
 }
 
-// newController frames the panel at panelURL. The window may be opened on a
-// fleet's page -- a stand opens /?fleet=stand, the start page naming no fleet
-// -- so the surfaces' address is built on the panel's address without its
-// query.
+// A window can open directly on a board or on the wizard. Build every
+// subsequent fleet address from the panel root.
 func newController(panelURL string, widths panelWidths, glass glassMode) *controller {
-	base := panelURL
-	if u, err := url.Parse(panelURL); err == nil {
-		u.RawQuery, u.Fragment = "", ""
-		base = u.String()
-	}
-	return &controller{baseURL: base, widths: widths, glass: glass, system: glass, ready: map[string]bool{}}
+	return &controller{baseURL: startOf(panelURL), widths: widths, glass: glass, system: glass, ready: map[string]bool{}}
 }
 
 func (c *controller) pageURL(fleet string) string {

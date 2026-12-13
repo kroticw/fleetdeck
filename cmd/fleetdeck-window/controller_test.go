@@ -751,3 +751,12 @@ func TestThePagesOpaqueSettingRebuildsTheFrameAsReducedTransparencyDoes(t *testi
 		t.Fatalf("lifting the wish: effects = %#v", got)
 	}
 }
+
+func TestOpeningBoardFromDirectWizardURLLeavesSetup(t *testing.T) {
+	c := newController("http://127.0.0.1:7791/setup.html?fleet=work", panelWidths{}, glassModeGlass)
+	got := c.switchFleet("work")
+	want := []effect{navigateBoard{URL: "http://127.0.0.1:7791/?fleet=work"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("wizard returned to %v, want %v", got, want)
+	}
+}
