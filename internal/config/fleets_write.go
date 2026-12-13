@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -432,12 +433,64 @@ func substituteFleetOrchestrator(raw []byte, name, short string) ([]byte, error)
 	return join(out), nil
 }
 
+// A minimal board config need not declare an orchestrator. Insert only
+// the missing lines, leaving any listed fleets and their pins alone.
+func topLevelLead(raw []byte, next string) ([]byte, error) {
+	lines, join := splitLines(raw)
+	header := nestedKeyLine("orchestrator")
+	leaf, err := replaceLeafLine("  session:", "  ", "session", next)
+	if err != nil {
+		return nil, err
+	}
+	for i, line := range lines {
+		match := header.FindStringSubmatch(line)
+		if match == nil || match[1] != "" {
+			continue
+		}
+		rest := strings.TrimSpace(match[2])
+		if strings.HasPrefix(rest, "{}") {
+			rest = strings.TrimSpace(rest[2:])
+			if rest != "" && !strings.HasPrefix(rest, "#") {
+				return nil, fmt.Errorf("unsupported inline orchestrator")
+			}
+			lines[i] = strings.Replace(line, "{}", "", 1)
+		} else if rest != "" && !strings.HasPrefix(rest, "#") {
+			return nil, fmt.Errorf("orchestrator is not written as a block")
+		}
+		for _, child := range lines[i+1:] {
+			if isBlankOrComment(child) {
+				continue
+			}
+			if indentOf(child) > 0 {
+				return substituteNestedField(raw, []string{"orchestrator", "session"}, next)
+			}
+			break
+		}
+		if next == "" {
+			return raw, nil
+		}
+		return join(slices.Insert(lines, i+1, leaf)), nil
+	}
+	if next == "" {
+		return raw, nil
+	}
+	at := lastContent(lines, -1, len(lines)) + 1
+	if at > 0 && strings.HasPrefix(lines[at-1], "...") {
+		at--
+	}
+	return join(slices.Insert(lines, at, "orchestrator:", leaf)), nil
+}
+
 // ReplaceLead verifies the previous owner under the same lock as settings
 // and keeps unrelated keys and comments byte-for-byte.
 func ReplaceLead(path, name, expected, next string) error {
 	fileMu.Lock()
 	defer fileMu.Unlock()
-	cfg, err := Load(path)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	cfg, err := decodeConfig(path, raw)
 	if err != nil {
 		return err
 	}
@@ -448,13 +501,9 @@ func ReplaceLead(path, name, expected, next string) error {
 	if f.Orchestrator != expected || strings.ContainsAny(next, "\r\n") {
 		return fmt.Errorf("orchestrator changed, refresh the fleet")
 	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
 	var out []byte
 	if f.Name == cfg.FleetList()[0].Name {
-		out, err = substituteNestedField(raw, []string{"orchestrator", "session"}, next)
+		out, err = topLevelLead(raw, next)
 	} else {
 		out, err = substituteFleetOrchestrator(raw, name, next)
 	}

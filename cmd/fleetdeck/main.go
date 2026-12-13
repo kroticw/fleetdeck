@@ -298,20 +298,18 @@ func pickDirectory() func(ctx context.Context, prompt string) (string, error) {
 // given an empty string unpin, the session shown in the orchestrator
 // column, persisting the choice before the running collector reports it.
 //
-// The write goes through config.SetField first, which touches only the one
-// line naming orchestrator.session and leaves every comment and every other
-// byte of a hand-edited config alone. Falling back to a full config.Save
-// happens only when that file does not exist at all — there is nothing
-// hand-written to lose on a config nobody has created yet, and this is the
-// same fallback `fleetdeck init` itself uses to create one in the first
-// place. Any other failure (a config that exists but is missing the section
-// that would hold this key, an unparseable rewrite) is returned as it is,
-// never silently upgraded to a full rewrite that would destroy exactly the
-// comments SetField exists to protect.
+// A configured board may have no orchestrator section until the first
+// appointment. Check the current pin while inserting it. Without a board
+// only an existing field can be edited. Save is for a missing file only.
 func setOrchestratorSession(configPath string, collector *Collector, id string) error {
-	err := config.SetField(configPath, "orchestrator.session", id)
+	next := collector.Config()
+	var err error
+	if next.BoardPath != "" {
+		err = config.ReplaceLead(configPath, next.FleetList()[0].Name, next.OrchestratorSession, id)
+	} else {
+		err = config.SetField(configPath, "orchestrator.session", id)
+	}
 	if errors.Is(err, fs.ErrNotExist) {
-		next := collector.Config()
 		next.OrchestratorSession = id
 		err = config.Save(configPath, next)
 	}

@@ -354,3 +354,32 @@ func TestSetFleetOrchestratorRefusesAndLeavesTheFileAlone(t *testing.T) {
 		})
 	}
 }
+
+func TestFirstLeadCreatesMissingSectionAndPreservesOtherFleets(t *testing.T) {
+	const key = "codex:12345678-1234-4123-8123-123456789abc"
+	const rest = "board:\n  path: /tmp/obsidian/board # primary\nfleets:\n  - name: other\n    board:\n      path: /tmp/other/board\n    orchestrator:\n      session: aabbccdd"
+	for _, header := range []string{"", "orchestrator: # keep\n", "orchestrator: {} # keep\n"} {
+		p := writeText(t, header+rest)
+		if err := ReplaceLead(p, "obsidian", "", key); err != nil {
+			t.Errorf("%q: %v", header, err)
+			continue
+		}
+		first := readText(t, p)
+		if !strings.Contains(first, rest) || (header != "" && !strings.Contains(first, "# keep")) {
+			t.Errorf("lost unrelated content:\n%s", first)
+		}
+		cfg, err := Load(p)
+		if err != nil || cfg.OrchestratorSession != key || cfg.Fleets[0].Orchestrator != "aabbccdd" {
+			t.Fatalf("wrong pin: %v\n%s", err, first)
+		}
+		if err := ReplaceLead(p, "obsidian", "", "11223344"); err == nil || readText(t, p) != first {
+			t.Fatal("stale pin replaced current owner")
+		}
+		if err := ReplaceLead(p, "obsidian", key, ""); err != nil {
+			t.Fatal(err)
+		}
+		if cfg, err := Load(p); err != nil || cfg.OrchestratorSession != "" {
+			t.Fatal("unpin failed", err)
+		}
+	}
+}
