@@ -188,3 +188,30 @@ func TestRecoveryRequiresCurrentAcknowledgementAndVerifiedCheckout(t *testing.T)
 		t.Fatal(row, err)
 	}
 }
+
+func TestDirectoryRecoveryNeedsAnExactPathBeforePreparing(t *testing.T) {
+	tr := NewTransfers(t.TempDir())
+	d := Draft{Revision: "v1", Activity: "idle", Summary: "resume", Recovery: "unknown", Directory: "/home/.codex", CWD: "/home/.codex", Checkout: "identity"}
+	prepared := false
+	ops := TransferOps{
+		Inspect: func(context.Context, TransferRequest) (Draft, error) { return d, nil },
+		Prepare: func(context.Context, TransferRequest, Draft) (string, error) { prepared = true; return codexKey, nil },
+		Bind:    func(TransferRequest, Draft, string) error { return nil },
+		Send:    func(context.Context, string, string, string, bool) error { return nil },
+	}
+	row, err := tr.Do(t.Context(), "a", "", TransferRequest{Kind: "card", Card: "one", Executor: "codex", ExpectedSession: "aaaa1234"}, ops)
+	if err != nil || row.Directory != d.Directory {
+		t.Fatal(row, err)
+	}
+	confirm := TransferRequest{Action: "confirm", Revision: row.Revision, StoppedSession: "aaaa1234", Summary: "ok"}
+	for _, path := range []string{"", "/another"} {
+		confirm.ConfirmedDirectory = path
+		if _, err := tr.Do(t.Context(), "a", row.ID, confirm, ops); !errors.Is(err, executor.ErrConflict) || prepared {
+			t.Fatal(err, prepared)
+		}
+	}
+	confirm.ConfirmedDirectory = d.Directory
+	if sent, err := tr.Do(t.Context(), "a", row.ID, confirm, ops); err != nil || sent.State != "sent" || !prepared {
+		t.Fatal(sent, err)
+	}
+}

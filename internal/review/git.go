@@ -86,6 +86,13 @@ func (e *gitError) Error() string {
 
 func (e *gitError) Unwrap() error { return e.err }
 
+// IsOutsideRepository only accepts Git's explicit negative result. A broken
+// checkout, a permissions error or a timeout cannot authorize a directory.
+func IsOutsideRepository(err error) bool {
+	var ge *gitError
+	return errors.As(err, &ge) && strings.HasPrefix(ge.stderr, "fatal: not a git repository (or any of the parent directories): .git")
+}
+
 // IsMissingObject reports a commit the repository no longer has: rebased away
 // and collected, or never fetched here.
 func IsMissingObject(err error) bool {

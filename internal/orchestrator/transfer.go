@@ -17,19 +17,21 @@ import (
 )
 
 type TransferRequest struct {
-	StoppedSession  string `json:"stoppedSession,omitempty"`
-	Kind            string `json:"kind"`
-	Card            string `json:"card"`
-	ExpectedSession string `json:"expectedSession"`
-	Executor        string `json:"executor"`
-	TargetSession   string `json:"targetSession"`
-	Lang            string `json:"lang"`
-	Action          string `json:"action"`
-	Revision        string `json:"revision"`
-	Summary         string `json:"summary"`
+	ConfirmedDirectory string `json:"confirmedDirectory,omitempty"`
+	StoppedSession     string `json:"stoppedSession,omitempty"`
+	Kind               string `json:"kind"`
+	Card               string `json:"card"`
+	ExpectedSession    string `json:"expectedSession"`
+	Executor           string `json:"executor"`
+	TargetSession      string `json:"targetSession"`
+	Lang               string `json:"lang"`
+	Action             string `json:"action"`
+	Revision           string `json:"revision"`
+	Summary            string `json:"summary"`
 }
 
 type TransferView struct {
+	Directory       string   `json:"directory,omitempty"`
 	Recovery        string   `json:"recovery,omitempty"`
 	WorktreeBlocked bool     `json:"worktreeBlocked,omitempty"`
 	Source          string   `json:"source,omitempty"`
@@ -45,6 +47,7 @@ type TransferView struct {
 }
 
 type Draft struct {
+	Directory                                                 string
 	Recovery                                                  string
 	WorktreeBlocked                                           bool
 	History                                                   []string
@@ -198,7 +201,7 @@ func (t *Transfers) Do(ctx context.Context, fleet, id string, in TransferRequest
 	}
 	r, ok := t.records[id]
 	if id == "" {
-		if (in.Kind != "card" && in.Kind != "orchestrator") || in.Executor == "" || in.StoppedSession != "" || in.Action != "" || in.Summary != "" || in.Revision != "" {
+		if (in.Kind != "card" && in.Kind != "orchestrator") || in.Executor == "" || in.ConfirmedDirectory != "" || in.StoppedSession != "" || in.Action != "" || in.Summary != "" || in.Revision != "" {
 			return TransferView{}, ErrBadRequest
 		}
 		if _, err := executor.ParseID(in.Executor); err != nil {
@@ -287,7 +290,7 @@ func (t *Transfers) Do(ctx context.Context, fleet, id string, in TransferRequest
 	if err != nil {
 		return *v, err
 	}
-	v.Recovery, v.WorktreeBlocked = d.Recovery, d.WorktreeBlocked
+	v.Directory, v.Recovery, v.WorktreeBlocked = d.Directory, d.Recovery, d.WorktreeBlocked
 	v.Revision, v.Warning, v.CanInterrupt = d.Revision, d.Warning, d.CanInterrupt
 	r.Turn = d.Turn
 	if d.Activity != "idle" {
@@ -304,6 +307,9 @@ func (t *Transfers) Do(ctx context.Context, fleet, id string, in TransferRequest
 			return *v, executor.ErrConflict
 		}
 		return *v, nil
+	}
+	if d.Directory != "" && (d.Recovery == "" || d.CWD != d.Directory || in.ConfirmedDirectory != d.Directory) {
+		return *v, executor.ErrConflict
 	}
 	if d.WorktreeBlocked || (d.Recovery != "" && (req.Kind != "card" || req.ExpectedSession == "" || d.CWD == "" || d.Checkout == "" ||
 		(d.Recovery == "unknown" && in.StoppedSession != req.ExpectedSession))) {
@@ -353,7 +359,7 @@ func (t *Transfers) Do(ctx context.Context, fleet, id string, in TransferRequest
 	if err != nil {
 		return finish("rejected", err)
 	}
-	if check.Revision != d.Revision || check.Activity != "idle" || check.WorktreeBlocked || check.Recovery != d.Recovery {
+	if check.Revision != d.Revision || check.Activity != "idle" || check.WorktreeBlocked || check.Recovery != d.Recovery || check.Directory != d.Directory {
 		return finish("rejected", executor.ErrConflict)
 	}
 	if err = save("stopping"); err != nil {
