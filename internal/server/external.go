@@ -9,7 +9,11 @@ import (
 // External replies are private and deliberately carry no terminal capability.
 func (d Deps) handleExternal(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if d.External == nil {
+	read := d.External
+	if r.URL.Query().Get("scope") == "all" {
+		read = d.CodexLibrary
+	}
+	if read == nil {
 		unavailable(w, "external Codex sessions")
 		return
 	}
@@ -19,7 +23,7 @@ func (d Deps) handleExternal(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	result, err := d.External(ctx, r.PathValue("ref"), r.URL.Query().Get("cursor"))
+	result, err := read(ctx, r.PathValue("ref"), r.URL.Query().Get("cursor"))
 	if err != nil {
 		fail(w, http.StatusServiceUnavailable, err.Error())
 		return

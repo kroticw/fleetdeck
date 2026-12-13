@@ -248,3 +248,10 @@ private let router = #"{"name": "OpenRouter", "kind": "balance", "balance": {"am
                                        FleetEntry(name: "C", current: false, waiting: 1)])
     }
 }
+
+@Test func enabledCodexDoesNotDisappearWhileAwaitingLimits() throws {
+    let empty = providerLimits(try decoded(#"{"codexEnabled":true}"#), now: now, english)
+    #expect(empty.map(\.name) == ["Claude", "Codex"])
+    let weekly = providerLimits(try decoded(#"{"codexEnabled":true,"codexLimits":{"sevenDay":{"utilization":18}}}"#), now: now, english)
+    #expect(weekly.last?.windows.map(\.pct) == [nil, 18])
+}

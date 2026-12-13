@@ -656,7 +656,8 @@ func serve(parent context.Context, o runOpts) error {
 	live := &liveFleets{ctx: ctx, collector: collector, watch: o.boardWatch(), refresh: p.refresh}
 	o.transfers = orchestrator.NewTransfers(filepath.Join(filepath.Dir(o.configPath), "transfers"))
 	d := deps(p, dc, collector, cfg, o)
-	d.External = externalCodex(o, collector)
+	d.External = externalCodex(o, collector, false)
+	d.CodexLibrary = externalCodex(o, collector, true)
 	d.BeginEdit = beginCardEdit(o.transfers)
 
 	// A write answers once its file is written, its commit queued (T-161), and

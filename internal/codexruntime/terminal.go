@@ -368,14 +368,14 @@ func validGeometry(cols, rows int) bool { return cols >= 1 && cols <= 500 && row
 // TerminalEnvironment preserves user configuration but removes the parent's
 // task identity and selects the terminal type provided by Fleetdeck's xterm.
 func TerminalEnvironment(base []string) []string {
-	env := make([]string, 0, len(base)+1)
+	env := make([]string, 0, len(base)+2)
 	for _, entry := range base {
 		key, _, _ := strings.Cut(entry, "=")
 		switch key {
-		case "TERM", "CODEX_THREAD_ID", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE":
+		case "TERM", "COLORTERM", "NO_COLOR", "CODEX_THREAD_ID", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE":
 			continue
 		}
 		env = append(env, entry)
 	}
-	return append(env, "TERM=xterm-256color")
+	return append(env, "TERM=xterm-256color", "COLORTERM=truecolor")
 }

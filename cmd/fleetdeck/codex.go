@@ -197,7 +197,7 @@ func sessionRow(s executor.Session) listedSession {
 // accountLimits is the newest Codex account limits any live session
 // reported, as the panel's limit gauges read them. They are Codex's own and
 // never merged into Claude's; windows of other lengths are not shown.
-func accountLimits(rows []listedSession) *usage.Limits {
+func accountLimits(rows []listedSession) *state.CodexLimits {
 	var newest *executor.Metric[[]executor.Limit]
 	for _, r := range rows {
 		if r.limits != nil && (newest == nil || r.limits.ObservedAt.After(newest.ObservedAt)) {
@@ -207,8 +207,7 @@ func accountLimits(rows []listedSession) *usage.Limits {
 	if newest == nil {
 		return nil
 	}
-	out := &usage.Limits{FetchedAt: newest.ObservedAt}
-	var five, seven bool
+	out := &state.CodexLimits{FetchedAt: newest.ObservedAt}
 	for _, l := range newest.Value {
 		w := usage.Window{Utilization: l.UsedPercent}
 		if l.ResetsAt != nil {
@@ -216,14 +215,12 @@ func accountLimits(rows []listedSession) *usage.Limits {
 		}
 		switch l.Name {
 		case "5h":
-			out.FiveHour, five = w, true
+			out.FiveHour = &w
 		case "7d":
-			out.SevenDay, seven = w, true
+			out.SevenDay = &w
 		}
 	}
-	// shortcut: both windows or none, since a missing one would read as 0%;
-	// make the windows optional if Codex starts reporting only one.
-	if !five || !seven {
+	if out.FiveHour == nil && out.SevenDay == nil {
 		return nil
 	}
 	return out
@@ -286,7 +283,7 @@ func resumeVia(r *executor.Registry) func(string) error {
 	}
 }
 
-func externalCodex(o runOpts, collector *Collector) func(context.Context, string, string) (any, error) {
+func externalCodex(o runOpts, collector *Collector, includeManaged bool) func(context.Context, string, string) (any, error) {
 	var mu sync.RWMutex
 	var refs map[string]string
 	var source string
@@ -301,7 +298,7 @@ func externalCodex(o runOpts, collector *Collector) func(context.Context, string
 			return nil, err
 		}
 		socket := filepath.Join(home, "app-server-control", "app-server-control.sock")
-		managed := map[string]bool{}
+		managed := map[string]string{}
 		dir := codexStateDir(o.configPath)
 		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
 			store, err := codexruntime.OpenStore(dir)
@@ -314,19 +311,25 @@ func externalCodex(o runOpts, collector *Collector) func(context.Context, string
 				return nil, err
 			}
 			for _, r := range records {
-				managed[r.ThreadID] = true
+				managed[r.ThreadID] = r.Name
 			}
 		}
 		if ref != "" {
 			mu.RLock()
 			id, same := refs[ref], source == home
 			mu.RUnlock()
-			if id == "" || !same || managed[id] {
+			if _, owned := managed[id]; id == "" || !same || (!includeManaged && owned) {
 				return nil, executor.ErrUnavailable
 			}
 			return codexruntime.ExternalHistory(ctx, socket, id, cursor)
 		}
-		list, err := codexruntime.Discover(ctx, socket, managed)
+		excluded := make(map[string]bool)
+		if !includeManaged {
+			for id := range managed {
+				excluded[id] = true
+			}
+		}
+		list, err := codexruntime.Discover(ctx, socket, excluded)
 		if err != nil {
 			return nil, err
 		}
@@ -335,6 +338,12 @@ func externalCodex(o runOpts, collector *Collector) func(context.Context, string
 			key := fmt.Sprintf("%x", sha256.Sum256([]byte(salt+home+th.ID)))
 			next[key] = th.ID
 			list[i].ID = key
+			if name, ok := managed[th.ID]; ok {
+				list[i].Managed = true
+				if th.Name == "" {
+					list[i].Name = name
+				}
+			}
 		}
 		mu.Lock()
 		source, refs = home, next

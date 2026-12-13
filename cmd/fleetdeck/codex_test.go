@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -168,5 +170,13 @@ func TestCodexFollowsTheLiveConfiguration(t *testing.T) {
 	cancel()
 	if _, err := a.Start(gone, executor.StartRequest{}); errors.Is(err, executor.ErrUnavailable) {
 		t.Fatal("Codex switched on is still refused")
+	}
+}
+
+func TestCodexWeeklyOnlyDoesNotManufactureZeroFiveHourWindow(t *testing.T) {
+	row := listedSession{limits: &executor.Metric[[]executor.Limit]{Value: []executor.Limit{{Name: "7d", UsedPercent: 18}}}}
+	raw, err := json.Marshal(accountLimits([]listedSession{row}))
+	if err != nil || !strings.Contains(string(raw), `"sevenDay":{"utilization":18`) || strings.Contains(string(raw), "fiveHour") {
+		t.Fatalf("weekly only: %s %v", raw, err)
 	}
 }

@@ -55,3 +55,18 @@ func TestExternalBrowsingCannotTurnIntoConnect(t *testing.T) {
 		t.Fatal(got.Code, visits)
 	}
 }
+
+func TestCodexLibraryIsOptInAndStillReadOnly(t *testing.T) {
+	d, _ := testDeps()
+	d.External = func(context.Context, string, string) (any, error) { return []string{"external"}, nil }
+	d.CodexLibrary = func(context.Context, string, string) (any, error) { return []string{"both"}, nil }
+	for path, want := range map[string]string{"": "external", "?scope=all": "both", "/opaque/history?scope=all": "both"} {
+		rec := do(d, http.MethodGet, "/api/codex/external"+path, "")
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), want) {
+			t.Fatal(path, rec.Code, rec.Body.String())
+		}
+	}
+	if got := do(d, http.MethodPost, "/api/codex/external/opaque/connect?scope=all", "{}"); got.Code != 409 {
+		t.Fatal(got.Code)
+	}
+}

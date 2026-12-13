@@ -9,6 +9,8 @@ import (
 )
 
 type ExternalThread struct {
+	Managed bool   `json:"managed,omitempty"`
+	Preview string `json:"preview,omitempty"`
 	ID      string `json:"id"`
 	CWD     string `json:"cwd"`
 	Name    string `json:"name"`
@@ -70,6 +72,10 @@ func Discover(ctx context.Context, socket string, managed map[string]bool) ([]Ex
 					continue
 				}
 				th.Source = nil
+				th.Managed = false
+				if preview := []rune(th.Preview); len(preview) > 240 {
+					th.Preview = string(preview[:240])
+				}
 				out = append(out, th)
 			}
 			if page.Next == "" {
