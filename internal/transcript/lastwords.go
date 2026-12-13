@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -96,4 +97,56 @@ func cut(text string, limit int) string {
 		return text
 	}
 	return string(runes[:limit]) + "…"
+}
+
+// RecentDialogue returns visible messages in reading order for a recovery
+// draft. The local Claude transcript and Codex rollout use distinct envelopes.
+func RecentDialogue(path string, count, limit int) ([]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	var result []string
+	err = reverseLines(f, func(line []byte) bool {
+		type message struct {
+			Type, Role string
+			Content    json.RawMessage
+		}
+		var row struct {
+			Type             string
+			IsMeta           bool
+			Message, Payload message
+		}
+		if json.Unmarshal(line, &row) != nil || row.IsMeta {
+			return false
+		}
+		msg, role := row.Message, row.Type
+		if role == "response_item" && row.Payload.Type == "message" {
+			msg, role = row.Payload, row.Payload.Role
+		}
+		if role != "assistant" && role != "user" {
+			return false
+		}
+		var text string
+		if json.Unmarshal(msg.Content, &text) != nil {
+			var blocks []struct{ Type, Text string }
+			if json.Unmarshal(msg.Content, &blocks) != nil {
+				return false
+			}
+			for _, b := range blocks {
+				if b.Type == "text" || b.Type == "input_text" || b.Type == "output_text" {
+					text += "\n" + b.Text
+				}
+			}
+		}
+		text = strings.TrimSpace(text)
+		if text == "" || strings.HasPrefix(text, "<environment_context>") || strings.HasPrefix(text, "# AGENTS.md") || strings.HasPrefix(text, "<system-reminder>") {
+			return false
+		}
+		result = append(result, role+" · "+cut(text, limit))
+		return len(result) >= count
+	})
+	slices.Reverse(result)
+	return result, err
 }

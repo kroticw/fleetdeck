@@ -96,3 +96,49 @@ func TestTransferRefusesAnotherWorkersCheckout(t *testing.T) {
 		t.Fatal("already owned checkout")
 	}
 }
+
+func TestRecoveryCanPreviewWithoutRepoAndOnlyReadsLinkedDocs(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	docs := filepath.Join(root, "docs")
+	if err := os.Mkdir(docs, 0700); err != nil {
+		t.Fatal(err)
+	}
+	card := filepath.Join(root, "T-001.md")
+	for path, body := range map[string]string{
+		card:                             "---\nid: T-001\nrepo: missing\nstage: review\nprogress: 80\nsession: aaaa1234\n---\n# Task\n## Log\nprogress made [[result]] [[escape]] [[../other]]",
+		filepath.Join(docs, "result.md"): "saved notes\npassword: hidden", filepath.Join(root, "other.md"): "private",
+	} {
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(root, "other.md"), filepath.Join(docs, "escape.md")); err != nil {
+		t.Fatal(err)
+	}
+	f := fleet.Fleet{BoardPath: root, DocsPaths: []string{docs}}
+	req := orchestrator.TransferRequest{Kind: "card", Card: card, ExpectedSession: "aaaa1234", Executor: "codex"}
+	d := orchestrator.Draft{Recovery: "unknown"}
+	if err := cardDraft(t.Context(), f, req, executor.Session{}, &d); err != nil {
+		t.Fatal(err)
+	}
+	if !d.WorktreeBlocked || !strings.Contains(d.Summary, "progress made") || !strings.Contains(d.Summary, "saved notes") || strings.Contains(d.Summary, "private") || strings.Contains(d.Summary, "hidden") {
+		t.Fatal(d)
+	}
+	req.ExpectedSession = "bbbb1234"
+	if err := cardDraft(t.Context(), f, req, executor.Session{}, &d); err == nil {
+		t.Fatal("read stale card")
+	}
+}
+
+func TestRecoveryDoesNotTreatAnActiveOrUntrustedSourceAsGone(t *testing.T) {
+	for _, activity := range []string{"working", "unknown", "idle"} {
+		s, mode, err := recoverySource(executor.Session{Lifecycle: "live", Activity: activity}, nil, executor.Claude, "aaaa1234")
+		if err != nil || mode != "" || s.Activity != activity {
+			t.Fatal(s, mode, err)
+		}
+	}
+	if _, _, err := recoverySource(executor.Session{}, executor.ErrConflict, executor.Claude, "aaaa1234"); err == nil {
+		t.Fatal("identity conflict ignored")
+	}
+}

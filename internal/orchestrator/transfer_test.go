@@ -138,3 +138,53 @@ func TestTransferDoesNotStopSourceBeforeTargetIsReady(t *testing.T) {
 		t.Fatal(row, err, stopped)
 	}
 }
+
+func TestRecoveryRequiresCurrentAcknowledgementAndVerifiedCheckout(t *testing.T) {
+	tr := NewTransfers(t.TempDir())
+	d := Draft{Revision: "v1", Activity: "idle", Summary: "work log", Recovery: "unknown", WorktreeBlocked: true}
+	prepared, sent := 0, 0
+	ops := TransferOps{
+		Inspect: func(context.Context, TransferRequest) (Draft, error) { return d, nil },
+		Prepare: func(context.Context, TransferRequest, Draft) (string, error) { prepared++; return codexKey, nil },
+		Bind:    func(TransferRequest, Draft, string) error { return nil },
+		Stop:    func(context.Context, string) error { t.Fatal("must not contact the unavailable source"); return nil },
+		Send: func(_ context.Context, _, _, text string, _ bool) error {
+			if text != "reviewed" {
+				t.Fatal(text)
+			}
+			sent++
+			return nil
+		},
+	}
+	row, err := tr.Do(t.Context(), "a", "", TransferRequest{Kind: "card", Card: "one", Executor: "codex", ExpectedSession: "aaaa1234"}, ops)
+	if err != nil || row.State != "preview" || !row.WorktreeBlocked || row.Summary != "work log" {
+		t.Fatal(row, err)
+	}
+	confirm := TransferRequest{Action: "confirm", Revision: row.Revision, Summary: "reviewed", StoppedSession: "aaaa1234"}
+	do := func() { row, err = tr.Do(t.Context(), "a", row.ID, confirm, ops) }
+	do()
+	if prepared != 0 || !errors.Is(err, executor.ErrConflict) {
+		t.Fatal(row, err)
+	}
+	d.WorktreeBlocked = false
+	d.CWD = "/work"
+	d.Checkout = "abc"
+	d.Revision = "v2"
+	do()
+	if prepared != 0 || row.Revision != "v2" || !errors.Is(err, executor.ErrConflict) {
+		t.Fatal(row, err)
+	}
+	confirm.Revision = "v2"
+	for _, key := range []string{"", "wrong"} {
+		confirm.StoppedSession = key
+		do()
+		if prepared != 0 || !errors.Is(err, executor.ErrConflict) {
+			t.Fatal(row, err)
+		}
+	}
+	confirm.StoppedSession = "aaaa1234"
+	do()
+	if err != nil || row.State != "sent" || prepared != 1 || sent != 1 {
+		t.Fatal(row, err)
+	}
+}
