@@ -46,8 +46,9 @@ A card's review lives on the board, in `reviews/<card number>/`. The number surv
 `cmd/fleetdeck/review.go` (`reviewWorkdir`) decides which working tree to read, in this order:
 
 1. The card's `worktree` field. It must be an absolute path. The agent writes it when it enters a working tree (the card-keeping skill), and the panel never writes it.
-2. Claude Code's job record for the session: `worktreePath`, the working tree the session entered after it started. Its `cwd` never follows it ([the job store](../protocol/claude-jobs-store.md)).
-3. The same record's `cwd`.
+2. For Codex, the managed runtime’s CWD if its recorded card matches this card. A different card or an unavailable record leaves the location unknown.
+3. Claude Code's job record for the session: `worktreePath`, the working tree the session entered after it started. Its `cwd` never follows it ([the job store](../protocol/claude-jobs-store.md)).
+4. The same record's `cwd`.
 
 Otherwise the review is refused with a message naming the missing `worktree` field. The card's `repo` field is never used: it names a repository, and one machine holds several checkouts of it.
 

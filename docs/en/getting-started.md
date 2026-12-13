@@ -56,19 +56,13 @@ A new board has no cards, and that is not an error: what makes a directory a boa
 
 ## Appointing the orchestrator
 
-The orchestrator is the Claude Code session the fleet is led from: it sets the other sessions their tasks, takes their work in and keeps the board. After the workspace, the same page asks which session that is — a new one, or one already running — or lets the choice be skipped.
+Enable Codex in [configuration](configuration.md) to use it alongside Claude Code. Set each model globally. In the wizard choose a new Claude Code session, a new Codex session or a free session. Check the brief path and first message. The panel writes the brief, prepares the session without a task, pins it to the selected fleet and sends the message. Check the step results. If delivery is uncertain, inspect the target terminal first.
 
-Both are appointed the same way, so that two orchestrators appointed differently cannot come to behave differently:
+Use the switch button in the orchestrator column to replace the lead. Workers retain their cards. The panel waits for the current turn to finish by default. Answer Codex approvals and questions in the column. When Fleetdeck can identify an active Codex turn, a separate confirmation lets you interrupt it. Saved changes remain in place.
 
-1. The orchestrator's working order ([`orchestrator.md`](orchestrator.md), in the app's language) is written to `orchestrator.md` in the first documentation directory, or in the board when there is none, headed by where this panel keeps its board, documentation and configuration. The Docs tab shows it. It is rewritten each time the orchestrator is appointed. A file of that name that fleetdeck did not write is never replaced: the appointment stops and names it.
-2. The session is sent one line telling it to read that file. The page shows the line and the file before anything is sent. It is a line and not the working order itself because a long, multi-line message can be left in a session's input box as an unsent paste instead of being submitted; and the file stays on disk for the orchestrator to read again once its context has been compacted.
-3. The session is pinned to the orchestrator column (`orchestrator.session`), only after the line went in.
+Review and edit the transfer text before confirming. Open recent replies to add excerpts. For Claude Code, join lines in the editor before confirming so the terminal can submit the message in one turn. History stays in the previous session. Review a new summary if the source changes. After a failure reopen the transfer and refresh its status. If delivery is uncertain, check the target terminal before continuing manually. The panel never automatically resends uncertain deliveries.
 
-**A new session** is started with `claude --bg --name orchestrator` in the workspace, waited for until the daemon lists it (up to a minute), and sent the same line. Its first message is that line: it has no history of its own.
-
-**An existing session** is chosen from the running sessions, each shown with its directory, its state, how full its context is, and what it is busy with — the question it is waiting on, or its detail. Choosing one says, before its button, what appointing it means: the line goes onto the end of a conversation that has its own history and its own task, as if it had been typed there; nothing is erased or restarted; the working order takes up part of its context, and from then on it carries its task and the fleet together; a session that is working reads the line after its current step, and one waiting on a question should be answered first; and none of this can be taken back. A session that will not take the line within a few seconds — most often one with a question on its screen — is not pinned, and the page says so.
-
-The wizard can be run again from the orchestrator column's head (**wizard…**), which opens the same page at this step. There it marks the current orchestrator and says what happens to it when another is chosen: it leaves the column, and the line it was sent stays in its history. The column's dropdown, beside it, only moves the pin and sends nothing — so a session pinned through it has no working order on disk, and the column says so, naming the file, until an appointment writes one. It says the same about a working order that was deleted after an appointment wrote it: the file is looked for on every cycle, not once while the wizard runs, because a brief written and later removed is indistinguishable on disk from one that never existed. And it says so, in other words, when a file fleetdeck did not write stands where the working order belongs: the pinned session would read that file as its working order, and the wizard will not replace it, so the row asks for the file to be moved aside before the wizard is run. Whether the file is fleetdeck's is read from its first line on every cycle, the same line the wizard checks before it writes.
+Open external Codex threads from the sessions list. Search by name or folder and select a thread to read it. Load earlier messages one page at a time. See [limitations](limitations.md) for the scope of the local App Server.
 
 ## Running `fleetdeck init`
 
@@ -223,13 +217,13 @@ A card does not need the panel either: it is a markdown file with YAML frontmatt
 
 ## Linking a card to a session
 
-A card is connected to a running session through one frontmatter field: `session`. The orchestrator fills this field in when it starts a session for a card, and from that point the card's `session` value is the identifier the panel uses to find that session's live state on the daemon. With several fleets, the same field is what puts the session in the fleet whose board the card is on.
+The `session` key identifies the current session. Its format depends on `executor`. Changing an unassigned `new` card updates only `executor`. For `active`, `review` or `blocked`, open the card and choose transfer. Check the recipient, worktree, log and open comments. Complete the decisions, constraints and next step. Confirmation sends exactly the reviewed text. A `done` card keeps its history.
 
 ## Reviewing a session's branch
 
 A card with a session has a review button in its head, an icon whose tooltip says **review**. It opens the diff of the branch the session works on, beside the session itself, so you can read the code and talk to the agent at once. Leave a comment on any line of the diff; comments stay drafts until you press **send to the session**. Sending freezes the round at the branch's current commit and tells the session, in one line, where the comments are and where to answer. The agent answers each comment in the board's `reviews/T-NNN/replies.md`, and the answers appear under the comments. A round that did not reach the session can be sent again from the review.
 
-The diff is read in the working tree the card's `worktree` field names, which the agent writes when it enters one; without it, in the directory Claude Code's job record says the session works in. Only committed code is reviewed: uncommitted changes are listed, with a note, but take no comments. **card** and Escape go back to the card, and the code size has its own A−/A+. The comments live under the board's `reviews/` directory, kept out of git. [Local review](../engineering/local-review.md) has the details.
+The diff is read in the working tree the card's `worktree` field names, which the agent writes when it enters one; without it, in the matching Codex runtime directory or the directory recorded by Claude Code. Only committed code is reviewed: uncommitted changes are listed, with a note, but take no comments. **card** and Escape go back to the card, and the code size has its own A−/A+. The comments live under the board's `reviews/` directory, kept out of git. [Local review](../engineering/local-review.md) has the details.
 
 ## Why `session` is the only connecting field
 

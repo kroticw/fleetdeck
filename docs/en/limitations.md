@@ -49,3 +49,9 @@ The vendored xterm.js builds `<style>` elements at runtime and fills them with t
 A session frozen inside a tool call — `ssh` asking about a host key nobody will see, a network call with no timeout, an MCP call that never returns — cannot say so, and the daemon goes on describing it as working. Nothing outside the session tells a step that will never finish from a step that is merely slow: not the daemon's flags, not the process, not the transcript.
 
 What the panel can establish is how long the session has owed its next move and said nothing. Past sixteen minutes it stops repeating the daemon's "no question outstanding" and shows that it does not know whether anyone is waiting, naming the tool call only when the transcript shows one. Claude Code writes some calls to the transcript only once they return, so for those the panel can say that the session is not answering, but not what it is inside. It does not raise a banner of its own for this; the silence notification still does, after `notify.silence_after`.
+
+## External threads and transfers
+
+The panel lists CLI and Desktop threads visible to the local App Server for the selected `CODEX_HOME`. It does not query other profiles or remote sources. With Codex CLI 0.175.0 two clients could still modify the same thread after `thread/resume`. Browsing provides no input or stop controls. Connecting for writes is blocked until exclusive ownership can be guaranteed.
+
+The approved text is shared between Claude Code and Codex. Check it for secrets and omissions. Claude turns cannot be interrupted from the transfer form. A card with a session needs a verified Git worktree for transfer.

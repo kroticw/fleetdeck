@@ -1,6 +1,14 @@
 # Codex integration measurements
 
-Status: stage 0 in progress. These observations do not establish full Codex support. Product integration remains disabled until the design's control and terminal gates pass.
+Fleetdeck can launch managed Codex workers and orchestrators when enabled. The measurements below the current checks describe earlier CLI versions.
+
+## Managed sessions and external access
+
+On macOS with Codex CLI 0.175.0, `TestRuntimeLiveCleanStart` exercised a separate worker and lead through registration, TUI attachment, idle status, stop and same-thread resume. `TestControlLiveFleetTools` checked registration of dynamic tools and read-only discovery. Before the first user message, the server can report that turns are unavailable. Only that specific response is treated as an empty first page.
+
+Run `go test -count=1 -v ./scripts/codexprobe -run 'TestControlLive(SharedThread|BoardRoot|FleetTools)$'` with the disposable home, socket and working directory described in the probe tests. `TestControlLiveSharedThread` showed that both connections could rename the same thread after resume. No tested version provides the exclusive lease required for adoption. POST to the external connect route returns `409 ownership_unverified`. Desktop interoperability requires its threads to be visible through the configured server.
+
+`TestControlLiveBoardRoot` used the separate root reported by the API in `command/exec` with implicit temp grants excluded. The command wrote a disposable card and review reply. It failed under read-only access and without the grant. Terminal launch adds `--add-dir` under the same explicit opt-in. These checks use no inference. Native tool calls and permission answers are exercised with protocol fixtures. A live model, an actual Desktop client and a write initiated by a model still require end-to-end checks.
 
 ## Environment and scope
 

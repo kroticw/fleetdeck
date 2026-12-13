@@ -1,5 +1,13 @@
 # Orchestrator wizard: field notes
 
+## Current appointment contract
+
+The native wizard uses `internal/executor`. Write the brief, prepare an unassigned session, pin it to the selected fleet, then deliver the first line. New Codex orchestrators start in the board directory and register three App Server tools. The panel pulls calls through the authenticated runtime, checks the current lead and board, and invokes the fleet’s ordinary card operations. A revoked lead cannot dispatch. Calls are journaled by call ID before execution. Inspect the board before retrying an interrupted operation.
+
+Replacing a lead uses `/api/transfers/preview` and a separate confirmation. The journal beside the configuration retains assignment keys, phase and hashes. The preview and approved body stay out of it. A lost delivery acknowledgement requires reconciliation. Fresh Claude recipients are checked through the attach header before stopping the source.
+
+## Historical Claude Code measurements
+
 These are facts from building the orchestrator step of the first-run wizard (#118, 2026-09-11, Claude Code 2.1.263): the step that makes a session the fleet's orchestrator, a new one or one already running. Each fact says how it was established: **measured** (observed on a live system), **read** (in a binary, in code, or in another tool's source), or **decided** (a choice, with its reason). The code comments hold the details; this page holds what cost something to learn.
 
 Read this before changing `internal/orchestrator`, `cmd/fleetdeck/orchestrator.go`, the orchestrator step in `web/js/setup.js`, or anything that sends text into a session. Read section 1 and section 5 before writing any test or stand that could start a Claude Code session, even by accident.
