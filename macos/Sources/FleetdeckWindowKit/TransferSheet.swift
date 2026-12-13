@@ -23,6 +23,7 @@ struct TransferSheet: View {
     private var fromCodex: Bool { source.hasPrefix("codex:") || card?.executor == "codex" }
 
     @State private var stopped = false
+    @State private var directoryConfirmed = false
     @State private var importing = false
     @Environment(\.accent) private var accent
 
@@ -118,9 +119,17 @@ struct TransferSheet: View {
         if row.recovery != nil {
             VStack(alignment: .leading, spacing: 6) {
                 Text(t[row.history?.isEmpty == false ? "recovery_found" : "recovery_missing"])
-                if row.recovery == "unknown" {
+                if row.requiresShutdownConfirmation {
                     Text(t["recovery_unknown"]).foregroundStyle(Design.attn)
-                    Toggle(t["recovery_ack"], isOn: $stopped).toggleStyle(.checkbox).disabled(row.worktreeBlocked == true || busy)
+                    Toggle(t["recovery_ack"], isOn: $stopped).toggleStyle(.checkbox).disabled(busy)
+                }
+                if let path = row.directory {
+                    Toggle(isOn: $directoryConfirmed) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(t["recovery_directory"])
+                            Text(verbatim: path).font(Design.mono(12)).foregroundStyle(accent.strong)
+                        }
+                    }.toggleStyle(.checkbox).disabled(busy)
                 }
                 if row.worktreeBlocked == true { Text(t["recovery_checkout"]).foregroundStyle(Design.attn) }
             }
@@ -175,7 +184,7 @@ struct TransferSheet: View {
                 if row.worktreeBlocked == true { Button(t["transfer_reconcile"]) { Task { await run("wait") } } }
                 Button(t["transfer_confirm"]) { Task { await run("confirm") } }
                     .buttonStyle(CapsuleButtonStyle(height: Design.button, primary: true))
-                    .disabled(row.worktreeBlocked == true || (row.recovery == "unknown" && !stopped) ||
+                    .disabled(!row.canTransfer(stopped: stopped, directoryConfirmed: directoryConfirmed) ||
                         (!source.isEmpty && (draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || multiline || oversized)))
             } else if let state = result?.state, ["starting", "prepared", "stopping", "source_stopped", "binding", "unknown", "bound"].contains(state) {
                 if state == "unknown" || state == "bound" {
@@ -224,7 +233,7 @@ struct TransferSheet: View {
         guard !busy else { return }
         busy = true
         defer { busy = false }
-        let body = result?.action(action, text: draft, stopped: stopped) ?? [
+        let body = result?.action(action, text: draft, stopped: stopped, directoryConfirmed: directoryConfirmed) ?? [
             "kind": card == nil ? "orchestrator" : "card", "card": card?.path ?? "",
             "expectedSession": source, "executor": target, "targetSession": existing, "lang": snapshot.language ?? "en"
         ]
@@ -239,6 +248,7 @@ struct TransferSheet: View {
             needsStatus = false
             issue = action == "confirm" && row.state == "preview" ? t["transfer_changed"] : ""
             stopped = false
+            directoryConfirmed = false
             if row.revision != result?.revision || row.state != "preview" { draft = row.summary }
             result = row
         } catch {

@@ -7,12 +7,20 @@ public struct TransferView: Decodable, Sendable {
     public let history: [String]?
     public let recovery: String?
     public let worktreeBlocked: Bool?
+    public let directory: String?
 
-    public func action(_ name: String, text: String, stopped: Bool = false) -> [String: String] {
+    public var requiresShutdownConfirmation: Bool { recovery == "unknown" }
+
+    public func canTransfer(stopped: Bool, directoryConfirmed: Bool = false) -> Bool {
+        (directory == nil || directoryConfirmed) && worktreeBlocked != true && (!requiresShutdownConfirmation || stopped)
+    }
+
+    public func action(_ name: String, text: String, stopped: Bool = false, directoryConfirmed: Bool = false) -> [String: String] {
         var request = ["action": name, "revision": revision]
         if name == "confirm" {
             request["summary"] = text
-            if stopped && recovery == "unknown" { request["stoppedSession"] = source }
+            if directoryConfirmed { request["confirmedDirectory"] = directory }
+            if stopped && requiresShutdownConfirmation { request["stoppedSession"] = source }
         }
         return request
     }
@@ -23,6 +31,7 @@ public struct ExternalThread: Decodable, Identifiable, Sendable {
     public let id, name, cwd: String
     public let status: Status
     public let updatedAt: Int64
+    public let desktopProfile: Bool?
     public let managed: Bool?
     public let preview: String?
     public var title: String {

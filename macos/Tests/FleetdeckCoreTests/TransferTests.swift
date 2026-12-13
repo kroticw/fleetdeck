@@ -58,3 +58,20 @@ import Testing
     #expect(TranscriptExcerpt.read("not JSON", jsonLines: true).isEmpty)
     #expect(TranscriptExcerpt.read("notes", jsonLines: false) == "notes")
 }
+
+@Test func shutdownConfirmationIsIndependentOfWorktreeVerification() throws {
+    let v = try JSONDecoder().decode(TransferView.self, from: Data(#"{"operationId":"one","revision":"rev","state":"preview","source":"aaaa1234","recovery":"unknown","worktreeBlocked":true,"target":"","summary":"first","warning":"","canInterrupt":false}"#.utf8))
+    #expect(v.requiresShutdownConfirmation)
+    #expect(!v.canTransfer(stopped: true))
+    #expect(!v.canTransfer(stopped: false))
+    #expect(v.action("confirm", text: "review", stopped: true)["stoppedSession"] == "aaaa1234")
+}
+
+@Test func plainDirectoryRecoveryRequiresBothConfirmations() throws {
+    let v = try JSONDecoder().decode(TransferView.self, from: Data(#"{"operationId":"one","revision":"rev","state":"preview","source":"aaaa1234","recovery":"unknown","directory":"/home/.codex","target":"","summary":"first","warning":"","canInterrupt":false}"#.utf8))
+    #expect(!v.canTransfer(stopped: true))
+    #expect(!v.canTransfer(stopped: false, directoryConfirmed: true))
+    #expect(v.canTransfer(stopped: true, directoryConfirmed: true))
+    #expect(v.action("confirm", text: "ok", stopped: true, directoryConfirmed: true)["confirmedDirectory"] == "/home/.codex")
+    #expect(v.action("wait", text: "ok", stopped: true, directoryConfirmed: true)["confirmedDirectory"] == nil)
+}

@@ -105,8 +105,13 @@ struct ExternalSessions: View {
                 Text(verbatim: preview).lineLimit(2).foregroundStyle(Design.textMuted)
             }
             Text(verbatim: row.cwd).font(Design.mono(11)).lineLimit(1).truncationMode(.middle).foregroundStyle(Design.textMuted)
-            Text(Date(timeIntervalSince1970: Double(row.updatedAt)), format: .dateTime.day().month().hour().minute())
-                .foregroundStyle(active ? accent.strong : Design.textFaint)
+            HStack(spacing: 6) {
+                if row.desktopProfile == true {
+                    Label("Desktop / CLI", systemImage: "desktopcomputer").foregroundStyle(accent.strong)
+                }
+                Text(Date(timeIntervalSince1970: Double(row.updatedAt)), format: .dateTime.day().month().hour().minute())
+                    .foregroundStyle(active ? accent.strong : Design.textFaint)
+            }.font(Design.ui(11))
         }
         .font(Design.ui(12)).padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
