@@ -3,15 +3,18 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kroticw/fleetdeck/internal/transcript"
 	"github.com/kroticw/fleetdeck/internal/usage"
+	"github.com/kroticw/fleetdeck/internal/userenv"
 
 	"github.com/kroticw/fleetdeck/internal/codex"
 	"github.com/kroticw/fleetdeck/internal/codexruntime"
@@ -174,9 +177,9 @@ func liveRows(ctx context.Context, a executor.Adapter) []daemon.Session {
 func sessionRow(s executor.Session) listedSession {
 	row := daemon.Session{Short: string(s.Key), PID: s.PID, CWD: s.CWD, Name: s.Name}
 	if s.Lifecycle != state.LifecycleLive {
-		return listedSession{session: row, lifecycle: s.Lifecycle, lastState: s.Activity}
+		return listedSession{session: row, model: s.Model, lifecycle: s.Lifecycle, lastState: s.Activity}
 	}
-	listed := listedSession{session: row, lifecycle: state.LifecycleLive, limits: s.Limits}
+	listed := listedSession{session: row, model: s.Model, lifecycle: state.LifecycleLive, limits: s.Limits}
 	if c := s.Context; c != nil {
 		listed.context = &transcript.Usage{Tokens: int(c.Value.Tokens), Window: int(c.Value.Window)}
 	}
@@ -280,5 +283,62 @@ func resumeVia(r *executor.Registry) func(string) error {
 			return fmt.Errorf("%w: %w", server.ErrSessionNotResumable, err)
 		}
 		return err
+	}
+}
+
+func externalCodex(o runOpts, collector *Collector) func(context.Context, string, string) (any, error) {
+	var mu sync.RWMutex
+	var refs map[string]string
+	var source string
+	salt := rand.Text()
+	return func(ctx context.Context, ref, cursor string) (any, error) {
+		cfg := collector.Config()
+		if !codexAllowed(o, cfg) {
+			return nil, executor.ErrUnavailable
+		}
+		home, err := codexHome(cfg.Codex, userenv.Environ())
+		if err != nil {
+			return nil, err
+		}
+		socket := filepath.Join(home, "app-server-control", "app-server-control.sock")
+		managed := map[string]bool{}
+		dir := codexStateDir(o.configPath)
+		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+			store, err := codexruntime.OpenStore(dir)
+			if err != nil {
+				return nil, err
+			}
+			records, err := store.List()
+			_ = store.Close()
+			if err != nil {
+				return nil, err
+			}
+			for _, r := range records {
+				managed[r.ThreadID] = true
+			}
+		}
+		if ref != "" {
+			mu.RLock()
+			id, same := refs[ref], source == home
+			mu.RUnlock()
+			if id == "" || !same || managed[id] {
+				return nil, executor.ErrUnavailable
+			}
+			return codexruntime.ExternalHistory(ctx, socket, id, cursor)
+		}
+		list, err := codexruntime.Discover(ctx, socket, managed)
+		if err != nil {
+			return nil, err
+		}
+		next := make(map[string]string, len(list))
+		for i, th := range list {
+			key := fmt.Sprintf("%x", sha256.Sum256([]byte(salt+home+th.ID)))
+			next[key] = th.ID
+			list[i].ID = key
+		}
+		mu.Lock()
+		source, refs = home, next
+		mu.Unlock()
+		return list, nil
 	}
 }

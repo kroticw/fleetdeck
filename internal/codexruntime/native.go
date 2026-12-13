@@ -32,7 +32,8 @@ type nativeMessage struct {
 }
 
 type nativeRPCError struct {
-	Code int `json:"code"`
+	Code    int    `json:"code"`
+	Message string `json:"message"`
 }
 
 func (e *nativeRPCError) Error() string {
