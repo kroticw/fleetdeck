@@ -308,7 +308,12 @@ func (c *controller) open(kind, path, short, doc string) []effect {
 		c.sheetGen++
 		return []effect{openSheet{Short: short, URL: c.pageURL(c.fleet), Theme: c.themeChoice, Gen: c.sheetGen}}
 	case "orchestrator":
-		return append([]effect{focusSurface{Surface: "orchestrator"}}, c.to("orchestrator", map[string]any{"type": "focusTerminal"})...)
+		out := c.sheetGone()
+		if c.widths.OrchestratorFolded {
+			out = append(out, c.setPanel("orchestrator", false)...)
+		}
+		out = append(out, focusSurface{Surface: "orchestrator"})
+		return append(out, c.to("orchestrator", map[string]any{"type": "focusTerminal"})...)
 	}
 	return nil
 }
@@ -344,6 +349,11 @@ func (c *controller) switchFleet(name string) []effect {
 func (c *controller) panel(side string, folded bool) []effect {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.setPanel(side, folded)
+}
+
+// setPanel updates the layout while the caller holds c.mu.
+func (c *controller) setPanel(side string, folded bool) []effect {
 	switch side {
 	case "orchestrator":
 		c.widths.OrchestratorFolded = folded

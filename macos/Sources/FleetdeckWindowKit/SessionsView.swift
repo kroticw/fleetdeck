@@ -129,7 +129,7 @@ private struct Head: View {
                     .help(t["external_title"]).accessibilityLabel(t["external_title"])
                     .sheet(isPresented: $external) { ExternalSessions(endpoints: endpoints, t: t) }
             }
-            if live != nil {
+            if model.connected {
                 Button { model.openDomain("") } label: { Image(systemName: "folder.badge.plus").font(.system(size: 12)) }
                     .buttonStyle(RoundIconButtonStyle())
                     .help(t["domain_new_hint"])

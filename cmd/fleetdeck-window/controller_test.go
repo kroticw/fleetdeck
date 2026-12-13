@@ -760,3 +760,23 @@ func TestOpeningBoardFromDirectWizardURLLeavesSetup(t *testing.T) {
 		t.Fatalf("wizard returned to %v, want %v", got, want)
 	}
 }
+
+func TestWriteToOrchestratorRevealsTerminalBeforeFocusing(t *testing.T) {
+	for _, sheet := range []string{"card", "review", "doc"} {
+		for _, folded := range []bool{false, true} {
+			c := loadedFrame()
+			c.panel("orchestrator", folded)
+			c.open(sheet, "/board/card.md", "", "")
+			got := c.open("orchestrator", "", "", "")
+			want := []effect{closeSheet{}}
+			if folded {
+				open := loadedFrame()
+				want = append(want, open.panel("orchestrator", false)...)
+			}
+			want = append(want, focusSurface{Surface: "orchestrator"}, sendTo{Surface: "orchestrator", Message: map[string]any{"type": "focusTerminal"}})
+			if !reflect.DeepEqual(got, want) || c.paper != "" || c.widths.OrchestratorFolded {
+				t.Errorf("from %s, folded=%v: got %#v", sheet, folded, got)
+			}
+		}
+	}
+}

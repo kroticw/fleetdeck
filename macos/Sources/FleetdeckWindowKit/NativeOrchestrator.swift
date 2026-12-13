@@ -39,6 +39,7 @@ final class OrchestratorModel {
 
     @ObservationIgnored private var terminalFor: String?
     @ObservationIgnored private var terminalOpened = false
+    @ObservationIgnored private var focusOnPlacement = false
     @ObservationIgnored private let feed = SnapshotFeed()
     @ObservationIgnored private let caller: SurfaceCaller
     @ObservationIgnored private var fontWriter: TerminalFontWriter?
@@ -141,6 +142,7 @@ final class OrchestratorModel {
     }
 
     private func dropTerminal() {
+        focusOnPlacement = false
         guard let terminal else { return }
         // A focused terminal would be kept by the window as its first responder.
         if let window = terminal.window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: terminal) {
@@ -157,6 +159,10 @@ final class OrchestratorModel {
         guard view === terminal, !terminalOpened else { return }
         terminalOpened = true
         view.open()
+        if focusOnPlacement {
+            focusOnPlacement = false
+            view.window?.makeFirstResponder(view.terminal)
+        }
     }
 
     /// The terminal takes the keys; the panel does when it has none.
@@ -164,6 +170,8 @@ final class OrchestratorModel {
         if let terminal, let window = terminal.window {
             window.makeFirstResponder(terminal.terminal)
         } else {
+            // An unfolded terminal joins the window on the next layout pass.
+            focusOnPlacement = terminal != nil
             fallback.window?.makeFirstResponder(fallback)
         }
     }
@@ -423,6 +431,10 @@ private struct Screen: View {
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { model.terminalBox = $0 }
                     .onDisappear { model.terminalBox = nil }
             }
+        case .stopped(let short):
+            if let endpoints = model.endpoints {
+                ResumeOrchestrator(short: short, endpoints: endpoints, strings: t).id(short)
+            }
         case .empty(let reason):
             VStack(alignment: .leading, spacing: 8) {
                 Text(t["not_pinned"]).font(.headline)
@@ -440,6 +452,38 @@ private struct Screen: View {
         case .folded:
             Color.clear
         }
+    }
+}
+
+private struct ResumeOrchestrator: View {
+    let short: String
+    let endpoints: PanelEndpoints
+    let strings: Strings
+    @State private var busy = false
+    @State private var issue = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(strings["session_stopped"]).font(.headline)
+            Button(strings[busy ? "dock_resuming" : "dock_resume"]) {
+                busy = true
+                issue = ""
+                Task {
+                    do throws(Refusal) {
+                        try await PanelClient(endpoints: endpoints).resume(short: short)
+                        // The snapshot feed replaces this view with the terminal.
+                    } catch {
+                        issue = error.text
+                        busy = false
+                    }
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(busy)
+            if !issue.isEmpty { Text(issue).font(.callout).foregroundStyle(.secondary) }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
@@ -665,6 +709,7 @@ private final class NativeOrchestratorPanel {
         switch model.screen {
         case .connecting: screen = "connecting"
         case .terminal(let short): screen = "terminal:\(short)"
+        case .stopped(let short): screen = "stopped:\(short)"
         case .empty(let reason): screen = "empty:\(reason)"
         case .folded: screen = "folded"
         }

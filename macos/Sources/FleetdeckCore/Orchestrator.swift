@@ -10,6 +10,8 @@ public enum OrchestratorScreen: Equatable, Sendable {
     case connecting
     /// The pinned session's live terminal.
     case terminal(short: String)
+    /// An existing pin that can be resumed on request.
+    case stopped(short: String)
     /// No terminal to show, the Strings key of why, and the wizard to appoint one.
     case empty(reason: String)
     /// Folded to its strip: no terminal is held.
@@ -23,7 +25,8 @@ public enum OrchestratorScreen: Equatable, Sendable {
         guard let snap else { return .connecting }
         let short = snap.orchestratorSession ?? ""
         if short.isEmpty { return .empty(reason: "no_orchestrator_thread") }
-        guard snap.sessions.contains(where: { $0.short == short }) else { return .empty(reason: "session_not_listed") }
+        guard let pin = session(snap) else { return .empty(reason: "session_not_listed") }
+        if pin.isResumable { return .stopped(short: short) }
         return .terminal(short: short)
     }
 
