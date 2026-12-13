@@ -228,6 +228,7 @@ final class WizardModel {
 
     func previewed(_ preview: OrchestratorPreview) {
         self.preview = preview
+        if !preview.canStart { useCodex = preview.codex }
         reportLater()
     }
 
@@ -436,7 +437,7 @@ private struct OrchestratorStep: View {
         Section(title: t["wizard_new_title"]) {
             if model.preview?.codex == true {
                 Picker(t["new_card_executor"], selection: $model.useCodex) {
-                    Text("Claude Code").tag(false)
+                    Text("Claude Code").tag(false).disabled(model.preview?.canStart != true)
                     Text("Codex").tag(true)
                 }.pickerStyle(.segmented).disabled(model.busy)
             }

@@ -4,6 +4,8 @@
 
 The native wizard uses `internal/executor`. Write the brief, prepare an unassigned session, pin it to the selected fleet, then deliver the first line. New Codex orchestrators start in the board directory and register three App Server tools. The panel pulls calls through the authenticated runtime, checks the current lead and board, and invokes the fleet’s ordinary card operations. A revoked lead cannot dispatch. Calls are journaled by call ID before execution. Inspect the board before retrying an interrupted operation.
 
+The first appointment can add `orchestrator.session` to a board configuration that omits it. The panel checks the previous owner against the same bytes it edits. A failed pin leaves the new session without a message. After correcting the configuration, select that idle session in the wizard to avoid creating a second one. A Claude daemon error only affects Claude sessions. The wizard keeps eligible Codex sessions visible and selects Codex when it is the only executor that can start a session.
+
 Replacing a lead uses `/api/transfers/preview` and a separate confirmation. The journal beside the configuration retains assignment keys, phase and hashes. The preview and approved body stay out of it. A lost delivery acknowledgement requires reconciliation. Fresh Claude recipients are checked through the attach header before stopping the source.
 
 ## Historical Claude Code measurements

@@ -658,6 +658,8 @@ public struct Strings: Sendable {
         "wizard_existing_title": ("An existing session", "Существующая сессия"),
         "wizard_existing_text": ("Choose a session to read what appointing it means for the work it is doing.",
                                  "Выберите сессию — ниже будет сказано, что назначение значит для её работы."),
+        "claude_sessions_unavailable": ("Claude Code sessions are unavailable.", "Сессии Claude Code недоступны."),
+        "claude_down_no_codex_sessions": ("Claude Code sessions are unavailable. No matching Codex sessions.", "Сессии Claude Code недоступны. Подходящих сессий Codex нет."),
         "wizard_no_sessions": ("No sessions are running.", "Запущенных сессий нет."),
         "wizard_daemon_down": ("The sessions cannot be listed: {detail}", "Список сессий недоступен: {detail}"),
         "wizard_current": ("the orchestrator now", "сейчас оркестратор"),
