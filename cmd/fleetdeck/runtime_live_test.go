@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"testing"
 	"time"
 
@@ -47,7 +48,7 @@ func liveCleanStart(t *testing.T, role executor.Role) {
 		}
 	}
 	configPath := filepath.Join(dir, "config.yaml")
-	if err := os.WriteFile(configPath, []byte("board:\n  path: "+boardDir+"\nexecutors:\n  codex:\n    sandbox: workspace-write\n    approval_policy: on-request\n    board_write: true\n    enabled: true\n    home: "+home+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(configPath, []byte("board:\n  path: "+boardDir+"\nexecutors:\n  codex:\n    sandbox: workspace-write\n    effort: high\n    approval_policy: on-request\n    board_write: true\n    enabled: true\n    home: "+home+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -73,6 +74,17 @@ func liveCleanStart(t *testing.T, role executor.Role) {
 	if err != nil {
 		t.Fatalf("start %s: %v", key, err)
 	}
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = client.Call(ctx, "shutdown", nil, nil)
+	})
+	if client.Record.Effort != "high" {
+		t.Fatal("configured effort missing")
+	}
 	var status codexruntime.Status
 	if err := client.Call(ctx, "status", nil, &status); err != nil || status.ThreadID == "" || !status.Native || !status.Terminal {
 		t.Fatalf("status %+v %v", status, err)
@@ -83,19 +95,7 @@ func liveCleanStart(t *testing.T, role executor.Role) {
 			t.Fatal("lead channel unavailable", err)
 		}
 	}
-	stream, err := client.AttachTerminal(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var screen bytes.Buffer
-	for !bytes.Contains(screen.Bytes(), []byte("\x1b[?2026l")) {
-		ev, err := stream.Next(time.Now().Add(20 * time.Second))
-		if err != nil || ev.End != "" {
-			t.Fatalf("TUI produced no complete frame: %v %q (%d bytes)", err, ev.End, screen.Len())
-		}
-		screen.Write(ev.Data)
-	}
-	_ = stream.Close()
+	checkLiveTerminal(ctx, t, client)
 	// The API paths the panel relies on, on a thread with no turns yet.
 	var history codexruntime.History
 	if err := client.Call(ctx, "history", map[string]int{"limit": 5}, &history); err != nil || len(history.Entries) != 0 {
@@ -136,7 +136,42 @@ func liveCleanStart(t *testing.T, role executor.Role) {
 	if err != nil || resumed.Record.ThreadID != status.ThreadID {
 		t.Fatalf("resume changed thread or failed: %v", err)
 	}
+	client = resumed
+	checkLiveTerminal(ctx, t, resumed)
 	if err := resumed.Call(ctx, "stop", nil, nil); err != nil {
 		t.Fatalf("stop after resume: %v", err)
+	}
+}
+
+// A locked TUI can render a valid first frame even while API calls succeed.
+func checkLiveTerminal(ctx context.Context, t *testing.T, client codexruntime.Client) {
+	t.Helper()
+	// Collect the replay after asynchronous resume has had time to paint
+	// an ownership conflict over the initial placeholder.
+	time.Sleep(3 * time.Second)
+	stream, err := client.AttachTerminal(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stream.Close() }()
+	var screen bytes.Buffer
+	deadline := time.Now().Add(20 * time.Second)
+	strip := regexp.MustCompile("\x1b\\[[0-9;?<>:]*[a-zA-Z]")
+	for {
+		ev, err := stream.Next(deadline)
+		if err != nil || ev.End != "" {
+			t.Fatalf("no usable Codex terminal: %v %q (%d bytes)", err, ev.End, screen.Len())
+		}
+		screen.Write(ev.Data)
+		clean := strip.ReplaceAll(screen.Bytes(), nil)
+		if bytes.Contains(clean, []byte("another app")) {
+			t.Fatal("the TUI is locked by another writer")
+		}
+		if bytes.Contains(clean, []byte("Sign in")) {
+			t.Fatal("the disposable profile needs a configured provider to reach the prompt")
+		}
+		if bytes.Contains(clean, []byte("OpenAI Codex")) && bytes.Contains(clean, []byte("for shortcuts")) {
+			return
+		}
 	}
 }

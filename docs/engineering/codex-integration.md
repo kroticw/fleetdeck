@@ -4,6 +4,8 @@ Fleetdeck can launch managed Codex workers and orchestrators when enabled. The m
 
 ## Managed sessions and external access
 
+On macOS with Codex CLI 0.177.4, passing `--config model_reasoning_effort=...` to `codex resume` started an in-process server. The shared daemon already held the thread, so the terminal displayed “This conversation is open in another app” while API turns could still complete. Supply effort through `config.model_reasoning_effort` on `thread/start` and `thread/resume`, including after a reconnect. Keep the TUI on ordinary resume. The opt-in `TestRuntimeLiveCleanStart` checks the prompt after startup and resume with effort set to `high`. Use a disposable profile that reaches the prompt without interactive sign-in. This check sends no model turns.
+
 On macOS with Codex CLI 0.175.0, `TestRuntimeLiveCleanStart` exercised a separate worker and lead through registration, TUI attachment, idle status, stop and same-thread resume. `TestControlLiveFleetTools` checked registration of dynamic tools and read-only discovery. Before the first user message, the server can report that turns are unavailable. Only that specific response is treated as an empty first page.
 
 Run `go test -count=1 -v ./scripts/codexprobe -run 'TestControlLive(SharedThread|BoardRoot|FleetTools)$'` with the disposable home, socket and working directory described in the probe tests. `TestControlLiveSharedThread` showed that both connections could rename the same thread after resume. No tested version provides the exclusive lease required for adoption. POST to the external connect route returns `409 ownership_unverified`. Desktop interoperability requires its threads to be visible through the configured server.

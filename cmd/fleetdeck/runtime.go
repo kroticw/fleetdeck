@@ -131,8 +131,7 @@ func codexService(c config.CodexConfig, stateDir string, key executor.Key, envir
 		}
 	}
 	if c.Effort != "" {
-		// Effort is per turn in the app-server; on the thread it is the
-		// config every turn starts from.
+		// The shared server supplies this default to API and terminal turns.
 		thread["config"] = map[string]any{"model_reasoning_effort": c.Effort}
 	}
 	return codexruntime.ServiceSpec{

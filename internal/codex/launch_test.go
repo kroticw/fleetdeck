@@ -16,7 +16,7 @@ func TestLaunchUsesOrdinaryResumeAndExplicitPolicies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"/opt/wrapper with spaces", "codex", "--profile", "work", "--model", "model-id", "--sandbox", "read-only", "--ask-for-approval", "on-request", "--config", `model_reasoning_effort="high"`, "resume", launchThread}
+	want := []string{"/opt/wrapper with spaces", "codex", "--profile", "work", "--model", "model-id", "--sandbox", "read-only", "--ask-for-approval", "on-request", "resume", launchThread}
 	if !reflect.DeepEqual(l.Argv, want) {
 		t.Fatalf("argv=%q", l.Argv)
 	}
@@ -24,7 +24,7 @@ func TestLaunchUsesOrdinaryResumeAndExplicitPolicies(t *testing.T) {
 		t.Fatalf("env=%q", l.Env)
 	}
 	for _, arg := range l.Argv {
-		if arg == "--remote" || strings.Contains(arg, "dangerously-bypass") {
+		if arg == "--remote" || arg == "--config" || strings.Contains(arg, "dangerously-bypass") {
 			t.Fatalf("unexpected launch grant: %q", l.Argv)
 		}
 	}

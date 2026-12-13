@@ -4,7 +4,6 @@ package codex
 import (
 	"errors"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/kroticw/fleetdeck/internal/codexruntime"
@@ -40,11 +39,9 @@ func BuildLaunch(c config.CodexConfig, executable, threadID string, environ []st
 			argv = append(argv, pair[0], pair[1])
 		}
 	}
-	if c.Effort != "" {
-		// The TUI starts every turn, so it carries the effort; quoted, since
-		// Codex reads a --config value as TOML.
-		argv = append(argv, "--config", "model_reasoning_effort="+strconv.Quote(c.Effort))
-	}
+	// --config causes Codex 0.177.4 to use an in-process server which
+	// competes with the shared daemon for the thread's write lease.
+	// The runtime supplies reasoning effort on thread/start and thread/resume.
 	argv = append(argv, "resume", threadID)
 	env := codexruntime.TerminalEnvironment(environ)
 	if c.Home != "" {

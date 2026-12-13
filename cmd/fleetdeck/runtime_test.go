@@ -24,8 +24,7 @@ func TestCodexServiceUsesConfiguredHomeAndOrdinaryResume(t *testing.T) {
 	if spec.NativeSocket != filepath.Join(home, "app-server-control", "app-server-control.sock") {
 		t.Fatalf("native socket outside the configured home: %s", spec.NativeSocket)
 	}
-	// Effort is a per-turn setting in the app-server; a thread takes it as
-	// the config key every turn on it starts from.
+	// Effort belongs to the shared thread, not a separate TUI config layer.
 	if spec.Thread["model"] != "gpt-test" || spec.Thread["sandbox"] != "read-only" || spec.Thread["approvalPolicy"] != "on-request" ||
 		!reflect.DeepEqual(spec.Thread["config"], map[string]any{"model_reasoning_effort": "high"}) {
 		t.Fatalf("thread params: %v", spec.Thread)
@@ -34,7 +33,7 @@ func TestCodexServiceUsesConfiguredHomeAndOrdinaryResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if argv[0] != "/opt/codex-wrapper" || !slices.Equal(argv[len(argv)-2:], []string{"resume", runtimeTestThread}) || slices.Contains(argv, "--remote") {
+	if argv[0] != "/opt/codex-wrapper" || !slices.Equal(argv[len(argv)-2:], []string{"resume", runtimeTestThread}) || slices.Contains(argv, "--remote") || slices.Contains(argv, "--config") {
 		t.Fatalf("argv: %v", argv)
 	}
 	if !slices.Contains(env, "CODEX_HOME="+home) || slices.Contains(env, "CODEX_HOME=/real/home") {

@@ -159,6 +159,7 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 	}
 	record = state.snapshot()
 	link.thread = record.ThreadID
+	link.resume = resumeParams(record, spec.Thread)
 	if err := link.reconcile(ctx, native); err != nil {
 		return err
 	}
@@ -337,6 +338,18 @@ func settledLifecycle(native *nativeControl, thread string) string {
 	return "unknown"
 }
 
+// Only forward settings accepted on resume. Dynamic tools and serviceName
+// belong to thread creation. The config includes the currently allowed board.
+func resumeParams(record Record, settings map[string]any) map[string]any {
+	params := map[string]any{"threadId": record.ThreadID, "excludeTurns": true, "cwd": record.CWD}
+	for _, key := range []string{"model", "sandbox", "approvalPolicy", "config"} {
+		if value, ok := settings[key]; ok {
+			params[key] = value
+		}
+	}
+	return params
+}
+
 // registerThread creates and names a new thread, saving its ID before the
 // name or any TUI can use it, or rejoins the saved one. Ownership is taken
 // before resume so that its replayed requests are kept.
@@ -344,7 +357,7 @@ func registerThread(ctx context.Context, native *nativeControl, state *runtimeSt
 	record := state.snapshot()
 	if record.ThreadID != "" {
 		native.own(record.ThreadID)
-		return native.call(ctx, "thread/resume", map[string]any{"threadId": record.ThreadID, "excludeTurns": true}, nil)
+		return native.call(ctx, "thread/resume", resumeParams(record, extra), nil)
 	}
 	params := maps.Clone(extra)
 	if params == nil {

@@ -194,6 +194,7 @@ type nativeLink struct {
 	current *nativeControl
 	socket  string
 	thread  string
+	resume  map[string]any
 	obs     *observer
 }
 
@@ -263,7 +264,7 @@ func (l *nativeLink) connect(ctx context.Context) error {
 		return err
 	}
 	c.own(l.thread)
-	if err := c.call(ctx, "thread/resume", map[string]any{"threadId": l.thread, "excludeTurns": true}, nil); err != nil {
+	if err := c.call(ctx, "thread/resume", l.resume, nil); err != nil {
 		c.Close()
 		return err
 	}
