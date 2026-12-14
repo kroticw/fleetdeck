@@ -336,12 +336,15 @@ func substituteField(raw []byte, field, value string) ([]byte, error) {
 		return nil, fmt.Errorf("has no frontmatter block")
 	}
 	head := raw[:len(m[0])]
-	line := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(field) + `:.*$`)
-	loc := line.FindIndex(head)
+	// A quoted YAML key or whitespace before the colon still names the
+	// same field. Missing it here can insert a duplicate key.
+	key := regexp.QuoteMeta(field)
+	line := regexp.MustCompile(`(?m)^((?:` + key + `|"` + key + `"|'` + key + `')[ \t]*:).*`)
+	loc := line.FindSubmatchIndex(head)
 	if loc == nil {
 		return nil, fmt.Errorf("%w %s", ErrNoSuchField, field)
 	}
-	replacement := field + ": " + value
+	replacement := string(head[loc[2]:loc[3]]) + " " + value
 	out := make([]byte, 0, len(raw)+len(replacement))
 	out = append(out, head[:loc[0]]...)
 	out = append(out, replacement...)

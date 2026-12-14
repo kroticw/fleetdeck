@@ -37,3 +37,41 @@ func TestTransferOwnerKeepsReviewAndRejectsLateWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTransferOwnerHandlesQuotedAndSpacedKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "T-123.md")
+	raw := "---\nid: T-123\nstage: review\n\"executor\": claude\nsession : a1111111\n---\n# Work\n"
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	prev, err := ReadOwner(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := Owner{"codex", "codex:01a1a6d4-90a4-70f3-9130-a59ec873d0ba"}
+	if err := TransferOwner(path, prev, next); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadOwner(path)
+	if err != nil || got.Owner != next {
+		t.Fatalf("read transferred card: %+v %v", got.Owner, err)
+	}
+}
+
+func TestTransferOwnerRefusesUnwritableYAMLWithoutChangingCard(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "T-123.md")
+	raw := "---\n{id: T-123, stage: new, executor: claude}\n---\n# Work\n"
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	prev, err := ReadOwner(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := TransferOwner(path, prev, Owner{Executor: "codex"}); err == nil {
+		t.Error("accepted a transfer that would break the YAML mapping")
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != raw {
+		t.Fatalf("original card changed: %q %v", got, err)
+	}
+}

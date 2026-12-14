@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/kroticw/fleetdeck/internal/executor"
+	"gopkg.in/yaml.v3"
 )
 
 type Owner struct{ Executor, Session string }
@@ -85,6 +86,13 @@ func TransferOwner(path string, expected OwnerRevision, next Owner) error {
 		if err != nil {
 			return err
 		}
+	}
+	// The reader accepts more YAML forms than the line editor can patch.
+	// Refuse a broken or ineffective edit before replacing the original.
+	m := frontmatterRe.FindSubmatch(out)
+	var fm frontmatter
+	if m == nil || yaml.Unmarshal(m[1], &fm) != nil || fm.Executor != next.Executor || fm.Session != next.Session {
+		return errors.New("cannot update card owner safely: use one YAML field per line")
 	}
 	return atomicWrite(path, out, fi.Mode())
 }
