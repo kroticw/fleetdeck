@@ -306,6 +306,15 @@ func (d Deps) handlePatchCard(w http.ResponseWriter, r *http.Request) {
 	if body.Field == "repo" && d.refuseRepo(w, body.Value) {
 		return
 	}
+	if d.BeginEdit != nil {
+		ctx, end, e := d.BeginEdit(r.Context(), path)
+		if e != nil {
+			fail(w, http.StatusConflict, e.Error())
+			return
+		}
+		defer end()
+		r = r.WithContext(ctx)
+	}
 	before := cardBefore(path)
 	switch err := d.SetCardField(path, body.Field, body.Value, body.Expect); {
 	case err == nil:

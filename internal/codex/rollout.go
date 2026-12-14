@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kroticw/fleetdeck/internal/executor"
+	"github.com/kroticw/fleetdeck/internal/transcript"
 )
 
 // Rollout is what a thread's rollout file says about it: the context of its
@@ -149,4 +150,17 @@ func (l rolloutLimit) limit() executor.Limit {
 		out.ResetsAt = &at
 	}
 	return out
+}
+
+// RecoveryDialogue reads only the known thread's local rollout, never resuming it.
+func RecoveryDialogue(home, threadID string) []string {
+	if _, _, err := executor.ParseKey("codex:" + threadID); err != nil || home == "" {
+		return nil
+	}
+	path := rolloutPath(home, threadID)
+	if path == "" {
+		return nil
+	}
+	lines, _ := transcript.RecentDialogue(path, 8, 1400)
+	return lines
 }

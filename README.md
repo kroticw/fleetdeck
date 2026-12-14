@@ -2,7 +2,7 @@
 
 [Русская версия](README.ru.md)
 
-One window for a fleet of Claude Code background sessions: what each is doing, the board they share, and the notes around it.
+Manage Claude Code and Codex sessions, their shared Markdown board and project notes in one window.
 
 ![The fleetdeck panel: an orchestrator's terminal, the board, and the session list](docs/images/panel-en.png)
 
@@ -10,11 +10,11 @@ One window for a fleet of Claude Code background sessions: what each is doing, t
 
 Run more than two or three background sessions and you start losing them. One stops to ask something and nobody notices for an hour. Reading what another is doing means squinting at a terminal full of spinners.
 
-fleetdeck watches the sessions and a markdown kanban board together, on one local page. A card and its session are linked by one field, `session`. Nothing else passes between them. You can type into a session from the page, and keep its terminal open next to the board.
+Choose Claude Code or Codex for each new card and for the fleet orchestrator. To switch during a task, review the context that will go to the next session. Fleetdeck keeps the worktree and review in place. [Getting started](docs/en/getting-started.md) covers the workflow.
 
 One panel serves several fleets, switched the way an IDE switches projects.
 
-macOS only (the app needs macOS 26 or later), and it talks to the Claude Code daemon on your own machine — see [limitations](docs/en/limitations.md).
+The app requires macOS 26 or later. It uses local services. External Codex threads are available for reading when the configured App Server exposes them. See [limitations](docs/en/limitations.md).
 
 ## The app
 

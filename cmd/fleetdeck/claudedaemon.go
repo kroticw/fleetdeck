@@ -206,6 +206,10 @@ func (w *orchestratorWaker) wake(ctx context.Context, name string) error {
 	if alive {
 		return nil
 	}
+	current, e := fleet.Select(w.fleets(), name)
+	if e != nil || current.Orchestrator != f.Orchestrator {
+		return nil
+	}
 	if err := w.resume(f.Orchestrator); err != nil {
 		return fmt.Errorf("wake the orchestrator %s of fleet %s: %w", f.Orchestrator, f.Name, err)
 	}

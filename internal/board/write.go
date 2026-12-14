@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/kroticw/fleetdeck/internal/executor"
@@ -69,6 +70,8 @@ func (e *FieldError) Unwrap() error { return e.Err }
 // board's commit queue, and a slow machine committed the second's file under
 // the first's message.
 func SetFields(path string, writes []FieldWrite) error {
+	fieldMu.Lock()
+	defer fieldMu.Unlock()
 	values := make([]string, len(writes))
 	for i, w := range writes {
 		v, err := normalizeField(w.Field, w.Value)
@@ -333,12 +336,15 @@ func substituteField(raw []byte, field, value string) ([]byte, error) {
 		return nil, fmt.Errorf("has no frontmatter block")
 	}
 	head := raw[:len(m[0])]
-	line := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(field) + `:.*$`)
-	loc := line.FindIndex(head)
+	// A quoted YAML key or whitespace before the colon still names the
+	// same field. Missing it here can insert a duplicate key.
+	key := regexp.QuoteMeta(field)
+	line := regexp.MustCompile(`(?m)^((?:` + key + `|"` + key + `"|'` + key + `')[ \t]*:).*`)
+	loc := line.FindSubmatchIndex(head)
 	if loc == nil {
 		return nil, fmt.Errorf("%w %s", ErrNoSuchField, field)
 	}
-	replacement := field + ": " + value
+	replacement := string(head[loc[2]:loc[3]]) + " " + value
 	out := make([]byte, 0, len(raw)+len(replacement))
 	out = append(out, head[:loc[0]]...)
 	out = append(out, replacement...)
@@ -452,3 +458,6 @@ func atomicWrite(path string, data []byte, mode os.FileMode) error {
 	cleanup = false
 	return nil
 }
+
+// Field edits and ownership changes share the same compare-and-write boundary.
+var fieldMu sync.Mutex

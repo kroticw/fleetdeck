@@ -1,12 +1,19 @@
 package transcript
 
 import (
+	"bufio"
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
+
+	"github.com/kroticw/fleetdeck/internal/executor"
 )
 
 // ErrNoWords is a transcript holding nothing the session itself said. It is
@@ -28,16 +35,26 @@ var ErrNoWords = errors.New("the transcript holds nothing the session said")
 // It reads from the tail and stops at the first answer, so a transcript tens of
 // megabytes long costs one chunk of it.
 func LastWords(path string, limit int) (string, error) {
+	answers, err := RecentAnswers(path, 1, limit)
+	if err != nil {
+		return "", err
+	}
+	return answers[0], nil
+}
+
+// RecentAnswers returns up to count assistant text messages, newest first.
+// The transfer preview lets the operator select additional excerpts locally.
+func RecentAnswers(path string, count, limit int) ([]string, error) {
 	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", fmt.Errorf("%w: %s", ErrNoTranscript, path)
+		return nil, fmt.Errorf("%w: %s", ErrNoTranscript, path)
 	}
 	if err != nil {
-		return "", fmt.Errorf("open transcript: %w", err)
+		return nil, fmt.Errorf("open transcript: %w", err)
 	}
 	defer func() { _ = f.Close() }()
 
-	var said string
+	var answers []string
 	visit := func(line []byte) bool {
 		var r struct {
 			Type    string `json:"type"`
@@ -64,16 +81,16 @@ func LastWords(path string, limit int) (string, error) {
 		if len(parts) == 0 {
 			return false
 		}
-		said = strings.Join(parts, "\n")
-		return true
+		answers = append(answers, cut(strings.Join(parts, "\n"), limit))
+		return len(answers) >= count
 	}
 	if err := reverseLines(f, visit); err != nil {
-		return "", err
+		return nil, err
 	}
-	if said == "" {
-		return "", fmt.Errorf("%w: %s", ErrNoWords, path)
+	if len(answers) == 0 {
+		return nil, fmt.Errorf("%w: %s", ErrNoWords, path)
 	}
-	return cut(said, limit), nil
+	return answers, nil
 }
 
 // cut trims text to max runes, never splitting one, and says so when it did.
@@ -86,4 +103,117 @@ func cut(text string, limit int) string {
 		return text
 	}
 	return string(runes[:limit]) + "…"
+}
+
+// RecentDialogue returns visible messages in reading order for a recovery
+// draft. The local Claude transcript and Codex rollout use distinct envelopes.
+func RecentDialogue(path string, count, limit int) ([]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	var result []string
+	err = reverseLines(f, func(line []byte) bool {
+		role, text := dialogueMessage(line)
+		if role == "" {
+			return false
+		}
+		result = append(result, role+" · "+cut(text, limit))
+		return len(result) >= count
+	})
+	slices.Reverse(result)
+	return result, err
+}
+
+func dialogueMessage(line []byte) (string, string) {
+	type message struct {
+		Type, Role string
+		Content    json.RawMessage
+	}
+	var row struct {
+		Type             string
+		IsMeta           bool
+		Message, Payload message
+	}
+	if json.Unmarshal(line, &row) != nil || row.IsMeta {
+		return "", ""
+	}
+	msg, role := row.Message, row.Type
+	if role == "response_item" && row.Payload.Type == "message" {
+		msg, role = row.Payload, row.Payload.Role
+	}
+	if role != "assistant" && role != "user" {
+		return "", ""
+	}
+	var text string
+	if json.Unmarshal(msg.Content, &text) != nil {
+		var blocks []struct{ Type, Text string }
+		if json.Unmarshal(msg.Content, &blocks) != nil {
+			return "", ""
+		}
+		for _, b := range blocks {
+			if b.Type == "text" || b.Type == "input_text" || b.Type == "output_text" {
+				text += "\n" + b.Text
+			}
+		}
+	}
+	text = strings.TrimSpace(text)
+	if text == "" || strings.HasPrefix(text, "<environment_context>") || strings.HasPrefix(text, "# AGENTS.md") || strings.HasPrefix(text, "<system-reminder>") {
+		return "", ""
+	}
+	return role, text
+}
+
+// CodexPreview uses only the first visible user message near the start of
+// the conversation. File.ReadAt keeps it independent of the metadata decoder.
+func CodexPreview(f *os.File) string {
+	const limit = 512 << 10
+	scan := bufio.NewScanner(io.NewSectionReader(f, 0, limit))
+	scan.Buffer(nil, limit)
+	for scan.Scan() {
+		if !bytes.Contains(scan.Bytes(), []byte(`"response_item"`)) {
+			continue
+		}
+		if role, text := dialogueMessage(scan.Bytes()); role == "user" {
+			return cut(text, 240)
+		}
+	}
+	return ""
+}
+
+// CodexPage reads only visible text from the part of a rollout before end.
+// The byte cursor remains stable when Desktop appends to the conversation.
+func CodexPage(ctx context.Context, f *os.File, end int64) ([]executor.Entry, int64, error) {
+	var entries []executor.Entry
+	var next int64
+	pos := end
+	var last [1]byte
+	if _, err := f.ReadAt(last[:], end-1); err != nil {
+		return nil, 0, err
+	}
+	if last[0] != '\n' {
+		pos++
+	}
+	err := reverseLines(io.NewSectionReader(f, 0, end), func(line []byte) bool {
+		if ctx.Err() != nil {
+			return true
+		}
+		pos -= int64(len(line) + 1)
+		if !bytes.Contains(line, []byte(`"response_item"`)) {
+			return false
+		}
+		role, text := dialogueMessage(line)
+		if role == "" {
+			return false
+		}
+		if len(entries) == 25 {
+			next = pos + int64(len(line)+1)
+			return true
+		}
+		entries = append(entries, executor.Entry{Role: role, Text: cut(text, 16000)})
+		return false
+	})
+	slices.Reverse(entries)
+	return entries, next, errors.Join(err, ctx.Err())
 }

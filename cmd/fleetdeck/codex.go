@@ -3,15 +3,18 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kroticw/fleetdeck/internal/transcript"
 	"github.com/kroticw/fleetdeck/internal/usage"
+	"github.com/kroticw/fleetdeck/internal/userenv"
 
 	"github.com/kroticw/fleetdeck/internal/codex"
 	"github.com/kroticw/fleetdeck/internal/codexruntime"
@@ -174,9 +177,9 @@ func liveRows(ctx context.Context, a executor.Adapter) []daemon.Session {
 func sessionRow(s executor.Session) listedSession {
 	row := daemon.Session{Short: string(s.Key), PID: s.PID, CWD: s.CWD, Name: s.Name}
 	if s.Lifecycle != state.LifecycleLive {
-		return listedSession{session: row, lifecycle: s.Lifecycle, lastState: s.Activity}
+		return listedSession{session: row, model: s.Model, lifecycle: s.Lifecycle, lastState: s.Activity}
 	}
-	listed := listedSession{session: row, lifecycle: state.LifecycleLive, limits: s.Limits}
+	listed := listedSession{session: row, model: s.Model, lifecycle: state.LifecycleLive, limits: s.Limits}
 	if c := s.Context; c != nil {
 		listed.context = &transcript.Usage{Tokens: int(c.Value.Tokens), Window: int(c.Value.Window)}
 	}
@@ -194,7 +197,7 @@ func sessionRow(s executor.Session) listedSession {
 // accountLimits is the newest Codex account limits any live session
 // reported, as the panel's limit gauges read them. They are Codex's own and
 // never merged into Claude's; windows of other lengths are not shown.
-func accountLimits(rows []listedSession) *usage.Limits {
+func accountLimits(rows []listedSession) *state.CodexLimits {
 	var newest *executor.Metric[[]executor.Limit]
 	for _, r := range rows {
 		if r.limits != nil && (newest == nil || r.limits.ObservedAt.After(newest.ObservedAt)) {
@@ -204,8 +207,7 @@ func accountLimits(rows []listedSession) *usage.Limits {
 	if newest == nil {
 		return nil
 	}
-	out := &usage.Limits{FetchedAt: newest.ObservedAt}
-	var five, seven bool
+	out := &state.CodexLimits{FetchedAt: newest.ObservedAt}
 	for _, l := range newest.Value {
 		w := usage.Window{Utilization: l.UsedPercent}
 		if l.ResetsAt != nil {
@@ -213,14 +215,12 @@ func accountLimits(rows []listedSession) *usage.Limits {
 		}
 		switch l.Name {
 		case "5h":
-			out.FiveHour, five = w, true
+			out.FiveHour = &w
 		case "7d":
-			out.SevenDay, seven = w, true
+			out.SevenDay = &w
 		}
 	}
-	// shortcut: both windows or none, since a missing one would read as 0%;
-	// make the windows optional if Codex starts reporting only one.
-	if !five || !seven {
+	if out.FiveHour == nil && out.SevenDay == nil {
 		return nil
 	}
 	return out
@@ -280,5 +280,113 @@ func resumeVia(r *executor.Registry) func(string) error {
 			return fmt.Errorf("%w: %w", server.ErrSessionNotResumable, err)
 		}
 		return err
+	}
+}
+
+func externalCodex(o runOpts, collector *Collector, includeManaged bool) func(context.Context, string, string) (any, error) {
+	var mu sync.RWMutex
+	type threadRef struct {
+		profile, id string
+		local       bool
+	}
+	var refs map[string]threadRef
+	var source string
+	salt := rand.Text()
+	return func(ctx context.Context, ref, cursor string) (any, error) {
+		cfg := collector.Config()
+		if !codexAllowed(o, cfg) {
+			return nil, executor.ErrUnavailable
+		}
+		home, err := codexHome(cfg.Codex, userenv.Environ())
+		if err != nil {
+			return nil, err
+		}
+		socket := filepath.Join(home, "app-server-control", "app-server-control.sock")
+		managed := map[string]string{}
+		dir := codexStateDir(o.configPath)
+		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+			store, err := codexruntime.OpenStore(dir)
+			if err != nil {
+				return nil, err
+			}
+			records, err := store.List()
+			_ = store.Close()
+			if err != nil {
+				return nil, err
+			}
+			for _, r := range records {
+				managed[r.ThreadID] = r.Name
+			}
+		}
+		desktop := ""
+		if includeManaged {
+			desktop = os.Getenv("FLEETDECK_CODEX_HISTORY_HOME")
+			if !filepath.IsAbs(desktop) || filepath.Clean(desktop) == filepath.Clean(home) {
+				desktop = ""
+			}
+		}
+		if ref != "" {
+			mu.RLock()
+			th, same := refs[ref], source == home
+			mu.RUnlock()
+			if th.id == "" || !same {
+				return nil, executor.ErrUnavailable
+			}
+			if th.profile != home {
+				if desktop != th.profile {
+					return nil, executor.ErrUnavailable
+				}
+			} else if _, owned := managed[th.id]; !includeManaged && owned {
+				return nil, executor.ErrUnavailable
+			}
+			if th.local {
+				return codex.LocalHistory(ctx, th.profile, th.id, cursor)
+			}
+			return codexruntime.ExternalHistory(ctx, socket, th.id, cursor)
+		}
+		excluded := make(map[string]bool)
+		if !includeManaged {
+			for id := range managed {
+				excluded[id] = true
+			}
+		}
+		list, err := codexruntime.Discover(ctx, socket, excluded)
+		local := err != nil && includeManaged
+		if local {
+			list, err = codex.LocalThreads(ctx, home)
+		}
+		if err != nil && desktop == "" {
+			return nil, err
+		}
+		next := make(map[string]threadRef, len(list))
+		register := func(th *codexruntime.ExternalThread, profile string, fromDisk bool) {
+			key := fmt.Sprintf("%x", sha256.Sum256([]byte(salt+profile+"\x00"+th.ID)))
+			next[key] = threadRef{profile, th.ID, fromDisk}
+			th.ID = key
+		}
+		for i, th := range list {
+			if name, ok := managed[th.ID]; ok {
+				list[i].Managed = true
+				if th.Name == "" {
+					list[i].Name = name
+				}
+			}
+			register(&list[i], home, local)
+		}
+		if desktop != "" {
+			extra, readErr := codex.LocalThreads(ctx, desktop)
+			if readErr != nil && len(list) == 0 {
+				return nil, readErr
+			}
+			for _, th := range extra {
+				th.DesktopProfile = true
+				register(&th, desktop, true)
+				list = append(list, th)
+			}
+		}
+		mu.Lock()
+		source, refs = home, next
+		mu.Unlock()
+		return list, nil
 	}
 }

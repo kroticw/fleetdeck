@@ -52,10 +52,30 @@ func runtimeCommand(args []string) error {
 	if err != nil {
 		return err
 	}
+	cfg.Codex = resumeLaunch(record, cfg.Codex)
 	userenv.Start()
 	spec, err := codexService(cfg.Codex, *stateDir, executor.Key(*key), userenv.Environ())
 	if err != nil {
 		return err
+	}
+	if cfg.Codex.BoardWrite && cfg.Codex.Sandbox == "workspace-write" && record.Board != "" {
+		allowed := false
+		for _, f := range cfg.FleetList() {
+			if f.BoardPath == "" {
+				continue
+			}
+			path, e := filepath.EvalSymlinks(f.BoardPath)
+			if e == nil && path == record.Board {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return errors.New("board is no longer configured for this runtime")
+		}
+		if err := grantBoard(&spec, record.Board); err != nil {
+			return err
+		}
 	}
 	// Detached from any terminal; a hangup is not a reason to stop.
 	signal.Ignore(syscall.SIGHUP)
@@ -111,12 +131,12 @@ func codexService(c config.CodexConfig, stateDir string, key executor.Key, envir
 		}
 	}
 	if c.Effort != "" {
-		// Effort is per turn in the app-server; on the thread it is the
-		// config every turn starts from.
+		// The shared server supplies this default to API and terminal turns.
 		thread["config"] = map[string]any{"model_reasoning_effort": c.Effort}
 	}
 	return codexruntime.ServiceSpec{
-		StateDir: stateDir, Key: key, Cols: 120, Rows: 40, Thread: thread,
+		SaveLaunch: func(r *codexruntime.Record) { snapshotLaunch(r, c) },
+		StateDir:   stateDir, Key: key, Cols: 120, Rows: 40, Thread: thread,
 		NativeSocket: filepath.Join(home, "app-server-control", "app-server-control.sock"),
 		EnsureNative: func(ctx context.Context) error {
 			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -152,4 +172,60 @@ func envValue(environ []string, key string) string {
 		}
 	}
 	return ""
+}
+
+// grantBoard applies the same additional root to both clients. Never infer a
+// writable parent from a common prefix of the board and the repository.
+func grantBoard(spec *codexruntime.ServiceSpec, board string) error {
+	if spec.Thread["sandbox"] != "workspace-write" || !filepath.IsAbs(board) || filepath.Clean(board) == "/" {
+		return errors.New("board write requires a scoped workspace")
+	}
+	resolved, err := filepath.EvalSymlinks(board)
+	if err != nil {
+		return err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	if root, e := filepath.EvalSymlinks(home); e == nil {
+		home = root
+	}
+	if resolved != board || resolved == home || strings.HasPrefix(home, resolved+"/") {
+		return errors.New("board must be a canonical directory below the home or workspace")
+	}
+	info, err := os.Stat(resolved)
+	if err != nil || !info.IsDir() {
+		return errors.New("board directory unavailable")
+	}
+	conf, _ := spec.Thread["config"].(map[string]any)
+	if conf == nil {
+		conf = map[string]any{}
+		spec.Thread["config"] = conf
+	}
+	conf["sandbox_workspace_write"] = map[string]any{"writable_roots": []string{resolved}}
+	launch := spec.Launch
+	spec.Launch = func(id string) ([]string, []string, error) {
+		argv, env, err := launch(id)
+		if err != nil {
+			return nil, nil, err
+		}
+		return slices.Insert(argv, len(argv)-2, "--add-dir", resolved), env, nil
+	}
+	return nil
+}
+
+func snapshotLaunch(r *codexruntime.Record, c config.CodexConfig) {
+	r.SavedLaunch = true
+	r.Profile, r.Model, r.Effort = c.Profile, c.Model, c.Effort
+	r.Sandbox, r.ApprovalPolicy, r.BoardWrite = c.Sandbox, c.ApprovalPolicy, c.BoardWrite
+}
+
+func resumeLaunch(r codexruntime.Record, c config.CodexConfig) config.CodexConfig {
+	if r.SavedLaunch {
+		c.Profile, c.Model, c.Effort = r.Profile, r.Model, r.Effort
+		c.Sandbox, c.ApprovalPolicy = r.Sandbox, r.ApprovalPolicy
+		c.BoardWrite = r.BoardWrite && c.BoardWrite
+	}
+	return c
 }

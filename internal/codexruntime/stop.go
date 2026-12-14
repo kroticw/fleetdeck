@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/kroticw/fleetdeck/internal/executor"
 )
 
 const stopWait = 10 * time.Second
@@ -13,11 +15,29 @@ var ErrWorkSurvived = errors.New("codex work did not stop")
 // stopWork interrupts the thread's running turns and cleans its background
 // processes, then proves both are gone. Closing the TUI alone stops neither.
 func stopWork(ctx context.Context, native *nativeControl, thread string) error {
+	return settleWork(ctx, native, thread, true)
+}
+
+func interruptTurn(ctx context.Context, native *nativeControl, thread, expected string) error {
+	turns, err := activeTurns(ctx, native, thread)
+	if err != nil {
+		return err
+	}
+	if expected == "" || len(turns) != 1 || turns[0] != expected {
+		return executor.ErrConflict
+	}
+	return native.call(ctx, "turn/interrupt", map[string]string{"threadId": thread, "turnId": expected}, nil)
+}
+
+func settleWork(ctx context.Context, native *nativeControl, thread string, interrupt bool) error {
 	ctx, cancel := context.WithTimeout(ctx, stopWait)
 	defer cancel()
 	active, err := activeTurns(ctx, native, thread)
 	if err != nil {
 		return err
+	}
+	if !interrupt && len(active) > 0 {
+		return executor.ErrConflict
 	}
 	for _, turn := range active {
 		if err := native.call(ctx, "turn/interrupt", map[string]string{"threadId": thread, "turnId": turn}, nil); err != nil {

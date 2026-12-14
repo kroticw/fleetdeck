@@ -98,6 +98,10 @@ public struct OrchestratorPreview: Decodable, Equatable, Sendable {
     public var brief: String
     public var name: String
     public var workspace: String
+    public var codex = false
+    public var claudeModel: String?
+    public var codexModel: String?
+    public var board = ""
     public var canStart: Bool
 
     public init(message: String = "", path: String = "", brief: String = "", name: String = "", workspace: String = "",
@@ -110,7 +114,7 @@ public struct OrchestratorPreview: Decodable, Equatable, Sendable {
         self.canStart = canStart
     }
 
-    enum CodingKeys: String, CodingKey { case message, path, brief, name, workspace, canStart }
+    enum CodingKeys: String, CodingKey { case message, path, brief, name, workspace, canStart, codex, board, claudeModel, codexModel }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -119,6 +123,10 @@ public struct OrchestratorPreview: Decodable, Equatable, Sendable {
         brief = try c.decodeIfPresent(String.self, forKey: .brief) ?? ""
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
         workspace = try c.decodeIfPresent(String.self, forKey: .workspace) ?? ""
+        claudeModel = try c.decodeIfPresent(String.self, forKey: .claudeModel)
+        codexModel = try c.decodeIfPresent(String.self, forKey: .codexModel)
+        codex = try c.decodeIfPresent(Bool.self, forKey: .codex) ?? false
+        board = try c.decodeIfPresent(String.self, forKey: .board) ?? ""
         canStart = try c.decodeIfPresent(Bool.self, forKey: .canStart) ?? false
     }
 
@@ -131,11 +139,13 @@ public struct OrchestratorPreview: Decodable, Equatable, Sendable {
 /// Who is appointed: a new session, or a running one by its short id.
 public enum Appointment: Equatable, Sendable {
     case new
+    case codex
     case session(String)
 
     /// POST /api/orchestrator's body.
     public func body(lang: String) -> [String: Any] {
         switch self {
+        case .codex: ["new": true, "executor": "codex", "lang": lang]
         case .new: ["new": true, "lang": lang]
         case .session(let short): ["session": short, "lang": lang]
         }
@@ -182,7 +192,14 @@ public struct WizardSession: Equatable, Sendable {
 /// The sessions that may lead fleet, never one another fleet claims, nor one
 /// going away (setup.js drawSessions, fleet.js belongsTo).
 public func wizardCandidates(_ snap: Snapshot?, fleet: String) -> [Session] {
-    (snap?.sessions ?? []).filter { !$0.short.isEmpty && !$0.dying && ($0.fleets.isEmpty || $0.fleets.contains(fleet)) }
+    (snap?.sessions ?? []).filter { !$0.short.isEmpty && !$0.dying && ($0.cardPath ?? "").isEmpty && ($0.lifecycle ?? "live") == "live" && ($0.fleets.isEmpty || $0.fleets.contains(fleet)) }
+}
+
+public func canAppoint(_ session: Session, in snapshot: Snapshot) -> Bool {
+    !session.short.isEmpty && session.short != snapshot.orchestratorSession && !session.dying &&
+        (session.lifecycle ?? "live") == "live" && session.state == "idle" &&
+        (session.needs ?? "").isEmpty && (session.cardPath ?? "").isEmpty && session.fleets.isEmpty &&
+        (!session.short.hasPrefix("codex:") || snapshot.codexEnabled)
 }
 
 /// The list's rows.
@@ -190,17 +207,23 @@ public func wizardRows(_ snap: Snapshot?, fleet: String, _ t: Strings) -> [Wizar
     let current = snap?.orchestratorSession ?? ""
     return wizardCandidates(snap, fleet: fleet).map { s in
         let pct = contextPercent(s)
-        let meta = [s.cwd ?? "", s.state ?? "", pct.map { fill(t["wizard_context"], ["n": String($0)]) } ?? ""]
+        let meta = [s.short.hasPrefix("codex:") ? "Codex" : "", s.cwd ?? "", s.state ?? "", pct.map { fill(t["wizard_context"], ["n": String($0)]) } ?? ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")
         return WizardSession(short: s.short, name: s.title, current: !current.isEmpty && s.short == current, meta: meta,
                              doing: wizardDoing(s, t), waiting: !(s.needs ?? "").isEmpty)
     }
 }
 
-/// The line over the list: the daemon unreachable, or no sessions; "" with some.
+/// Only the Claude session list depends on the daemon.
 public func wizardListNote(_ snap: Snapshot?, fleet: String, _ t: Strings) -> String {
-    if let err = snap?.daemonError, !err.isEmpty { return fill(t["wizard_daemon_down"], ["detail": err]) }
-    return wizardCandidates(snap, fleet: fleet).isEmpty ? t["wizard_no_sessions"] : ""
+    let empty = wizardCandidates(snap, fleet: fleet).isEmpty
+    if let snap, let err = snap.daemonError, !err.isEmpty {
+        if snap.codexEnabled {
+            return t[empty ? "claude_down_no_codex_sessions" : "claude_sessions_unavailable"]
+        }
+        return fill(t["wizard_daemon_down"], ["detail": err])
+    }
+    return empty ? t["wizard_no_sessions"] : ""
 }
 
 /// What the person reads before appointing a running session.

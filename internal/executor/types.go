@@ -108,7 +108,16 @@ type Limit struct {
 	ResetsAt    *time.Time `json:"resetsAt,omitempty"`
 }
 
+type Role string
+
+const (
+	Worker       Role = "worker"
+	Orchestrator Role = "orchestrator"
+	Standalone   Role = "standalone"
+)
+
 type StartRequest struct {
+	Role        Role
 	OperationID string
 	Board       string
 	Card        string

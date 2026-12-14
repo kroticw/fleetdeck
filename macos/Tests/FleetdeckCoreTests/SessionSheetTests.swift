@@ -124,9 +124,11 @@ private func requests(_ json: String) -> [CodexRequest] { try! JSONDecoder().dec
     #expect(decided?["decision"] as? String == "accept" && decided?["answers"] == nil)
 }
 
-@Test func whatTheSheetCannotAnswerPointsToTheTerminal() {
+@Test func freeTextUsesTheSessionAndUnknownRequestsStayInTerminal() {
     let free = requests(#"[{"kind":"userInput","token":"k","questions":[{"id":"a","question":"why?","options":[]}]}]"#)[0]
-    #expect(free.shape(t) == .inTerminal(["Codex asks: why?", t["request_in_terminal"]]))
+    #expect(free.shape(t) == .choose(free.questions))
+    var choices = RequestChoices()
+    #expect(choices.choose("because", for: "a", in: free) == RequestAnswer(token: "k", answers: ["a": ["because"]]))
     let other = requests(#"[{"kind":"mcp","token":"k","method":"elicit"}]"#)[0]
     #expect(other.shape(t) == .inTerminal(["\(t["request_in_terminal"]): elicit"]))
 }

@@ -21,6 +21,7 @@ nonisolated(unsafe) private var liveOrchestrators: Int32 = 0
 @MainActor @Observable
 final class OrchestratorModel {
     let name: String
+    let pending = RequestModel()
     private(set) var endpoints: PanelEndpoints?
     private(set) var snapshot: Snapshot?
     private(set) var connected = false
@@ -38,6 +39,7 @@ final class OrchestratorModel {
 
     @ObservationIgnored private var terminalFor: String?
     @ObservationIgnored private var terminalOpened = false
+    @ObservationIgnored private var focusOnPlacement = false
     @ObservationIgnored private let feed = SnapshotFeed()
     @ObservationIgnored private let caller: SurfaceCaller
     @ObservationIgnored private var fontWriter: TerminalFontWriter?
@@ -92,6 +94,7 @@ final class OrchestratorModel {
     }
 
     func stop() {
+        pending.reset()
         feed.stop()
         repaint?.invalidate()
         repaint = nil
@@ -111,6 +114,10 @@ final class OrchestratorModel {
     /// Holds a terminal for the session the panel shows, and none when it shows
     /// none; reopened only when that session changes, as syncTerminal does.
     func sync() {
+        if let endpoints {
+            pending.bind(snapshot?.orchestratorSession ?? "", endpoints, strings)
+            pending.pollRequests(snapshot)
+        }
         var wanted: String?
         if case .terminal(let short) = screen { wanted = short }
         if wanted != terminalFor {
@@ -135,6 +142,7 @@ final class OrchestratorModel {
     }
 
     private func dropTerminal() {
+        focusOnPlacement = false
         guard let terminal else { return }
         // A focused terminal would be kept by the window as its first responder.
         if let window = terminal.window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: terminal) {
@@ -151,6 +159,10 @@ final class OrchestratorModel {
         guard view === terminal, !terminalOpened else { return }
         terminalOpened = true
         view.open()
+        if focusOnPlacement {
+            focusOnPlacement = false
+            view.window?.makeFirstResponder(view.terminal)
+        }
     }
 
     /// The terminal takes the keys; the panel does when it has none.
@@ -158,6 +170,8 @@ final class OrchestratorModel {
         if let terminal, let window = terminal.window {
             window.makeFirstResponder(terminal.terminal)
         } else {
+            // An unfolded terminal joins the window on the next layout pass.
+            focusOnPlacement = terminal != nil
             fallback.window?.makeFirstResponder(fallback)
         }
     }
@@ -322,6 +336,7 @@ private struct OrchestratorColumn: View {
 /// .o-head: the pinned session's mark, its name with the pencil that renames
 /// it over its model and folder, and the context it has used.
 private struct OrchestratorHead: View {
+    @State private var changing = false
     let model: OrchestratorModel
     @State private var draft = ""
     @FocusState private var focused: Bool
@@ -331,6 +346,11 @@ private struct OrchestratorHead: View {
         let t = model.strings
         let session = OrchestratorScreen.session(model.snapshot)
         HStack(spacing: 9) {
+            if let snap = model.snapshot, !(snap.orchestratorSession ?? "").isEmpty, let endpoints = model.endpoints {
+                Button { changing = true } label: { Image(systemName: "arrow.left.arrow.right") }
+                    .help(t["switch_lead"]).accessibilityLabel(t["switch_lead"])
+                    .sheet(isPresented: $changing) { TransferSheet(endpoints: endpoints, snapshot: snap, card: nil) }
+            }
             if let session { Avatar(mark: sessionMark(session)) }
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
@@ -407,8 +427,13 @@ private struct Screen: View {
             if let terminal = model.terminal {
                 TerminalHost(terminal: terminal) { model.placed($0) }
                     .id(ObjectIdentifier(terminal))
+                    .overlay(alignment: .bottom) { RequestsView(model: model.pending) }
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { model.terminalBox = $0 }
                     .onDisappear { model.terminalBox = nil }
+            }
+        case .stopped(let short):
+            if let endpoints = model.endpoints {
+                ResumeOrchestrator(short: short, endpoints: endpoints, strings: t).id(short)
             }
         case .empty(let reason):
             VStack(alignment: .leading, spacing: 8) {
@@ -427,6 +452,38 @@ private struct Screen: View {
         case .folded:
             Color.clear
         }
+    }
+}
+
+private struct ResumeOrchestrator: View {
+    let short: String
+    let endpoints: PanelEndpoints
+    let strings: Strings
+    @State private var busy = false
+    @State private var issue = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(strings["session_stopped"]).font(.headline)
+            Button(strings[busy ? "dock_resuming" : "dock_resume"]) {
+                busy = true
+                issue = ""
+                Task {
+                    do throws(Refusal) {
+                        try await PanelClient(endpoints: endpoints).resume(short: short)
+                        // The snapshot feed replaces this view with the terminal.
+                    } catch {
+                        issue = error.text
+                        busy = false
+                    }
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(busy)
+            if !issue.isEmpty { Text(issue).font(.callout).foregroundStyle(.secondary) }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
@@ -652,6 +709,7 @@ private final class NativeOrchestratorPanel {
         switch model.screen {
         case .connecting: screen = "connecting"
         case .terminal(let short): screen = "terminal:\(short)"
+        case .stopped(let short): screen = "stopped:\(short)"
         case .empty(let reason): screen = "empty:\(reason)"
         case .folded: screen = "folded"
         }

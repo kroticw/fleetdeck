@@ -298,20 +298,18 @@ func pickDirectory() func(ctx context.Context, prompt string) (string, error) {
 // given an empty string unpin, the session shown in the orchestrator
 // column, persisting the choice before the running collector reports it.
 //
-// The write goes through config.SetField first, which touches only the one
-// line naming orchestrator.session and leaves every comment and every other
-// byte of a hand-edited config alone. Falling back to a full config.Save
-// happens only when that file does not exist at all — there is nothing
-// hand-written to lose on a config nobody has created yet, and this is the
-// same fallback `fleetdeck init` itself uses to create one in the first
-// place. Any other failure (a config that exists but is missing the section
-// that would hold this key, an unparseable rewrite) is returned as it is,
-// never silently upgraded to a full rewrite that would destroy exactly the
-// comments SetField exists to protect.
+// A configured board may have no orchestrator section until the first
+// appointment. Check the current pin while inserting it. Without a board
+// only an existing field can be edited. Save is for a missing file only.
 func setOrchestratorSession(configPath string, collector *Collector, id string) error {
-	err := config.SetField(configPath, "orchestrator.session", id)
+	next := collector.Config()
+	var err error
+	if next.BoardPath != "" {
+		err = config.ReplaceLead(configPath, next.FleetList()[0].Name, next.OrchestratorSession, id)
+	} else {
+		err = config.SetField(configPath, "orchestrator.session", id)
+	}
 	if errors.Is(err, fs.ErrNotExist) {
-		next := collector.Config()
 		next.OrchestratorSession = id
 		err = config.Save(configPath, next)
 	}
@@ -496,7 +494,8 @@ type runOpts struct {
 	watch func(ctx context.Context, boardDir string, onChange func())
 	// live is the configuration as the settings page last left it; nil is
 	// the one the panel started with, which is all a test or a subcommand has.
-	live func() config.Config
+	live      func() config.Config
+	transfers *orchestrator.Transfers
 }
 
 // boardWatch is o.watch, or watchBoard when none was given.
@@ -655,7 +654,11 @@ func serve(parent context.Context, o runOpts) error {
 	p.liveNotify = func() config.NotifyConfig { return collector.Config().Notify }
 
 	live := &liveFleets{ctx: ctx, collector: collector, watch: o.boardWatch(), refresh: p.refresh}
+	o.transfers = orchestrator.NewTransfers(filepath.Join(filepath.Dir(o.configPath), "transfers"))
 	d := deps(p, dc, collector, cfg, o)
+	d.External = externalCodex(o, collector, false)
+	d.CodexLibrary = externalCodex(o, collector, true)
+	d.BeginEdit = beginCardEdit(o.transfers)
 
 	// A write answers once its file is written, its commit queued (T-161), and
 	// every socket hears of it at once rather than at its next tick. The queues
@@ -708,6 +711,7 @@ func serve(parent context.Context, o runOpts) error {
 	}
 
 	var wg sync.WaitGroup
+	wg.Go(func() { serveFleetTools(ctx, o, collector, d) })
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -1185,7 +1189,18 @@ func deps(p *panel, dc *daemon.Client, collector *Collector, cfg config.Config, 
 		// was drawn from a reading that may be hours old, and a working
 		// directory deleted since then is exactly the case this must not
 		// dispatch into. See resume.go.
-		ResumeSession: resumeVia(reg),
+		ResumeSession: func(key string) error {
+			if o.transfers != nil {
+				if !o.transfers.Gate.TryRLock() {
+					return executor.ErrConflict
+				}
+				defer o.transfers.Gate.RUnlock()
+				if o.transfers.Reserved(key) || o.transfers.Retired(key) {
+					return executor.ErrConflict
+				}
+			}
+			return resumeVia(reg)(key)
+		},
 		// Returned through a local, not directly: a nil *daemon.Attachment put straight
 		// into the interface would be a non-nil Terminal holding nothing.
 		Attach: func(actx context.Context, session string, cols, rows int) (server.Terminal, error) {

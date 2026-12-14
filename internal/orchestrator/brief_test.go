@@ -225,6 +225,7 @@ func TestPreviewIsWhatAnAppointmentWillDo(t *testing.T) {
 		}
 		brief, _ := Brief(lang, p)
 		want := Preview{
+			Board:     p.Board,
 			Path:      BriefPath(p),
 			Message:   Message(lang, BriefPath(p)),
 			Brief:     string(brief),

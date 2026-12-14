@@ -24,6 +24,8 @@ var ErrRuntimeEnded = errors.New("codex runtime ended before it became live")
 // StartSpec describes how a panel spawns a runtime. Command is the argv
 // prefix of the fleetdeck binary; "runtime --key K --state-dir D" follows.
 type StartSpec struct {
+	Role       executor.Role
+	Name       string
 	StateDir   string
 	Command    []string
 	ConfigPath string
@@ -44,7 +46,7 @@ func Start(ctx context.Context, spec StartSpec) (executor.Key, Client, error) {
 	}
 	client, err := launch(ctx, spec, key, func(*Record) (Record, error) {
 		return Record{
-			Version: ProtocolVersion, Key: key, CWD: canonical(spec.CWD), Board: canonical(spec.Board), Card: canonical(spec.Card),
+			Role: spec.Role, Name: spec.Name, Version: ProtocolVersion, Key: key, CWD: canonical(spec.CWD), Board: canonical(spec.Board), Card: canonical(spec.Card),
 			ConfigPath: spec.ConfigPath, CreatedAt: time.Now().UTC(),
 		}, nil
 	})
@@ -260,6 +262,9 @@ func acquireSettled(ctx context.Context, store *Store, key executor.Key) (*Owner
 // macOS). A path not there yet is resolved through its nearest existing
 // parent.
 func canonical(path string) string {
+	if path == "" {
+		return ""
+	}
 	rest := ""
 	for dir := filepath.Clean(path); ; dir = filepath.Dir(dir) {
 		if resolved, err := filepath.EvalSymlinks(dir); err == nil {

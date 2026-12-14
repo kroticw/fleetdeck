@@ -137,3 +137,42 @@ func TestUnknownRequestKindsWaitForAHumanButCannotBeAnswered(t *testing.T) {
 		t.Fatalf("answer to an unsupported request: %v", err)
 	}
 }
+
+func TestFleetToolIsBoundToOneLeadAndClaimedOnce(t *testing.T) {
+	answers := make(chan nativeMessage, 2)
+	c := requestNative(t, []map[string]any{{"id": 0, "method": "item/tool/call", "params": map[string]any{"threadId": nativeThread, "turnId": "turn", "callId": "unique", "tool": "fleet_status", "arguments": map[string]string{}}}}, answers)
+	r := runtimeRecord()
+	r.Role, r.Card, r.ThreadID = executor.Orchestrator, "", nativeThread
+	store := testStore(t)
+	owner, err := store.Acquire(r.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = owner.Close() }()
+	s := &runtimeState{record: r, owner: owner}
+	for range 100 {
+		if len(c.pending()) > 0 {
+			break
+		}
+		time.Sleep(time.Millisecond * 5)
+	}
+	call, err := claimFleet(c, s)
+	if err != nil || call.Tool != "fleet_status" || len(pendingRequests(c)) != 0 {
+		t.Fatal(call.Tool, err)
+	}
+	again, err := claimFleet(c, s)
+	if err != nil || again.Tool != "" {
+		t.Fatal("duplicate claim", err)
+	}
+	if err = replyFleet(t.Context(), c, FleetReply{Token: call.Token, Text: "ready", OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case msg := <-answers:
+		if string(msg.ID) != "0" {
+			t.Fatal("wrong request")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing tool response")
+	}
+}

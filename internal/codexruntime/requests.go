@@ -29,7 +29,9 @@ func pendingRequests(native *nativeControl) []PendingRequest {
 	messages := native.pending()
 	out := make([]PendingRequest, 0, len(messages))
 	for _, m := range messages {
-		out = append(out, requestView(m))
+		if _, ok := fleetRequest(m); !ok {
+			out = append(out, requestView(m))
+		}
 	}
 	return out
 }

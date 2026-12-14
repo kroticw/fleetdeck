@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kroticw/fleetdeck/internal/daemon"
+
 	"github.com/kroticw/fleetdeck/internal/config"
 	"github.com/kroticw/fleetdeck/internal/orchestrator"
 )
@@ -206,7 +208,7 @@ func (fd *fleetDaemon) serve(t *testing.T, existing, startedShort, started strin
 				case "ping":
 					resp = `{"ok":true,"op":"ping","version":"test","proto":1}`
 				case "list":
-					jobs := `{"short":"` + existing + `","state":"working","detail":"refactoring the parser"}`
+					jobs := `{"short":"` + existing + `","state":"idle"}`
 					if ran(started) {
 						// The started session's record echoes the last reply
 						// it took in detail, as the daemon's does (section 4).
@@ -305,6 +307,12 @@ func TestAPanelAppointsBothWaysThroughItsDaemonAndConfiguration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if code, _ := c.do(http.MethodPost, "/api/orchestrator", tc.body); code != http.StatusConflict {
+			t.Errorf("replacement without review: %d", code)
+		}
+		if code, body := c.do(http.MethodPatch, "/api/config", `{"orchestratorSession":""}`); code != http.StatusNoContent {
+			t.Fatalf("unpin %d %s", code, body)
+		}
 		if pinned.OrchestratorSession != tc.short {
 			t.Errorf("%s: orchestrator.session is %q", tc.body, pinned.OrchestratorSession)
 		}
@@ -374,5 +382,24 @@ func TestCheckStandClaude(t *testing.T) {
 				t.Fatalf("err = %v, want error: %v", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestLeadUsesConfiguredModelOnly(t *testing.T) {
+	bin, log := claudeThatRecordsArgs(t, "abcdef12")
+	cfg := config.Default()
+	cfg.Workers.Model = "sonnet"
+	cfg.BoardPath = t.TempDir()
+	a := appointer(runOpts{standSocket: "/stand", standClaude: bin}, cfg, &daemon.Client{}, nil)
+	preview, e := a.Preview("en")
+	if e != nil || preview.ClaudeModel != "sonnet" {
+		t.Fatal("preview omits global model", e)
+	}
+	if _, err := a.Start(t.Context(), t.TempDir(), "lead"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(log)
+	if err != nil || !strings.Contains(string(b), "--model\nsonnet") || strings.Contains(string(b), "--permission-mode") {
+		t.Fatalf("launch %q %v", b, err)
 	}
 }

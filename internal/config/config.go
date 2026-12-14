@@ -507,7 +507,10 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("read config %s: %w", path, err)
 	}
+	return decodeConfig(path, raw)
+}
 
+func decodeConfig(path string, raw []byte) (Config, error) {
 	f := configToFile(Default())
 	decoder := yaml.NewDecoder(bytes.NewReader(raw))
 	decoder.KnownFields(true)

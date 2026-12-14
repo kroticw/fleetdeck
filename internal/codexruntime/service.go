@@ -24,8 +24,9 @@ const maxSocketPath = 103
 
 // ServiceSpec is what one runtime process needs besides its saved record.
 type ServiceSpec struct {
-	StateDir string
-	Key      executor.Key
+	SaveLaunch func(*Record)
+	StateDir   string
+	Key        executor.Key
 	// NativeSocket is CODEX_HOME's app-server control entry.
 	NativeSocket string
 	// EnsureNative starts Codex's own local daemon when it is not running;
@@ -98,6 +99,9 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 	if err != nil {
 		return err
 	}
+	if record.ThreadID == "" && spec.SaveLaunch != nil {
+		spec.SaveLaunch(&record)
+	}
 	record.PID = os.Getpid()
 	record.ProcessStartedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	record.Nonce = rand.Text() + rand.Text()
@@ -155,6 +159,7 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 	}
 	record = state.snapshot()
 	link.thread = record.ThreadID
+	link.resume = resumeParams(record, spec.Thread)
 	if err := link.reconcile(ctx, native); err != nil {
 		return err
 	}
@@ -187,7 +192,7 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 			native, nerr := link.get()
 			pending := 0
 			if nerr == nil {
-				pending = len(native.pending())
+				pending = len(pendingRequests(native))
 			}
 			activity, needs, at := obs.view(pending)
 			// Without a connection nothing is observed, but the observer is
@@ -219,6 +224,14 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 			return nil, err
 		}
 		switch method {
+		case "fleet.claim":
+			return claimFleet(native, state)
+		case "fleet.reply":
+			var reply FleetReply
+			if json.Unmarshal(params, &reply) != nil {
+				return nil, ErrInvalidFrame
+			}
+			return struct{}{}, replyFleet(ctx, native, reply)
 		case "requests":
 			return pendingRequests(native), nil
 		case "requests.respond":
@@ -247,6 +260,14 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 			return readHistory(ctx, native, record.ThreadID, req.Cursor, req.Limit)
 		case "lastWords":
 			return lastWords(ctx, native, record.ThreadID)
+		case "transfer.turn":
+			return activeTurns(ctx, native, record.ThreadID)
+		case "transfer.interrupt":
+			var turn string
+			if json.Unmarshal(params, &turn) != nil {
+				return nil, ErrInvalidFrame
+			}
+			return struct{}{}, interruptTurn(ctx, native, record.ThreadID, turn)
 		case "interrupt":
 			active, err := activeTurns(ctx, native, record.ThreadID)
 			for _, turn := range active {
@@ -255,10 +276,10 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 				}
 			}
 			return struct{}{}, err
-		case "stop":
+		case "stop", "transfer.stop":
 			// Work is proven stopped before the TUI closes; on failure the
 			// session keeps running and the caller sees why.
-			if err := stopWork(ctx, native, record.ThreadID); err != nil {
+			if err := settleWork(ctx, native, record.ThreadID, method == "stop"); err != nil {
 				return nil, err
 			}
 			return struct{}{}, beginShutdown()
@@ -317,6 +338,18 @@ func settledLifecycle(native *nativeControl, thread string) string {
 	return "unknown"
 }
 
+// Only forward settings accepted on resume. Dynamic tools and serviceName
+// belong to thread creation. The config includes the currently allowed board.
+func resumeParams(record Record, settings map[string]any) map[string]any {
+	params := map[string]any{"threadId": record.ThreadID, "excludeTurns": true, "cwd": record.CWD}
+	for _, key := range []string{"model", "sandbox", "approvalPolicy", "config"} {
+		if value, ok := settings[key]; ok {
+			params[key] = value
+		}
+	}
+	return params
+}
+
 // registerThread creates and names a new thread, saving its ID before the
 // name or any TUI can use it, or rejoins the saved one. Ownership is taken
 // before resume so that its replayed requests are kept.
@@ -324,11 +357,14 @@ func registerThread(ctx context.Context, native *nativeControl, state *runtimeSt
 	record := state.snapshot()
 	if record.ThreadID != "" {
 		native.own(record.ThreadID)
-		return native.call(ctx, "thread/resume", map[string]any{"threadId": record.ThreadID, "excludeTurns": true}, nil)
+		return native.call(ctx, "thread/resume", resumeParams(record, extra), nil)
 	}
 	params := maps.Clone(extra)
 	if params == nil {
 		params = map[string]any{}
+	}
+	if record.Role == executor.Orchestrator {
+		params["dynamicTools"] = FleetTools()
 	}
 	params["cwd"] = record.CWD
 	params["serviceName"] = "fleetdeck"
@@ -350,6 +386,9 @@ func registerThread(ctx context.Context, native *nativeControl, state *runtimeSt
 	native.own(record.ThreadID)
 	// A name persists the still-empty rollout so ordinary resume can open it
 	// without a model turn.
-	name := strings.TrimSuffix(filepath.Base(record.Card), ".md")
+	name := record.Name
+	if record.Card != "" {
+		name = strings.TrimSuffix(filepath.Base(record.Card), ".md")
+	}
 	return native.call(ctx, "thread/name/set", map[string]string{"threadId": record.ThreadID, "name": name}, nil)
 }

@@ -264,3 +264,31 @@ func TestStoreListsValidRecordsOnly(t *testing.T) {
 		t.Fatalf("records %+v %v", records, err)
 	}
 }
+
+func TestOrchestratorDoesNotRequireDummyCard(t *testing.T) {
+	r := runtimeRecord()
+	r.Card = ""
+	raw, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err = json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	fields["role"] = "orchestrator"
+	raw, err = json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(raw, &r); err != nil {
+		t.Fatal(err)
+	}
+	if err = validRecord(r, r.Key); err != nil {
+		t.Fatal(err)
+	}
+	r.Board = ""
+	if validRecord(r, r.Key) == nil {
+		t.Fatal("missing fleet board accepted")
+	}
+}

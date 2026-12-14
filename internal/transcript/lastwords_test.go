@@ -96,3 +96,26 @@ func TestLastWordsSkipThinkingWithNoTextBesideIt(t *testing.T) {
 		t.Fatalf("thinking is not speech, got %q", words)
 	}
 }
+
+func TestRecentAnswersExcludeToolAndUserContent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	writeLines(t, path, assistantText("2026-09-24T10:00:00Z", "first"), userPrompt("2026-09-24T10:01:00Z", "unshared"), `{"type":"assistant","message":{"content":[{"type":"thinking","text":"private"}]}}`, assistantText("2026-09-24T10:02:00Z", "last"))
+	answers, err := RecentAnswers(path, 2, 100)
+	if err != nil || strings.Join(answers, " ") != "last first" {
+		t.Fatal(answers, err)
+	}
+}
+
+func TestRecoveryDialogueUsesOnlyConversationInOrder(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.jsonl")
+	writeLines(t, path,
+		userPrompt("2026-01-01", "task"), assistantText("2026-01-02", "done"),
+		`{"type":"user","isMeta":true,"message":{"content":"hidden"}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","content":"hidden"}]}}`,
+		`{"type":"response_item","payload":{"role":"developer","type":"message","content":[{"type":"input_text","text":"hidden"}]}}`,
+		`{"type":"response_item","payload":{"role":"assistant","type":"message","content":[{"type":"output_text","text":"verified"}]}}`)
+	got, err := RecentDialogue(path, 5, 200)
+	if err != nil || strings.Join(got, "|") != "user · task|assistant · done|assistant · verified" {
+		t.Fatal(got, err)
+	}
+}

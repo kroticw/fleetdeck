@@ -13,6 +13,7 @@ import (
 // CodexConfig is independent of Agent and Workers, which configure Claude.
 // Empty model/profile/policies preserve Codex's own configuration defaults.
 type CodexConfig struct {
+	BoardWrite     bool     `yaml:"board_write,omitempty"`
 	Enabled        bool     `yaml:"enabled,omitempty"`
 	Command        []string `yaml:"command,omitempty"`
 	Home           string   `yaml:"home,omitempty"`

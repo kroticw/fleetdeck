@@ -46,7 +46,7 @@ private struct SessionList: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if let snap = model.snapshot, model.connected {
-                    if snap.daemonError != nil {
+                    if snap.daemonError != nil && !snap.codexEnabled && snap.sessions.isEmpty {
                         Head(model: model, live: nil)
                         Empty(text: t["daemon_down"], error: true)
                     } else {
@@ -76,14 +76,18 @@ private struct ListContent: View {
         let running = sessions.filter(\.isLive)
         let gone = (sessions + split.unclaimed).filter { !$0.isLive }
         let starts = startingRows(snap, now: Date())
-        let empty = running.isEmpty && gone.isEmpty && starts.isEmpty
+        let empty = running.isEmpty && gone.isEmpty && starts.isEmpty && split.unclaimed.isEmpty && split.others.isEmpty
         let nothing = sessions.isEmpty && split.unclaimed.isEmpty && split.others.isEmpty
 
         Head(model: model, live: nothing ? nil : running.count + split.unclaimed.filter(\.isLive).count)
         if !model.labelError.isEmpty {
             Text(model.labelError).font(Design.ui(Design.fsXs)).foregroundStyle(Design.danger).padding(.horizontal, Design.gap)
         }
-        if empty {
+        if snap.codexEnabled && snap.daemonError != nil {
+            Text(t[empty && pinned.isEmpty ? "claude_down_no_codex_sessions" : "claude_sessions_unavailable"])
+                .font(Design.ui(Design.fsXs)).foregroundStyle(Design.attn).padding(.horizontal, Design.gap)
+        }
+        if empty && !(snap.codexEnabled && snap.daemonError != nil && pinned.isEmpty) {
             Empty(text: split.own.isEmpty ? t["no_sessions"] : t["only_orchestrator"], error: false)
         }
         ForEach(starts, id: \.card) { StartingRowView(row: $0, strings: t) }
@@ -105,6 +109,7 @@ private struct ListContent: View {
 
 /// .slist-head: the title, how many are live, and the round controls.
 private struct Head: View {
+    @State private var external = false
     let model: SessionsModel
     /// How many are live; nil before the panel knows, or with nothing to count.
     let live: Int?
@@ -118,7 +123,13 @@ private struct Head: View {
                     .padding(.leading, 6)
             }
             Spacer(minLength: Design.gapSm)
-            if live != nil {
+            if model.snapshot?.codexEnabled == true, let endpoints = model.endpoints {
+                Button { external = true } label: { Image(systemName: "text.bubble") }
+                    .buttonStyle(RoundIconButtonStyle())
+                    .help(t["external_title"]).accessibilityLabel(t["external_title"])
+                    .sheet(isPresented: $external) { ExternalSessions(endpoints: endpoints, t: t) }
+            }
+            if model.connected {
                 Button { model.openDomain("") } label: { Image(systemName: "folder.badge.plus").font(.system(size: 12)) }
                     .buttonStyle(RoundIconButtonStyle())
                     .help(t["domain_new_hint"])
@@ -757,7 +768,7 @@ private struct FoldedStrip: View {
     /// The live sessions in the open list's order, one list per group; nil
     /// while the panel does not know.
     private func liveGroups() -> [[Session]]? {
-        guard let snap = model.snapshot, model.connected, snap.daemonError == nil else { return nil }
+        guard let snap = model.snapshot, model.connected, snap.daemonError == nil || snap.codexEnabled else { return nil }
         let pinned = snap.orchestratorSession ?? ""
         let split = FleetSplit(snap)
         let listed = (split.own + split.unclaimed).filter { $0.isLive && (pinned.isEmpty || $0.short != pinned) }

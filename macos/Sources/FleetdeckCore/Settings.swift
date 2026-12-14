@@ -46,7 +46,7 @@ public enum SettingKind: Sendable {
 public let settingKinds: [String: SettingKind] = [
     "workers.model": .string, "workers.effort": .string, "workers.permission_mode": .string, "workers.sandbox": .bool,
     "default_executor": .string,
-    "executors.codex.enabled": .bool, "executors.codex.model": .string, "executors.codex.effort": .string,
+    "executors.codex.board_write": .bool, "executors.codex.enabled": .bool, "executors.codex.model": .string, "executors.codex.effort": .string,
     "executors.codex.sandbox": .string, "executors.codex.approval_policy": .string, "executors.codex.home": .string,
     "executors.codex.profile": .string,
     "notify.enabled.waiting": .bool, "notify.enabled.failed": .bool, "notify.enabled.silent": .bool,

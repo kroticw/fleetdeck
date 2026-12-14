@@ -119,7 +119,7 @@ private func summarised(_ base: ProviderLimits) -> ProviderLimits {
 }
 
 /// Each model's limits, summarised by its worst window: Claude always, Codex
-/// once it has reported, then every other provider the snapshot lists.
+/// when enabled or reporting, then every other provider the snapshot lists.
 public func providerLimits(_ snap: Snapshot, now: Date, _ t: Strings) -> [ProviderLimits] {
     let sourceOf = { (name: String) in snap.limitsLabels[name.lowercased()] ?? "" }
     func account(_ name: String, _ limits: Limits?, stale: Bool) -> ProviderLimits {
@@ -133,7 +133,9 @@ public func providerLimits(_ snap: Snapshot, now: Date, _ t: Strings) -> [Provid
     let old = { (limits: Limits?) in (age(limits?.fetchedAt, now) ?? 0) > limitsAgeWorthShowing }
     let claudeStale = snap.limits != nil && (!(snap.usageError ?? "").isEmpty || old(snap.limits))
     var list = [account("Claude", snap.limits, stale: claudeStale)]
-    if let codex = snap.codexLimits { list.append(account("Codex", codex, stale: old(codex))) }
+    if snap.codexEnabled || snap.codexLimits != nil {
+        list.append(account("Codex", snap.codexLimits, stale: old(snap.codexLimits)))
+    }
     for p in snap.providers {
         let stale = (age(p.fetchedAt, now) ?? 0) > limitsAgeWorthShowing
         let name = p.name ?? ""
@@ -183,7 +185,7 @@ private func money(_ amount: Double?, _ currency: String?) -> String {
 
 private func kindLabel(_ p: ProviderLimits, _ t: Strings) -> String {
     if p.kind == "balance" { return t["limits_kind_balance"] }
-    let ids = Set(p.windows.map(\.id))
+    let ids = Set(p.windows.filter { $0.pct != nil }.map(\.id))
     if ids.contains("5h") && ids.contains("7d") { return t["limits_kind_both"] }
     if ids.contains("7d") { return t["limits_kind_week"] }
     if ids.contains("5h") { return t["limits_kind_5h"] }

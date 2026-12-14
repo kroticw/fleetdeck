@@ -24,7 +24,12 @@ func (d Deps) handleSessionCards(w http.ResponseWriter, r *http.Request) {
 		unavailable(w, "a board")
 		return
 	}
-	cards, err := board.SessionCards(d.BoardDir, r.PathValue("id"))
+	key := r.PathValue("id")
+	var previous []string
+	if d.Previous != nil {
+		previous = d.Previous(key)
+	}
+	cards, err := board.SessionCards(d.BoardDir, key, previous...)
 	switch {
 	case errors.Is(err, board.ErrNoCardsDir):
 		fail(w, http.StatusServiceUnavailable, err.Error())

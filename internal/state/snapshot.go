@@ -312,7 +312,7 @@ type Snapshot struct {
 	// the one a new card gets unless another is chosen.
 	// CodexLimits are the Codex account's windows, kept apart from Limits,
 	// which are Claude's: two providers' limits are never one gauge.
-	CodexLimits *usage.Limits `json:"codexLimits,omitempty"`
+	CodexLimits *CodexLimits `json:"codexLimits,omitempty"`
 
 	CodexEnabled    bool   `json:"codexEnabled,omitempty"`
 	DefaultExecutor string `json:"defaultExecutor,omitempty"`
@@ -461,4 +461,11 @@ func cardsWhere(sessions []SessionView, cards []board.Card, want func(v SessionV
 		}
 	}
 	return out
+}
+
+// CodexLimits keeps missing windows distinct from measured zero usage.
+type CodexLimits struct {
+	FiveHour  *usage.Window `json:"fiveHour,omitempty"`
+	SevenDay  *usage.Window `json:"sevenDay,omitempty"`
+	FetchedAt time.Time     `json:"fetchedAt"`
 }

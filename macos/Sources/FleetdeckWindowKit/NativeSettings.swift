@@ -397,6 +397,10 @@ private struct CodexCard: View {
                 Small(text: t[approval?.hintKey ?? "set_appr_codex_hint"])
             }
             HStack(alignment: .top, spacing: 10) {
+                if page.string("executors.codex.sandbox") == "workspace-write" {
+                    let allowed = page.bool("executors.codex.board_write")
+                    Switch(on: allowed, label: t["set_board_write"]) { model.write("executors.codex.board_write", .bool(!allowed)) }
+                }
                 Field(label: "CODEX_HOME") { TextInput(model: model, key: "executors.codex.home", placeholder: "~/.codex") }
                 Field(label: t["set_profile"]) { TextInput(model: model, key: "executors.codex.profile", placeholder: t["set_profile_none"]) }
             }

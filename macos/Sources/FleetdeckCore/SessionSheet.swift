@@ -218,12 +218,8 @@ public struct CodexRequest: Decodable, Equatable, Sendable {
                 .compactMap { key, value in value.flatMap { $0.isEmpty ? nil : "\(t[key]): \($0)" } }
             return .approval(title: t[kind == "command" ? "request_command" : "request_file_change"],
                              command: command.flatMap { $0.isEmpty ? nil : $0 }, details: details)
-        case "userInput" where questions.allSatisfy({ !$0.options.isEmpty }):
+        case "userInput" where !questions.isEmpty:
             return .choose(questions)
-        case "userInput":
-            // Free text the sheet does not take: answered where Codex asked it.
-            let asked = questions.map { "\($0.header.flatMap { $0.isEmpty ? nil : $0 } ?? t["request_question"]): \($0.question ?? "")" }
-            return .inTerminal(asked + [t["request_in_terminal"]])
         default:
             return .inTerminal(["\(t["request_in_terminal"]): \(method ?? "")"])
         }

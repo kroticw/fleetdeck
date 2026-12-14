@@ -665,6 +665,9 @@ func (c *Collector) Collect(ctx context.Context) state.Snapshot {
 	for i := range snap.Sessions {
 		snap.Sessions[i].Lifecycle = entries[i].lifecycle
 		snap.Sessions[i].LastState = entries[i].lastState
+		if model := entries[i].model; model != nil {
+			snap.Sessions[i].Model = model.Value
+		}
 		if entries[i].context != nil {
 			snap.Sessions[i].Context = entries[i].context
 		}
@@ -736,6 +739,7 @@ func (c *Collector) Collect(ctx context.Context) state.Snapshot {
 // show it, which of the three states it is in, and — for one that is no
 // longer running — the state it last recorded.
 type listedSession struct {
+	model     *executor.Metric[string]
 	session   daemon.Session
 	lifecycle string
 	lastState string

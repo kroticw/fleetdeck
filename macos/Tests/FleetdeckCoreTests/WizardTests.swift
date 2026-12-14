@@ -158,3 +158,25 @@ extension PanelAPITests {
         await #expect(throws: Refusal("an appointment is under way", status: 409)) { try await client.appoint(.new, lang: "en") }
     }
 }
+
+@Test func codexWizardRoutesNewSession() {
+    #expect(Appointment.codex.body(lang: "en")["executor"] as? String == "codex")
+}
+
+@Test func transferOffersOnlyFreeIdleCandidates() throws {
+    let snap = try wizardSnap(#"{"sessions":[{"short":"a","state":"working"},{"short":"b","state":"idle","needs":"Approve?"},{"short":"c","state":"idle"},{"short":"d","state":"idle","cardPath":"/task"}]}"#)
+    #expect(snap.sessions.filter { canAppoint($0, in: snap) }.map(\.short) == ["c"])
+}
+
+@Test func claudeOutageLeavesCodexChoicesUsable() throws {
+    let snap = try wizardSnap(#"{"daemonError":"lstat /private/stand.sock","codexEnabled":true,"sessions":[{"short":"codex:abc","state":"idle","lifecycle":"live"}]}"#)
+    let t = Strings(language: "ru")
+    let note = wizardListNote(snap, fleet: "obsidian", t)
+    #expect(note.contains("Claude Code") && !note.contains("lstat"))
+    let row = try #require(wizardRows(snap, fleet: "obsidian", t).first)
+    #expect(row.meta.contains("Codex"))
+    #expect(canAppoint(snap.sessions[0], in: snap))
+    let empty = try wizardSnap(#"{"daemonError":"lstat /private/stand.sock","codexEnabled":true,"sessions":[]}"#)
+    let emptyNote = wizardListNote(empty, fleet: "obsidian", t)
+    #expect(emptyNote.contains("Claude Code") && emptyNote.contains("Codex") && !emptyNote.contains("lstat"))
+}

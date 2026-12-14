@@ -11,6 +11,7 @@ import (
 
 	"github.com/kroticw/fleetdeck/internal/board"
 	"github.com/kroticw/fleetdeck/internal/config"
+	"github.com/kroticw/fleetdeck/internal/executor"
 	"github.com/kroticw/fleetdeck/internal/fleet"
 	"github.com/kroticw/fleetdeck/internal/orchestrator"
 	"github.com/kroticw/fleetdeck/internal/server"
@@ -246,5 +247,67 @@ func TestAFleetsWizardRefusesAnotherFleetsOrchestrator(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(workspace.DocsDir(roots[1]), "orchestrator.md")); err == nil {
 		t.Fatal("B's working order was written for a session it will not appoint")
+	}
+}
+
+func TestTransferWithinSecondFleetPreservesFirst(t *testing.T) {
+	path, _, c, _ := twoFleetPanel(t, `{"short":"a0000001"},{"short":"b0000001"}`)
+	if err := switchLead(path, c, "B", "wrong", "c0000001"); err == nil {
+		t.Fatal("stale pin replaced")
+	}
+	if err := switchLead(path, c, "B", "b0000001", "c0000001"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil || cfg.FleetList()[0].Orchestrator != "a0000001" || cfg.FleetList()[1].Orchestrator != "c0000001" {
+		t.Fatal("wrong fleet changed", err)
+	}
+}
+
+func TestCodexWizardPinsBeforeSendingWithoutClaudeOrOrchestratorSection(t *testing.T) {
+	root := t.TempDir()
+	boardDir := filepath.Join(root, "obsidian", "board")
+	if err := os.MkdirAll(filepath.Join(boardDir, "docs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "config.yaml")
+	raw := "board:\n  path: " + boardDir + "\nexecutors:\n  codex:\n    enabled: true\n    home: " + root + "/codex\n"
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dc := deadDaemon(t)
+	collector := NewCollector(cfg, dc, nil, t.TempDir())
+	wizard := fleetAppointer(runOpts{configPath: path, standSocket: filepath.Join(root, "stand.sock")}, cfg.FleetList()[0], dc, collector)
+	const key = "codex:12345678-1234-4123-8123-123456789abc"
+	sent := 0
+	wizard.Executors, err = executor.NewRegistry(executor.Adapter{ID: executor.Codex,
+		Start: func(_ context.Context, req executor.StartRequest) (executor.Session, error) {
+			if req.Role != executor.Orchestrator || req.CWD != boardDir {
+				t.Fatalf("unexpected start: %+v", req)
+			}
+			return executor.Session{Key: key}, nil
+		},
+		Send: func(_ context.Context, dest executor.Key, msg executor.Message) (executor.Receipt, error) {
+			onDisk, e := config.Load(path)
+			if e != nil || onDisk.OrchestratorSession != key || collector.Config().OrchestratorSession != key {
+				t.Fatalf("message before durable pin: %v", e)
+			}
+			if dest != key || !msg.First || !strings.Contains(msg.Text, orchestrator.BriefPath(wizard.Paths)) {
+				t.Fatal("wrong message")
+			}
+			sent++
+			return executor.Receipt{State: executor.Accepted}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := wizard.Appoint(t.Context(), orchestrator.Request{New: true, Executor: "codex", Lang: "ru"})
+	if err != nil || !res.OK || sent != 1 {
+		t.Fatalf("appointment %+v, sends %d, error %v", res, sent, err)
 	}
 }

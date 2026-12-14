@@ -31,6 +31,8 @@ var (
 // socket handshake is required before using PID or issuing any command.
 // Prompts, output, environment values and credentials do not belong here.
 type Record struct {
+	Role              executor.Role        `json:"role,omitempty"`
+	Name              string               `json:"name,omitempty"`
 	Version           int                  `json:"version"`
 	Key               executor.Key         `json:"key"`
 	Nonce             string               `json:"nonce"`
@@ -42,6 +44,9 @@ type Record struct {
 	Board             string               `json:"board"`
 	Card              string               `json:"card"`
 	ConfigPath        string               `json:"configPath,omitempty"`
+	SavedLaunch       bool                 `json:"savedLaunch,omitempty"`
+	BoardWrite        bool                 `json:"boardWrite,omitempty"`
+	Effort            string               `json:"effort,omitempty"`
 	LaunchFingerprint string               `json:"launchFingerprint,omitempty"`
 	Profile           string               `json:"profile,omitempty"`
 	Model             string               `json:"model,omitempty"`
@@ -195,12 +200,21 @@ func validRecord(r Record, key executor.Key) error {
 		return fmt.Errorf("%w: identity", ErrInvalidRecord)
 	case !filepath.IsAbs(r.CWD):
 		return fmt.Errorf("%w: working directory %q is not absolute", ErrInvalidRecord, r.CWD)
+	case r.Role == executor.Orchestrator && r.Card == "" && filepath.IsAbs(r.Board):
+	case r.Role == executor.Standalone && r.Card == "" && r.Board == "" && r.ThreadID != "":
+		if _, _, err := executor.ParseKey("codex:" + r.ThreadID); err != nil {
+			return ErrInvalidRecord
+		}
+	case r.Role != "" && r.Role != executor.Worker:
+		return ErrInvalidRecord
 	case !filepath.IsAbs(r.Board) || !filepath.IsAbs(r.Card):
 		return fmt.Errorf("%w: board %q and card %q must be absolute", ErrInvalidRecord, r.Board, r.Card)
 	}
-	rel, err := filepath.Rel(r.Board, r.Card)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("%w: card %q is outside board %q", ErrInvalidRecord, r.Card, r.Board)
+	if r.Card != "" {
+		rel, err := filepath.Rel(r.Board, r.Card)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("%w: card %q is outside board %q", ErrInvalidRecord, r.Card, r.Board)
+		}
 	}
 	switch r.Lifecycle {
 	case "starting", "live", "stopping", "stopped", "dead", "unknown":

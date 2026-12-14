@@ -751,3 +751,32 @@ func TestThePagesOpaqueSettingRebuildsTheFrameAsReducedTransparencyDoes(t *testi
 		t.Fatalf("lifting the wish: effects = %#v", got)
 	}
 }
+
+func TestOpeningBoardFromDirectWizardURLLeavesSetup(t *testing.T) {
+	c := newController("http://127.0.0.1:7791/setup.html?fleet=work", panelWidths{}, glassModeGlass)
+	got := c.switchFleet("work")
+	want := []effect{navigateBoard{URL: "http://127.0.0.1:7791/?fleet=work"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("wizard returned to %v, want %v", got, want)
+	}
+}
+
+func TestWriteToOrchestratorRevealsTerminalBeforeFocusing(t *testing.T) {
+	for _, sheet := range []string{"card", "review", "doc"} {
+		for _, folded := range []bool{false, true} {
+			c := loadedFrame()
+			c.panel("orchestrator", folded)
+			c.open(sheet, "/board/card.md", "", "")
+			got := c.open("orchestrator", "", "", "")
+			want := []effect{closeSheet{}}
+			if folded {
+				open := loadedFrame()
+				want = append(want, open.panel("orchestrator", false)...)
+			}
+			want = append(want, focusSurface{Surface: "orchestrator"}, sendTo{Surface: "orchestrator", Message: map[string]any{"type": "focusTerminal"}})
+			if !reflect.DeepEqual(got, want) || c.paper != "" || c.widths.OrchestratorFolded {
+				t.Errorf("from %s, folded=%v: got %#v", sheet, folded, got)
+			}
+		}
+	}
+}

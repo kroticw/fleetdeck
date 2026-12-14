@@ -150,3 +150,14 @@ func TestSendFirstStopsWithItsContext(t *testing.T) {
 		t.Fatalf("err = %v, want the context's", err)
 	}
 }
+
+func TestAwaitFirstDoesNotSendIntoThePreparedSession(t *testing.T) {
+	s := &firstStand{bootedAfter: 2, echoes: true}
+	c, fd := firstClient(t, s)
+	if err := c.AwaitFirst(t.Context(), "aaaa1111"); err != nil {
+		t.Fatal(err)
+	}
+	if len(fd.requests("reply")) != 0 || len(fd.requests("attach")) != 3 {
+		t.Fatal("preparation must wait for boot and send nothing")
+	}
+}

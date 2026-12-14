@@ -128,3 +128,9 @@ private let cell = 14.0
     #expect(String(decoding: WheelReport.bytes(up: false, col: 4, row: 9, encoding: .urxvt), as: UTF8.self) == "\u{1b}[97;5;10M")
     #expect(String(decoding: WheelReport.bytes(up: true, col: 0, row: 0, pixelX: 30, pixelY: 40, encoding: .sgrPixels), as: UTF8.self) == "\u{1b}[<64;31;41M")
 }
+
+@Test func stoppedOrchestratorOffersResumeInsteadOfAttaching() {
+    let snap = snapshot(#"{"orchestratorSession":"codex:a","sessions":[{"short":"codex:a","lifecycle":"stopped"}]}"#)
+    #expect(OrchestratorScreen.of(snap, folded: false) == .stopped(short: "codex:a"))
+    #expect(OrchestratorScreen.of(snap, folded: true) == .folded)
+}

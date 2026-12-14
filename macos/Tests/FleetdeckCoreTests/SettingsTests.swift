@@ -35,7 +35,7 @@ private func body(_ values: [String: SettingWrite]) -> String { String(decoding:
 
 @Suite struct SettingsPageTests {
     @Test func everyKeyTheServerWritesIsKnownWithItsKind() {
-        #expect(settingKinds.count == 32)
+        #expect(settingKinds.count == 33 && settingKinds["executors.codex.board_write"] == .bool)
         #expect(settingKinds["server.port"] == .int && settingKinds["agent.command"] == .list && settingKinds["usage.enabled"] == .bool)
     }
 

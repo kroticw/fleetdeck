@@ -28,11 +28,7 @@ final class SessionSheetModel {
     private(set) var endpoints: PanelEndpoints?
     private(set) var snapshot: Snapshot?
     private(set) var history = CardsHistory()
-    private(set) var requests: [CodexRequest] = []
-    /// What the last answer or reading of the requests came to, in the server's words.
-    private(set) var requestsSaid = ""
-    private(set) var answering = false
-    private(set) var choices: [String: RequestChoices] = [:]
+    let pending = RequestModel()
     private(set) var terminal: LiveTerminal?
     /// The terminal's bridge has attached.
     private(set) var attached = false
@@ -40,7 +36,6 @@ final class SessionSheetModel {
     @ObservationIgnored private var themeChoice: String
     @ObservationIgnored private var terminalOpened = false
     @ObservationIgnored private var wantsFocus = false
-    @ObservationIgnored private var requestsAt: Date?
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private let feed = SnapshotFeed()
     @ObservationIgnored private let caller: SurfaceCaller
@@ -78,10 +73,11 @@ final class SessionSheetModel {
         made.onReady = { [weak self] in self?.attached = true }
         terminal = made
         terminalOpened = false
-        if isCodex { refreshRequests() }
+        pending.bind(short, endpoints, strings)
     }
 
     func stop() {
+        pending.reset()
         feed.stop()
         fontWriter?.cancel()
         tasks.forEach { $0.cancel() }
@@ -99,7 +95,7 @@ final class SessionSheetModel {
     func apply(_ snap: Snapshot) {
         if snap != snapshot { snapshot = snap }
         if let request = history.snapshot(snap, short: short) { readCards(request) }
-        pollRequests()
+        pending.pollRequests(snap)
         guard let terminal else { return }
         terminal.strings = strings
         if terminal.cards != snap.cards { terminal.cards = snap.cards }
@@ -166,52 +162,6 @@ final class SessionSheetModel {
 
     // --- a Codex session's requests ----------------------------------------------------------
 
-    private func pollRequests() {
-        guard isCodex else { return }
-        let waits = !(snapshot?.sessions.first { $0.short == short }?.needs ?? "").isEmpty
-        let shown = !requests.isEmpty || !requestsSaid.isEmpty
-        if RequestPoll.due(waits: waits, shown: shown, now: Date(), last: requestsAt) { refreshRequests() }
-    }
-
-    private func refreshRequests() {
-        requestsAt = Date()
-        guard let url = endpoints?.requests(id: short) else { return }
-        tasks.append(Task { [weak self] in
-            let got: Result<[CodexRequest]?, Refusal> = await SessionSheetModel.get(url)
-            guard !Task.isCancelled, let self else { return }
-            switch got {
-            case .success(let list): requests = list ?? []
-            case .failure(let why):
-                requests = []
-                if requestsSaid.isEmpty { requestsSaid = why.text }
-            }
-            let tokens = Set(requests.map(\.token))
-            choices = choices.filter { tokens.contains($0.key) }
-        })
-    }
-
-    /// Every answer is an explicit press, sent once; whatever it came to, what
-    /// is pending now is read again.
-    func answer(_ body: RequestAnswer) {
-        guard !answering, let url = endpoints?.respond(id: short) else { return }
-        answering = true
-        requestsSaid = ""
-        tasks.append(Task { [weak self] in
-            let failure = await SessionSheetModel.post(url, body)
-            guard !Task.isCancelled, let self else { return }
-            answering = false
-            if let failure { requestsSaid = failure.text }
-            refreshRequests()
-        })
-    }
-
-    func choose(_ option: String, question: String, in request: CodexRequest) {
-        var made = choices[request.token] ?? RequestChoices()
-        let answer = made.choose(option, for: question, in: request)
-        choices[request.token] = made
-        if let answer { self.answer(answer) }
-    }
-
     // --- the panel's answers -------------------------------------------------------------
 
     nonisolated static func get<T: Decodable & Sendable>(_ url: URL) async -> Result<T, Refusal> {
@@ -273,7 +223,7 @@ struct SessionSheetRoot: View {
                         TerminalHost(terminal: terminal) { model.placed($0) }
                             .id(ObjectIdentifier(terminal))
                     }
-                    RequestsView(model: model)
+                    RequestsView(model: model.pending)
                 }
                 .padding(Design.gap)
                 .background(RoundedRectangle(cornerRadius: Design.radius).fill(Design.surface))
@@ -410,75 +360,6 @@ private struct CardChip: View {
     }
 }
 
-/// A Codex session's requests, over the foot of its terminal while there are any.
-private struct RequestsView: View {
-    let model: SessionSheetModel
-
-    var body: some View {
-        if !model.requests.isEmpty || !model.requestsSaid.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                if !model.requestsSaid.isEmpty {
-                    Text(model.requestsSaid).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
-                }
-                ForEach(Array(model.requests.enumerated()), id: \.offset) { _, request in
-                    RequestRow(model: model, request: request)
-                }
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-            .padding(8)
-        }
-    }
-}
-
-private struct RequestRow: View {
-    let model: SessionSheetModel
-    let request: CodexRequest
-
-    var body: some View {
-        let t = model.strings
-        VStack(alignment: .leading, spacing: 6) {
-            switch request.shape(t) {
-            case .approval(let title, let command, let details):
-                Text(title).font(.callout.bold())
-                if let command { Text(command).font(.callout.monospaced()).textSelection(.enabled) }
-                ForEach(details, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
-                HStack {
-                    ForEach(CodexRequest.decisions, id: \.self) { decision in
-                        Button(t["request_\(decision)"]) { model.answer(RequestAnswer(token: request.token, decision: decision)) }
-                    }
-                }
-                .disabled(model.answering)
-            case .choose(let questions):
-                ForEach(questions, id: \.id) { q in
-                    Text(q.header.flatMap { $0.isEmpty ? nil : $0 } ?? t["request_question"]).font(.callout.bold())
-                    if let asked = q.question { Text(asked).font(.callout) }
-                    HStack {
-                        ForEach(q.options, id: \.self) { option in
-                            let chosen = model.choices[request.token]?.chosen[q.id] == option
-                            Button(option) { model.choose(option, question: q.id, in: request) }
-                                .buttonStyle(chosen ? AnyButtonStyle(.borderedProminent) : AnyButtonStyle(.bordered))
-                        }
-                    }
-                    .disabled(model.answering)
-                }
-            case .inTerminal(let lines):
-                ForEach(lines, id: \.self) { Text($0).font(.callout).foregroundStyle(.secondary) }
-            }
-        }
-    }
-}
-
-/// A button style chosen at run time.
-private struct AnyButtonStyle: PrimitiveButtonStyle {
-    private let make: (Configuration) -> AnyView
-
-    init<S: PrimitiveButtonStyle>(_ style: S) { make = { AnyView(style.makeBody(configuration: $0)) } }
-
-    func makeBody(configuration: Configuration) -> some View { make(configuration) }
-}
-
 // --- the sheet -------------------------------------------------------------------------------
 
 /// The sheet's word on itself on a stand: that it is open on short, what its
@@ -566,7 +447,7 @@ private final class NativeSessionSheet {
         let state: [String: Any] = [
             "title": head.title, "mark": head.mark, "state": head.state.rawValue, "meta": head.meta,
             "cards": cardsWord(), "terminal": model.terminal != nil, "inWindow": model.terminal?.window != nil,
-            "focused": focused, "requests": model.requests.count,
+            "focused": focused, "requests": model.pending.requests.count,
         ]
         let data = (try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys])) ?? Data()
         return String(decoding: data, as: UTF8.self)

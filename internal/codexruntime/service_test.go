@@ -21,6 +21,7 @@ import (
 type fakeNative struct {
 	mu      sync.Mutex
 	methods []string
+	resumes []json.RawMessage
 	socket  string
 	status  string
 	conns   int
@@ -75,6 +76,9 @@ func newFakeNative(t *testing.T) *fakeNative {
 			}
 			f.mu.Lock()
 			f.methods = append(f.methods, m.Method)
+			if m.Method == "thread/resume" {
+				f.resumes = append(f.resumes, m.Params)
+			}
 			status := f.status
 			f.mu.Unlock()
 			result := map[string]any{}
@@ -460,4 +464,42 @@ func TestServicePollsTheAccountLimitsWhileConnected(t *testing.T) {
 	awaitStatus(t, client, func(s Status) bool {
 		return s.Limits != nil && len(s.Limits.Windows) == 2 && s.Limits.Windows[0].UsedPercent >= 3
 	})
+}
+
+func TestServiceRestoresSettingsOnResumeAndReconnect(t *testing.T) {
+	f := newServiceFixture(t, nativeThread)
+	f.spec.Thread = map[string]any{
+		"model": "configured", "approvalPolicy": "on-request", "sandbox": "workspace-write",
+		"config": map[string]any{"model_reasoning_effort": "high", "sandbox_workspace_write": map[string]any{"writable_roots": []string{"/board"}}},
+	}
+	served := f.run(t)
+	client := f.awaitLive(t, served)
+	f.native.drop <- struct{}{}
+	awaitStatus(t, client, func(s Status) bool { return !s.Native })
+	awaitStatus(t, client, func(s Status) bool { return s.Native && s.Activity == "idle" })
+	f.native.mu.Lock()
+	defer f.native.mu.Unlock()
+	if len(f.native.resumes) != 2 {
+		t.Fatalf("resume calls: %d", len(f.native.resumes))
+	}
+	for _, raw := range f.native.resumes {
+		var p struct {
+			ThreadID, Model, Sandbox, ApprovalPolicy, CWD string
+			ExcludeTurns                                  bool
+			Config                                        struct {
+				Effort    string `json:"model_reasoning_effort"`
+				Workspace struct {
+					Roots []string `json:"writable_roots"`
+				} `json:"sandbox_workspace_write"`
+			}
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.ThreadID != nativeThread || !p.ExcludeTurns || p.CWD != client.Record.CWD ||
+			p.Model != "configured" || p.ApprovalPolicy != "on-request" || p.Sandbox != "workspace-write" ||
+			p.Config.Effort != "high" || !slices.Equal(p.Config.Workspace.Roots, []string{"/board"}) {
+			t.Fatalf("resume lost settings: %s", raw)
+		}
+	}
 }

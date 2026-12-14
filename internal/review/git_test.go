@@ -323,3 +323,26 @@ func TestATimedOutGitIsADeadlineExceeded(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestTransferRejectsUnrelatedCheckout(t *testing.T) {
+	if _, err := (Git{Dir: t.TempDir()}).TransferState(t.Context(), t.TempDir()); err == nil {
+		t.Fatal("accepted unrelated worktree")
+	}
+}
+
+func TestTransferRechecksEditsEvenWhenPathsStayTheSame(t *testing.T) {
+	dir, _ := repo(t)
+	g := Git{Dir: dir}
+	for _, name := range []string{"a.go", "newfile"} {
+		write(t, dir, name, "first")
+		before, err := g.TransferState(t.Context(), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, dir, name, "other")
+		after, err := g.TransferState(t.Context(), dir)
+		if err != nil || before == after || strings.Contains(after, "other") {
+			t.Fatal("missed edit or exposed source", err)
+		}
+	}
+}

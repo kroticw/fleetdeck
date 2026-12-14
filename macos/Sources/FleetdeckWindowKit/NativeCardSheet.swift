@@ -48,6 +48,7 @@ final class CardSheetModel {
     private(set) var cardBody: BodyState = .loading
     private(set) var pending: [String: String] = [:]
     private(set) var outcomes: [String: FieldOutcome] = [:]
+    private(set) var executorIssue = ""
     /// What is typed into the repo and not written yet.
     var repoDraft: String?
     /// The control the last write was made from, which takes the focus back.
@@ -138,6 +139,7 @@ final class CardSheetModel {
         return switch field {
         case "stage": card.stage ?? ""
         case "progress": String(card.progress)
+        case "executor": card.workerExecutor
         case "repo": card.repo ?? ""
         default: ""
         }
@@ -282,6 +284,7 @@ final class CardSheetModel {
         active = "card"
         pending = [:]
         outcomes = [:]
+        executorIssue = ""
         repoDraft = nil
         bodyFor = nil
         cardBody = .loading
@@ -317,6 +320,27 @@ final class CardSheetModel {
     }
 
     // --- the fields ----------------------------------------------------------------------
+
+    func assignExecutor(_ value: String) {
+        guard let client, let snapshot, pending["executor"] == nil,
+              card?.executorChange(to: value, codexEnabled: snapshot.codexEnabled) == .assign else { return }
+        let path = current
+        nextToken += 1
+        let token = nextToken
+        writes["executor"] = token
+        executorIssue = ""
+        pending["executor"] = value
+        let t = strings
+        tasks.append(Task { [weak self] in
+            do throws(Refusal) {
+                try await client.assignExecutor(path: path, executor: value, strings: t)
+            } catch {
+                guard let self, !Task.isCancelled, current == path, writes["executor"] == token else { return }
+                pending["executor"] = nil
+                executorIssue = error.text
+            }
+        })
+    }
 
     func write(_ field: String, _ value: String) {
         guard let client, card != nil else { return }
@@ -617,6 +641,7 @@ private struct Title: View {
 }
 
 private struct CardHead: View {
+    @State private var changing = false
     let model: CardSheetModel
 
     var body: some View {
@@ -625,6 +650,10 @@ private struct CardHead: View {
         HStack(spacing: Design.gap) {
             Title(text: card?.displayTitle ?? WikiLinks.noteName(model.current))
             Spacer(minLength: Design.gap)
+            if let card, ["new", "active", "blocked", "review"].contains(card.stage ?? ""), let snapshot = model.snapshot, let endpoints = model.endpoints {
+                HeadButton(glyph: "arrow.left.arrow.right", symbol: true, words: t["switch_worker"]) { changing = true }
+                    .sheet(isPresented: $changing) { TransferSheet(endpoints: endpoints, snapshot: snapshot, card: card) }
+            }
             if let card, !(card.session ?? "").isEmpty, !(card.id ?? "").isEmpty {
                 HeadButton(glyph: "checklist", symbol: true, words: t["review_open"]) { model.openReview() }
             }
@@ -810,7 +839,14 @@ private struct Pane: View {
 
 // --- the card's own tab --------------------------------------------------------------------------
 
-private enum Field: Hashable { case stage, progress, repo }
+private enum Field: Hashable { case stage, progress, executor, repo }
+
+private struct WorkerTransfer: Identifiable {
+    let id = UUID()
+    let card: Card
+    let snapshot: Snapshot
+    let target: String
+}
 
 /// The ground of a field's control (.card-field select, input): 34 high,
 /// filled and rimmed, rounded 11.
@@ -839,6 +875,7 @@ private func stageColour(_ stage: String, _ accent: Accent) -> Color {
 private struct CardPane: View {
     let model: CardSheetModel
     @FocusState private var focus: Field?
+    @State private var transfer: WorkerTransfer?
     @Environment(\.accent) private var accent
 
     var body: some View {
@@ -868,10 +905,16 @@ private struct CardPane: View {
             .padding(.bottom, Design.gapLg)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .sheet(item: $transfer) { change in
+            if let endpoints = model.endpoints {
+                TransferSheet(endpoints: endpoints, snapshot: change.snapshot, card: change.card, selectedExecutor: change.target)
+            }
+        }
         .onChange(of: model.focusField) { _, field in
             focus = switch field {
             case "stage": .stage
             case "progress": .progress
+            case "executor": .executor
             case "repo": .repo
             default: nil
             }
@@ -891,35 +934,86 @@ private struct CardPane: View {
 
     @ViewBuilder
     private func fields(_ t: Strings) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            field(t["card_field_stage"]) { choice("stage", CardSheet.stages, .stage) }.frame(width: 150)
-            field(t["card_field_progress"]) { choice("progress", CardSheet.progress, .progress) }.frame(width: 150)
-            field(t["card_field_repo"]) {
-                TextField(t["card_repo_home"], text: Binding(get: { model.repoDraft ?? model.shown("repo") },
-                                                              set: { model.repoDraft = $0 }))
-                    .textFieldStyle(.plain)
-                    .font(Design.mono(12.5))
-                    .modifier(FieldGround())
-                    .focused($focus, equals: .repo)
-                    .onSubmit { model.commitRepo() }
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 10) {
+                stageAndProgress(t)
+                executorField(t).frame(width: 154)
+                repository(t).frame(minWidth: 200)
             }
-            .frame(minWidth: 200, maxWidth: .infinity)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) { stageAndProgress(t) }
+                HStack(spacing: 10) {
+                    executorField(t).frame(width: 154)
+                    repository(t)
+                }
+            }
         }
+        if !model.executorIssue.isEmpty {
+            Text(model.executorIssue).font(Design.ui(Design.fsSm)).foregroundStyle(Design.danger).textSelection(.enabled)
+        }
+    }
+
+    @ViewBuilder
+    private func stageAndProgress(_ t: Strings) -> some View {
+        field(t["card_field_stage"]) { choice("stage", CardSheet.stages, .stage) }.frame(width: 150)
+        field(t["card_field_progress"]) { choice("progress", CardSheet.progress, .progress) }.frame(width: 150)
+    }
+
+    private func executorField(_ t: Strings) -> some View {
+        field(t["new_card_executor"]) {
+            choice("executor", ["claude", "codex"], .executor)
+                .disabled(model.pending["executor"] != nil || !["claude", "codex"].contains { canChoose($0) })
+                .accessibilityLabel(t["new_card_executor"])
+        }
+    }
+
+    private func canChoose(_ target: String) -> Bool {
+        model.card?.executorChange(to: target, codexEnabled: model.snapshot?.codexEnabled == true) != nil
+    }
+
+    private func chooseExecutor(_ target: String) {
+        guard let card = model.card, let snapshot = model.snapshot,
+              let action = card.executorChange(to: target, codexEnabled: snapshot.codexEnabled) else { return }
+        switch action {
+        case .assign: model.assignExecutor(target)
+        case .transfer: transfer = WorkerTransfer(card: card, snapshot: snapshot, target: target)
+        }
+    }
+
+    private func repository(_ t: Strings) -> some View {
+        field(t["card_field_repo"]) {
+            TextField(t["card_repo_home"], text: Binding(get: { model.repoDraft ?? model.shown("repo") },
+                                                          set: { model.repoDraft = $0 }))
+                .textFieldStyle(.plain)
+                .font(Design.mono(12.5))
+                .modifier(FieldGround())
+                .focused($focus, equals: .repo)
+                .onSubmit { model.commitRepo() }
+        }
+        .frame(maxWidth: .infinity)
     }
 
     /// A select drawn as the page's: the value, the stage's dot before it,
     /// the menu of choices on a press.
     private func choice(_ field: String, _ values: [String], _ id: Field) -> some View {
         let shown = model.shown(field)
+        func title(_ value: String) -> String {
+            guard id == .executor else { return value }
+            return value == "codex" ? "Codex" : "Claude Code"
+        }
         return Menu {
             ForEach(CardSheet.choices(values, current: shown), id: \.value) { choice in
-                Button(choice.value) { if choice.value != shown { model.write(field, choice.value) } }
-                    .disabled(!choice.enabled)
+                Button(title(choice.value)) {
+                    guard choice.value != shown else { return }
+                    if id == .executor { chooseExecutor(choice.value) }
+                    else { model.write(field, choice.value) }
+                }
+                .disabled(!choice.enabled || (id == .executor && !canChoose(choice.value)))
             }
         } label: {
             HStack(spacing: 8) {
                 if field == "stage" { Circle().fill(stageColour(shown, accent)).frame(width: 7, height: 7) }
-                Text(shown).font(Design.ui(Design.fsSm)).foregroundStyle(Design.text).lineLimit(1)
+                Text(title(shown)).font(Design.ui(Design.fsSm)).foregroundStyle(Design.text).lineLimit(1)
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Design.textMuted)
             }

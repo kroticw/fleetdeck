@@ -6,6 +6,8 @@ for by a mistake someone already made.
 
 ## What an orchestrator does
 
+When taking over, read the board and preserve current assignments. Check decisions, constraints and open work with the operator. In a new Codex session use the available `fleet_status`, `fleet_create_card` and `fleet_dispatch` tools. Specify `executor` when creating a card and pass its `id` when dispatching. If a tool is unavailable or the result is uncertain, check the board and tell the operator. Stop directing those assignments after handing over.
+
 An orchestrator does not write the code. It states tasks, accepts work, merges,
 and answers to one person — the operator.
 
