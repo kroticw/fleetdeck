@@ -39,17 +39,18 @@ type attachResult struct {
 	Reset    bool   `json:"reset"`
 	term     *terminal
 	view     *terminalView
+	setup    []byte
 }
 
 // attachStream starts a view at offset when that output is still retained,
 // and otherwise (or for a fresh view after overflow) at a repaint.
 func (t *terminal) attachStream(ctx context.Context, offset *uint64) (*attachResult, error) {
-	start, reset := uint64(0), false
+	var start replayPoint
 	if offset != nil {
-		start = *offset
+		start.offset = *offset
 	}
-	_, total, lost, _ := t.output(start)
-	if start > total {
+	_, total, lost, _ := t.output(start.offset)
+	if start.offset > total {
 		return nil, ErrInvalidFrame
 	}
 	if lost {
@@ -57,10 +58,9 @@ func (t *terminal) attachStream(ctx context.Context, offset *uint64) (*attachRes
 		if start, err = t.repaint(ctx); err != nil {
 			return nil, err
 		}
-		reset = true
 	}
-	v := t.attach(start)
-	return &attachResult{Offset: start, Writable: v.Writable(), Reset: reset, term: t, view: v}, nil
+	v := t.attach(start.offset)
+	return &attachResult{Offset: start.offset, Writable: v.Writable(), Reset: lost, term: t, view: v, setup: start.modes.setup()}, nil
 }
 
 func (a *attachResult) Close() error { return a.view.Close() }
@@ -83,6 +83,10 @@ func (a *attachResult) stream(ctx context.Context, conn net.Conn, r *bufio.Reade
 	defer close(done)
 	go func() {
 		defer func() { _ = conn.Close() }()
+		// Mode setup is local to this view and consumes no PTY offsets.
+		if len(a.setup) > 0 && send(streamFrame{Data: a.setup, Offset: a.Offset}) != nil {
+			return
+		}
 		buf := make([]byte, 32<<10)
 		for {
 			n, err := v.Read(buf)
@@ -97,8 +101,8 @@ func (a *attachResult) stream(ctx context.Context, conn net.Conn, r *bufio.Reade
 					_ = send(streamFrame{End: "lost"})
 					return
 				}
-				v.seek(from)
-				if send(streamFrame{Reset: true, Offset: from}) != nil {
+				v.seek(from.offset)
+				if send(streamFrame{Reset: true, Offset: from.offset, Data: from.modes.setup()}) != nil {
 					return
 				}
 			case errors.Is(err, io.EOF):

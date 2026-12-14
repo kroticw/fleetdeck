@@ -68,6 +68,12 @@ The terminals in the macOS window are native (SwiftTerm, `LiveTerminal.swift`). 
 - Escape interrupts a turn and prints `⎿ Interrupted · What should Claude do instead?`. On an idle session with an empty input it does nothing visible.
 - Its search is Ctrl+O, then `/`, the query, Enter, then `n`/`N`, and Escape to leave. The handler is not in the public key-binding table. `/` outside Ctrl+O opens the slash-command menu instead. It is fragile, so **decided:** do not intercept Cmd+F for it.
 
+### Codex wheel input after a repaint
+
+Codex CLI 0.177.4 enables the alternate screen and mouse reports at startup. A resize repaints the cells without repeating those commands. A card opened after the runtime's 1 MiB output buffer overflowed could therefore show the latest messages while SwiftTerm scrolled the whole screen, including the prompt. A continuously attached orchestrator kept the startup modes.
+
+`internal/codexruntime/replay.go` records the alternate screen, mouse tracking and mouse encoding at each synchronized frame boundary. Only a view that lost output receives those modes before the redraw. They consume no pseudoterminal byte offsets. A view resuming at a retained offset already has the modes. With mouse tracking enabled, `LiveTerminal.followWheel` sends wheel reports to Codex, which scrolls its conversation and keeps the prompt in place.
+
 ## 5. xterm.js 6.0.0
 
 - **Wheel (read and measured).** While the application tracks the mouse, xterm sends at most **one** report per wheel event, however far the event asks to move. It also damps pixel steps under 50 px to 0.3 of their size. A wheel notch moved one line where a page moves seven. `followWheel` counts the event's distance in lines, keeps the remainder for the next event, and replays one single-line `WheelEvent` per whole line. Measured after the fix: one 100 px step sends 7 reports at 12 px type (14 px cells) and 6 at 14 px type (16 px cells).

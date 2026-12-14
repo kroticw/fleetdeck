@@ -1,9 +1,11 @@
 package codexruntime
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -160,6 +162,64 @@ func TestTerminalStreamResumesFromOffsetOrRepaintsAfterOverflow(t *testing.T) {
 	if screen := awaitStream(t, late, "FRAME=80x24"+frameEnd); strings.Contains(screen, "FLOOD_DONE") {
 		t.Fatalf("repaint replayed the overflowed stream: %q", screen)
 	}
+}
+
+func overflowTUI(t *testing.T, writer *terminalView) {
+	t.Helper()
+	p := writer.terminal
+	if _, err := writer.Write([]byte("tui\n")); err != nil {
+		t.Fatal(err)
+	}
+	waitPTY(t, p, "FRAME=80x24"+frameEnd)
+	if _, err := writer.Write([]byte("flood\n")); err != nil {
+		t.Fatal(err)
+	}
+	waitPTY(t, p, "FLOOD_DONE")
+}
+
+func TestLateTerminalRestoresWheelReportingBeforeRedraw(t *testing.T) {
+	p := testPTY(t)
+	writer := p.attach(0)
+	overflowTUI(t, writer)
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	late := attachStream(t, streamClient(t, p), nil)
+	if !late.Reset {
+		t.Fatal("late view did not need a repaint")
+	}
+	screen := awaitStream(t, late, "FRAME=80x24"+frameEnd)
+	setup, _, found := strings.Cut(screen, "\x1b[2J")
+	if !found || !strings.Contains(setup, "\x1b[?1049h") ||
+		!strings.Contains(setup, "\x1b[?1003h") || !strings.Contains(setup, "\x1b[?1006h") {
+		t.Fatalf("redraw lost the alternate screen or SGR mouse reporting: %q", screen)
+	}
+}
+
+func TestSlowTerminalRestoresWheelReportingOnReset(t *testing.T) {
+	p := testPTY(t)
+	// Attach before output, but only start reading after it has overflowed.
+	view, err := p.attachStream(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	overflowTUI(t, view.view)
+	server, client := net.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = view.stream(t.Context(), server, bufio.NewReader(server))
+	}()
+	defer func() {
+		_ = client.Close()
+		<-done
+	}()
+	stream := &TerminalStream{conn: client, r: bufio.NewReader(client)}
+	ev, err := stream.Next(time.Now().Add(3 * time.Second))
+	if err != nil || !ev.Reset || !strings.Contains(string(ev.Data), "\x1b[?1006h") {
+		t.Fatalf("missing mouse setup on reset: %+v, %v", ev, err)
+	}
+	awaitStream(t, stream, "FRAME=80x24"+frameEnd)
 }
 
 func TestTerminalStreamReportsProcessExit(t *testing.T) {
