@@ -45,6 +45,10 @@ To put the app somewhere other than `bin/`, run `make fleetdeck` instead of `mak
 
 `init` looks for the statusline reporter beside the panel binary, so keep the two together. A panel with no configuration asks for a folder and makes the board itself, which makes `init` optional. [Getting started](docs/en/getting-started.md) has the whole flow.
 
+## Codex plugin
+
+From the repository root, run `codex plugin marketplace add "$PWD"` and `codex plugin add agent-fleet@fleetdeck`. Start a new session to load the skills. The native Codex orchestration and card workflows live in `codex-plugins/agent-fleet`. The app continues to embed its existing board template from `plugin/templates`.
+
 ## Build and test
 
 ```sh

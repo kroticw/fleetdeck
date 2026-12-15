@@ -1,0 +1,4 @@
+interface:
+  display_name: "fleet-orchestrator"
+  short_description: "Coordinate bounded native subagents"
+  default_prompt: "Use $fleet-orchestrator for read-only delegation within this session; preserve the Fleetdeck session and card contract."

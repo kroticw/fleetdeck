@@ -1,0 +1,21 @@
+{
+  "name": "agent-fleet",
+  "version": "1.2.0",
+  "description": "Coordinate bounded native subagents and preserve operator-owned Fleetdeck card lifecycles.",
+  "author": {
+    "name": "fleetdeck contributors"
+  },
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Agent Fleet",
+    "shortDescription": "Coordinate native Codex subagents.",
+    "longDescription": "Splits independent work across native Codex subagents, coordinates results, and optionally records task state in Markdown cards.",
+    "developerName": "fleetdeck contributors",
+    "category": "Productivity",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "defaultPrompt": "Use $fleet-orchestrator to coordinate this work with native Codex subagents."
+  }
+}
