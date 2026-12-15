@@ -1,0 +1,4 @@
+interface:
+  display_name: "card-keeping"
+  short_description: "Maintain Fleetdeck task records"
+  default_prompt: "Use $card-keeping to maintain the supplied card and preserve operator acceptance."
