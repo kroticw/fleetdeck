@@ -2,7 +2,6 @@
 package codexruntime
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -31,6 +30,7 @@ type terminal struct {
 	cmd            *exec.Cmd
 	mu             sync.Mutex
 	tail           []byte
+	replay         replayTracker
 	total          uint64
 	limit          int
 	changed        chan struct{}
@@ -101,6 +101,7 @@ func (t *terminal) read() {
 		n, err := t.master.Read(buf)
 		if n > 0 {
 			t.mu.Lock()
+			t.replay.feed(buf[:n], t.total)
 			t.total += uint64(n)
 			t.tail = append(t.tail, buf[:n]...)
 			if len(t.tail) > t.limit {
@@ -272,30 +273,23 @@ func (v *terminalView) Resize(ctx context.Context, cols, rows int) error {
 // complete frame is a safe replay start; an arbitrary ANSI tail is not.
 const frameEnd = "\x1b[?2026l"
 
-// lastFrameEnd is the offset just past the newest complete frame at or after
-// from, or false when the retained output has none.
-func (t *terminal) lastFrameEnd(from uint64) (uint64, bool) {
+// Keep the same retention rule for the marker as for the bytes it precedes.
+func (t *terminal) lastFrameEnd(from uint64) (replayPoint, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	last := t.replay.last
 	oldest := t.total - uint64(len(t.tail))
-	if from < oldest {
-		from = oldest
-	}
-	i := bytes.LastIndex(t.tail[from-oldest:], []byte(frameEnd))
-	if i < 0 {
-		return 0, false
-	}
-	return from + uint64(i+len(frameEnd)), true
+	return last, last.offset >= max(oldest, from)+uint64(len(frameEnd))
 }
 
-// repaint returns an offset from which a blank screen reproduces the current
+// repaint returns a replay point from which a blank screen reproduces the current
 // one: it nudges the geometry, takes the frame boundary that precedes the
 // redraw at the restored size, and lets the TUI clear and draw in full.
-func (t *terminal) repaint(ctx context.Context) (uint64, error) {
+func (t *terminal) repaint(ctx context.Context) (replayPoint, error) {
 	t.leaseMu.Lock()
 	defer t.leaseMu.Unlock()
 	if t.closing {
-		return 0, ErrReplayLost
+		return replayPoint{}, ErrReplayLost
 	}
 	cols, rows := t.cols, t.rows
 	nudged := cols - 1
@@ -304,9 +298,9 @@ func (t *terminal) repaint(ctx context.Context) (uint64, error) {
 	}
 	_, mark, _, _ := t.output(0)
 	if err := pty.Setsize(t.master, &pty.Winsize{Cols: uint16(nudged), Rows: uint16(rows)}); err != nil {
-		return 0, err
+		return replayPoint{}, err
 	}
-	boundary, found := uint64(0), false
+	boundary, found := replayPoint{}, false
 	wait, cancel := context.WithTimeout(ctx, time.Second)
 	for !found {
 		_, _, _, changed := t.output(mark)
@@ -327,10 +321,10 @@ func (t *terminal) repaint(ctx context.Context) (uint64, error) {
 	}
 	cancel()
 	if err := pty.Setsize(t.master, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)}); err != nil {
-		return 0, err
+		return replayPoint{}, err
 	}
 	if !found {
-		return 0, ErrReplayLost
+		return replayPoint{}, ErrReplayLost
 	}
 	return boundary, nil
 }

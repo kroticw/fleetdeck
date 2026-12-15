@@ -45,6 +45,9 @@ func TestPTYChild(_ *testing.T) {
 		case "env":
 			_, _ = fmt.Fprintf(os.Stdout, "ENV=%s|%s|%s\n", os.Getenv("TERM"), os.Getenv("CODEX_THREAD_ID"), os.Getenv("CODEX_INTERNAL_ORIGINATOR_OVERRIDE"))
 		case "tui":
+			// Codex enables the alternate screen and mouse reports once.
+			// Its resize frames contain only the redraw.
+			_, _ = fmt.Fprint(os.Stdout, "\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h")
 			// A synchronized-output frame on start and after every resize,
 			// the way a full-screen TUI clears and redraws on SIGWINCH.
 			frame := func() {
@@ -310,10 +313,11 @@ func TestPTYRepaintAfterOverflowStartsAtACompleteFrame(t *testing.T) {
 	waitPTY(t, p, "FLOOD_DONE")
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	from, err := p.repaint(ctx)
+	point, err := p.repaint(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
+	from := point.offset
 	all, total, _, _ := p.output(0)
 	oldest := total - uint64(len(all))
 	if from < oldest+uint64(len(frameEnd)) || string(all[from-oldest-uint64(len(frameEnd)):from-oldest]) != frameEnd {
@@ -340,4 +344,31 @@ func TestPTYRepaintAfterOverflowStartsAtACompleteFrame(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitPTY(t, p, "SIZE=80x24")
+}
+
+func TestReplayKeepsModesAtFrameBoundaryAcrossSplitReads(t *testing.T) {
+	const frame = "\x1b[?1049;1002;1006htext\x1b[?2026l"
+	const data = frame + "\x1b[?1049;1002;1006l"
+	for split := 0; split <= len(data); split++ {
+		var replay replayTracker
+		replay.feed([]byte(data[:split]), 0)
+		replay.feed([]byte(data[split:]), uint64(split))
+		if replay.last.offset != uint64(len(frame)) || string(replay.last.modes.setup()) != "\x1b[?1049h\x1b[?1002h\x1b[?1006h" {
+			t.Fatalf("split at %d lost the frame's modes: %+v", split, replay.last)
+		}
+		replay.feed([]byte(frameEnd), uint64(len(data)))
+		if setup := replay.last.modes.setup(); len(setup) != 0 {
+			t.Fatalf("split at %d restored disabled modes: %q", split, setup)
+		}
+	}
+}
+
+func TestReplayDoesNotEnableMouseAfterResetOrInInlineOutput(t *testing.T) {
+	for _, output := range []string{"\x1b[?1049h\x1b[?1003h\x1b[?1006h\x1bc", "plain text\x1b[?2004h"} {
+		var replay replayTracker
+		replay.feed([]byte(output+frameEnd), 0)
+		if replay.last.offset == 0 || len(replay.last.modes.setup()) != 0 {
+			t.Fatalf("unexpected replay point after %q: %+v", output, replay.last)
+		}
+	}
 }
