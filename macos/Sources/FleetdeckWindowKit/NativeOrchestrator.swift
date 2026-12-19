@@ -325,6 +325,7 @@ private struct OrchestratorColumn: View {
             // There before the terminal is fitted, one line high for good: a
             // head that grew would resize the session.
             OrchestratorHead(model: model).frame(height: 56)
+            RequestPanel(model: model.pending)
             ZStack(alignment: .top) {
                 Screen(model: model)
                 Notes(model: model, width: width)
@@ -396,6 +397,7 @@ private struct OrchestratorHead: View {
             if let session, let reading = contextReading(session.context) {
                 ContextMeter(reading: reading, strings: t, width: 36, barFirst: false, levels: false)
             }
+            RequestButton(model: model.pending)
             Button { model.fold(true) } label: { Text("«") }
                 .buttonStyle(RoundIconButtonStyle())
                 .help(t["column_fold"])
@@ -427,7 +429,6 @@ private struct Screen: View {
             if let terminal = model.terminal {
                 TerminalHost(terminal: terminal) { model.placed($0) }
                     .id(ObjectIdentifier(terminal))
-                    .overlay(alignment: .bottom) { RequestsView(model: model.pending) }
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { model.terminalBox = $0 }
                     .onDisappear { model.terminalBox = nil }
             }

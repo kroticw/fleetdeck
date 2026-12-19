@@ -58,6 +58,7 @@ public struct Strings: Sendable {
         "session_cards_loading": ("reading the board…", "читаю доску…"),
         "session_cards_failed": ("the cards could not be read", "карточки прочитать не удалось"),
         "session_card_archived": ("archived", "в архиве"),
+        "request_toggle": ("Codex requests", "Запросы Codex"),
         "request_command": ("Codex asks to run", "Codex просит выполнить"),
         "request_file_change": ("Codex asks to change files", "Codex просит изменить файлы"),
         "request_cwd": ("in", "в каталоге"),

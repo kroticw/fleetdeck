@@ -269,3 +269,23 @@ public enum RequestPoll {
         return now.timeIntervalSince(last) >= every
     }
 }
+
+/// A request arriving or replacing an old one must never open the panel.
+public struct RequestDisclosure: Equatable, Sendable {
+    private var tokens: [String] = []
+    private var failed = false
+    public private(set) var expanded = false
+    public var available: Bool { failed || !tokens.isEmpty }
+
+    public init() {}
+
+    public mutating func update(tokens: [String], failed: Bool) {
+        if self.tokens != tokens || (tokens.isEmpty && !failed) { expanded = false }
+        self.tokens = tokens
+        self.failed = failed
+    }
+
+    public mutating func toggle() {
+        if available { expanded.toggle() }
+    }
+}
