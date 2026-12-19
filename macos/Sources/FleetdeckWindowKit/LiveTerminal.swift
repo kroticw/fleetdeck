@@ -32,7 +32,9 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
     // --- what the owner gives ---------------------------------------------------------
 
     /// The words, in the panel's language.
-    public var strings: Strings { didSet { refreshOverlays() } }
+    public var strings: Strings {
+        didSet { if strings.russian != oldValue.russian { refreshOverlays() } }
+    }
     /// The colours; re-applied whenever they change.
     public var palette: TerminalPalette { didSet { applyPalette() } }
     /// The panel's one size for every terminal (snapshot.terminalFontSize).
@@ -484,8 +486,8 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
     // --- wiki links -------------------------------------------------------------------
 
     /// The cell grid: SwiftTerm draws rows from the top, cells of one size.
-    private func cell() -> CGSize? {
-        let size = terminal.terminalDimensions
+    private func cell(for dimensions: TerminalDimensions? = nil) -> CGSize? {
+        let size = dimensions ?? terminal.terminalDimensions
         let whole = terminal.getOptimalFrameSize()
         guard size.cols > 0, size.rows > 0, whole.width > 0, whole.height > 0 else { return nil }
         return CGSize(width: whole.width / CGFloat(size.cols), height: whole.height / CGFloat(size.rows))
@@ -497,7 +499,11 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
         let local = terminal.convert(point, from: self)
         let col = Int(local.x / cell.width)
         let row = Int((terminal.bounds.height - local.y) / cell.height)
-        guard local.x >= 0, local.y >= 0, let snapshot = terminal.terminalContentSnapshot(region: .viewport),
+        // Plain rows need no cell widths. A candidate still needs the current
+        // viewport to map wide characters to cells, including on mouse-down.
+        guard local.x >= 0, local.y >= 0, row >= 0,
+              terminal.visibleRowsText(row..<(row + 1)).first?.contains("[[") == true,
+              let snapshot = terminal.terminalContentSnapshot(region: .viewport),
               row < snapshot.rows.count else { return nil }
         let cells = snapshot.rows[row].cells.map { TerminalCell(text: $0.text, width: $0.width) }
         for found in WikiLinks.inRow(cells) where found.start <= col && col < found.end {
@@ -602,27 +608,35 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
     private func followWheel(_ event: NSEvent) -> Bool {
         guard event.window === window, event.scrollingDeltaY != 0, !terminal.isHiddenOrHasHiddenAncestor else { return false }
         let point = terminal.convert(event.locationInWindow, from: nil)
-        guard terminal.bounds.contains(point) else { return false }
-        guard !event.modifierFlags.contains(.shift), let cell = cell(),
-              let screen = terminal.terminalContentSnapshot(region: .viewport), screen.inputState.mouseMode != .off else {
+        guard terminal.bounds.contains(point),
+              let reports = wheelReports(at: point, delta: Double(event.scrollingDeltaY),
+                                         mode: event.hasPreciseScrollingDeltas ? .pixel : .line,
+                                         flags: event.modifierFlags) else { return false }
+        if reports.count > 0 { follower.used() }
+        for _ in 0..<reports.count { sendBytes(reports.bytes[...]) }
+        return true
+    }
+
+    /// nil leaves the event to SwiftTerm. A fractional step is ours even
+    /// before it adds up to a whole report.
+    func wheelReports(at point: NSPoint, delta: Double, mode: WheelDeltaMode,
+                      flags: NSEvent.ModifierFlags) -> (count: Int, bytes: [UInt8])? {
+        guard !flags.contains(.shift), let input = terminal.terminalInputStateSnapshot(),
+              input.mouseMode != .off, let cell = cell(for: input.dimensions) else {
             wheel = WheelFollower()
-            return false
+            return nil
         }
-        let size = terminal.terminalDimensions
-        // AppKit has put the system's scroll direction into scrollingDeltaY,
-        // up positive; the follower counts down positive, as a browser does.
-        let lines = wheel.take(delta: -Double(event.scrollingDeltaY), mode: event.hasPreciseScrollingDeltas ? .pixel : .line,
-                               cellHeight: cell.height, rows: size.rows)
+        let size = input.dimensions
+        // AppKit counts up positive, the follower counts down positive.
+        let lines = wheel.take(delta: -delta, mode: mode, cellHeight: cell.height, rows: size.rows)
+        guard lines != 0 else { return (0, []) }
         let down = terminal.bounds.height - point.y
-        let flags = event.modifierFlags
         let report = WheelReport.bytes(up: lines < 0, col: min(max(0, Int(point.x / cell.width)), size.cols - 1),
                                        row: min(max(0, Int(down / cell.height)), size.rows - 1),
                                        pixelX: Int(point.x), pixelY: Int(down),
                                        meta: flags.contains(.option), control: flags.contains(.control),
                                        encoding: mouseEncoding.encoding)
-        if lines != 0 { follower.used() }
-        for _ in 0..<abs(lines) { sendBytes(report[...]) }
-        return true
+        return (abs(lines), report)
     }
 
     // --- TerminalViewDelegate -----------------------------------------------------------

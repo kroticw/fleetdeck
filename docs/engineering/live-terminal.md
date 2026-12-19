@@ -74,6 +74,8 @@ Codex CLI 0.177.4 enables the alternate screen and mouse reports at startup. A r
 
 `internal/codexruntime/replay.go` records the alternate screen, mouse tracking and mouse encoding at each synchronized frame boundary. Only a view that lost output receives those modes before the redraw. They consume no pseudoterminal byte offsets. A view resuming at a retained offset already has the modes. With mouse tracking enabled, `LiveTerminal.followWheel` sends wheel reports to Codex, which scrolls its conversation and keeps the prompt in place.
 
+The native window reads SwiftTerm's input modes and grid dimensions together on each wheel event. Shift or inactive mouse tracking hands scrolling back to SwiftTerm and clears any partial line. Reading the input state needs no cell copies. For wiki links, the window reads the visible row under the pointer first. Only a possible opening delimiter calls for a viewport snapshot with cell widths. The click repeats the lookup because the stream may have changed since the pointer moved.
+
 ## 5. xterm.js 6.0.0
 
 - **Wheel (read and measured).** While the application tracks the mouse, xterm sends at most **one** report per wheel event, however far the event asks to move. It also damps pixel steps under 50 px to 0.3 of their size. A wheel notch moved one line where a page moves seven. `followWheel` counts the event's distance in lines, keeps the remainder for the next event, and replays one single-line `WheelEvent` per whole line. Measured after the fix: one 100 px step sends 7 reports at 12 px type (14 px cells) and 6 at 14 px type (16 px cells).

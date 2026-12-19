@@ -21,14 +21,28 @@ private final class LiveTerminalProbe {
     }
 
     /// One command, then the state as JSON. Commands: "feed:<text>",
-    /// "type:<text>", "step:<n>", "frame:<w>,<h>", "click:<col>,<row>", or "".
+    /// "type:<text>", "step:<n>", "frame:<w>,<h>", "click:<col>,<row>",
+    /// "language:<code>", "scroll:<row>", "wheel:<lines>[,shift]", or "".
     func run(_ command: String) -> String {
         let (verb, rest) = command.firstIndex(of: ":").map { (String(command[..<$0]), String(command[command.index(after: $0)...])) }
             ?? (command, "")
         let numbers = rest.split(separator: ",").compactMap { Double($0) }
+        var wheelBytes = [UInt8]()
+        var tookWheel = false
         switch verb {
+        case "wheel" where !numbers.isEmpty:
+            let point = NSPoint(x: 1, y: view.terminal.bounds.height - 1)
+            if let reports = view.wheelReports(at: point, delta: numbers[0], mode: .line,
+                                               flags: rest.hasSuffix(",shift") ? [.shift] : []) {
+                tookWheel = true
+                for _ in 0..<reports.count { wheelBytes += reports.bytes }
+            }
         case "feed": view.terminal.feed(text: rest)
         case "type": view.type(rest)
+        case "language":
+            view.layoutSubtreeIfNeeded()
+            view.strings = Strings(language: rest)
+        case "scroll": view.terminal.scrollTo(row: Int(numbers.first ?? 0))
         case "step": view.stepFont(Int(numbers.first ?? 0))
         case "frame" where numbers.count == 2: view.frame.size = NSSize(width: numbers[0], height: numbers[1])
         case "click" where numbers.count == 2:
@@ -48,8 +62,9 @@ private final class LiveTerminalProbe {
         }
         let size = view.terminal.terminalDimensions
         let state: [String: Any] = [
+            "wheel": wheelBytes, "taken": tookWheel,
             "cols": size.cols, "rows": size.rows, "fontSize": view.fontSize, "notice": view.notice,
-            "sizeNote": view.sizeNote, "unfitted": view.unfitted, "opened": opened,
+            "sizeNote": view.sizeNote, "unfitted": view.unfitted, "opened": opened, "needsLayout": view.needsLayout,
         ]
         let data = (try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys])) ?? Data()
         return String(decoding: data, as: UTF8.self)
