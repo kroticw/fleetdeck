@@ -117,8 +117,9 @@ public enum CardsRow: Equatable, Sendable {
 public struct CardsHistory: Sendable {
     public private(set) var row: CardsRow = .loading
     private var request = 0
+    // Covers both an in-flight request and its successful result. A failure
+    // releases the key so the next snapshot can start exactly one retry.
     private var lastKey: String?
-    private var failed = false
 
     public init() {}
 
@@ -132,7 +133,7 @@ public struct CardsHistory: Sendable {
     /// A snapshot came: the number of the request to make, or nil for none.
     public mutating func snapshot(_ snapshot: Snapshot?, short: String) -> Int? {
         let key = CardsHistory.key(snapshot, short: short)
-        if key == lastKey && !failed { return nil }
+        if key == lastKey { return nil }
         lastKey = key
         request += 1
         return request
@@ -143,16 +144,18 @@ public struct CardsHistory: Sendable {
         guard number == request else { return }
         switch outcome {
         case .success(let cards):
-            failed = false
             row = cards.isEmpty ? .none : .chain(cards)
         case .failure(let why):
-            failed = true
+            lastKey = nil
             row = .failed(why.text)
         }
     }
 
     /// Every answer still on its way is dropped: the sheet is going.
-    public mutating func cancel() { request += 1 }
+    public mutating func cancel() {
+        request += 1
+        lastKey = nil
+    }
 }
 
 // --- what a Codex session waits on -------------------------------------------------------
