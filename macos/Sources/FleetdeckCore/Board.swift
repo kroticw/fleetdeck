@@ -80,6 +80,34 @@ public func dropVerdict(from: String, session: String, to stage: String) -> Drop
 
 // --- folding ------------------------------------------------------------------------
 
+/// Each stage keeps its own width. Until the first drag, empty columns
+/// still shrink and filled ones return to their original size.
+public struct BoardWidths: Sendable {
+    private var sizes: [String: Double] = [:]
+    private static let minimum = 120.0
+    private static func key(_ stage: String) -> String { "fleetdeck-board-width-\(stage)" }
+
+    public init(_ defaults: UserDefaults) {
+        for stage in boardStages + [otherStage] {
+            let value = defaults.double(forKey: Self.key(stage))
+            if value.isFinite && value >= Self.minimum { sizes[stage] = value.rounded() }
+        }
+    }
+
+    public func width(_ stage: String, empty: Bool) -> Double {
+        sizes[stage] ?? (empty ? Self.minimum : 214)
+    }
+
+    public mutating func resize(_ stage: String, to width: Double) {
+        guard width.isFinite else { return }
+        sizes[stage] = max(Self.minimum, width.rounded())
+    }
+
+    public func save(_ stage: String, _ defaults: UserDefaults) {
+        if let width = sizes[stage] { defaults.set(width, forKey: Self.key(stage)) }
+    }
+}
+
 /// Done is the one column that folds, and it is folded until the operator
 /// opens it; the choice is kept in defaults (the page's localStorage key).
 public enum BoardFolds {
@@ -169,6 +197,10 @@ public struct BoardColumn: Sendable, Equatable, Identifiable {
     public var foldable: Bool
     public var id: String { stage }
     public var count: Int { tiles.count }
+    public var recentCount: Int?
+    public var olderExpanded = false
+    public var recent: ArraySlice<BoardTile> { tiles.prefix(recentCount ?? count) }
+    public var older: ArraySlice<BoardTile> { tiles.dropFirst(recentCount ?? count) }
     /// No card and no ghost: a column that may shrink, never vanish.
     public var empty: Bool { tiles.isEmpty && ghosts.isEmpty }
     public var carriesAdd: Bool { stage == addStage }
@@ -205,19 +237,43 @@ public func boardTile(_ c: Card, orphans: Set<String>, stopped: Set<String>, liv
                      orphan: dead, stopped: isStopped, broken: nil, status: status)
 }
 
+private func higherNumber(_ a: Card, _ b: Card) -> Bool {
+    func number(_ card: Card) -> Int {
+        guard let id = card.id, id.hasPrefix("T-") else { return 0 }
+        return Int(id.dropFirst(2)) ?? 0
+    }
+    let left = number(a), right = number(b)
+    return left == right ? (a.path ?? "") < (b.path ?? "") : left > right
+}
+
 /// The columns of one snapshot, without what the board is waiting on:
 /// BoardState.view draws those on top. A nil snapshot is an empty board.
 public func boardView(_ snap: Snapshot?, query: String = "", folded: Set<String> = BoardFolds.foldable,
-                      ghosts: [BoardGhost] = [], status: [String: TileStatus] = [:]) -> BoardView {
+                      showOlder: Bool = false, ghosts: [BoardGhost] = [], status: [String: TileStatus] = [:]) -> BoardView {
     if let error = snap?.boardError, !error.isEmpty { return .error(error) }
     let orphans = Set(snap?.orphanCards ?? []), stopped = Set(snap?.stoppedCards ?? [])
     let live = liveStates(snap)
-    let tiles = (snap?.cards ?? []).filter { cardMatches($0, query) }.map {
-        boardTile($0, orphans: orphans, stopped: stopped, live: live, status: status[$0.path ?? ""])
+    let cards = snap?.cards ?? []
+    func tile(_ card: Card) -> BoardTile {
+        boardTile(card, orphans: orphans, stopped: stopped, live: live, status: status[card.path ?? ""])
     }
-    var columns = boardStages.map { stage in
-        BoardColumn(stage: stage, tiles: tiles.filter { $0.stage == stage }, ghosts: stage == addStage ? ghosts : [],
-                    folded: folded.contains(stage), foldable: BoardFolds.foldable.contains(stage))
+    let tiles = cards.filter { $0.stage != "done" && cardMatches($0, query) }.map(tile)
+    var columns = boardStages.map { stage -> BoardColumn in
+        if stage == "done" {
+            // Partition before filtering so a search never promotes an old card.
+            let ranked = cards.filter { $0.stage == stage }.sorted {
+                if $0.doneOrder != $1.doneOrder { return $0.doneOrder > $1.doneOrder }
+                return higherNumber($0, $1)
+            }
+            let recent = ranked.prefix(15).filter { cardMatches($0, query) }.sorted(by: higherNumber)
+            let older = ranked.dropFirst(15).filter { cardMatches($0, query) }.sorted(by: higherNumber)
+            let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !(recent.isEmpty && older.isEmpty)
+            return BoardColumn(stage: stage, tiles: (recent + older).map(tile), ghosts: [],
+                               folded: folded.contains(stage) && !searching, foldable: !searching,
+                               recentCount: recent.count, olderExpanded: searching || showOlder)
+        }
+        return BoardColumn(stage: stage, tiles: tiles.filter { $0.stage == stage }, ghosts: stage == addStage ? ghosts : [],
+                           folded: folded.contains(stage), foldable: BoardFolds.foldable.contains(stage))
     }
     columns.append(BoardColumn(stage: otherStage, tiles: tiles.filter { !boardStages.contains($0.stage) }, ghosts: [],
                                folded: false, foldable: false))
@@ -262,6 +318,7 @@ public struct BoardState: Sendable {
     private var ghostCount = 0
     /// What "Find card" holds; "" draws every card.
     public var query = ""
+    public var showOlder = false
 
     public init() {}
 
@@ -327,6 +384,7 @@ public struct BoardState: Sendable {
                 }
                 guard let want = pending[path] else { return card }
                 var moved = card
+                if want.stage == "done" { moved.doneOrder = .max }
                 if let answeredAt = want.answeredAt {
                     if card.stage == want.stage || now.timeIntervalSince(answeredAt) > boardSettle {
                         pending[path] = nil
@@ -352,7 +410,7 @@ public struct BoardState: Sendable {
             BoardGhost(id: $0.id, title: $0.title, zone: boardZones.contains($0.zone) ? $0.zone : "none",
                        slow: $0.createdAt == nil && now.timeIntervalSince($0.since) > boardSlow)
         }
-        return boardView(drawn, query: query, folded: folded, ghosts: shown, status: statuses)
+        return boardView(drawn, query: query, folded: folded, showOlder: showOlder, ghosts: shown, status: statuses)
     }
 
     /// When the board has to be drawn again with no new snapshot: the first

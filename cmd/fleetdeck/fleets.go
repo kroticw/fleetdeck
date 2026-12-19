@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -18,6 +19,8 @@ import (
 	"github.com/kroticw/fleetdeck/internal/orchestrator"
 	"github.com/kroticw/fleetdeck/internal/server"
 )
+
+var errSharedLead = errors.New("change the orchestrator in the main Fleetdeck window when sharing sessions")
 
 // newFleets is server.Deps.Fleet: for a fleet named in a request, its board,
 // documentation, card start, orchestrator pin and orchestrator wizard.
@@ -62,6 +65,9 @@ func newFleets(o runOpts, dc *daemon.Client, collector *Collector) func(name str
 			BoardDir:  f.BoardPath,
 			DocsRoots: f.DocsPaths,
 			SetOrchestratorSession: func(id string) error {
+				if o.shareSessions {
+					return errSharedLead
+				}
 				if o.transfers != nil {
 					o.transfers.Gate.Lock()
 					defer o.transfers.Gate.Unlock()
@@ -88,6 +94,9 @@ func newFleets(o runOpts, dc *daemon.Client, collector *Collector) func(name str
 			},
 			OrchestratorPreview: wizard.Preview,
 			Appoint: func(ctx context.Context, r orchestrator.Request) (orchestrator.Result, error) {
+				if o.shareSessions {
+					return orchestrator.Result{}, errSharedLead
+				}
 				if o.transfers != nil {
 					if !o.transfers.Gate.TryLock() {
 						return orchestrator.Result{}, orchestrator.ErrBusy
@@ -115,15 +124,29 @@ func newFleets(o runOpts, dc *daemon.Client, collector *Collector) func(name str
 			// here is addressed to a session that has been working for a while
 			// (server.Deps.SendToSession).
 			SendToSession: sendVia(executors(o, fleetConfig(collector.Config(), f), orchestrator.Claude{Send: dc.SendText})),
-			ReviewWorkdir: reviewWorkdir(jobStoreDir, codexStateDir(o.configPath)),
+			ReviewWorkdir: reviewWorkdir(jobStoreDir, o.runtimeDir()),
 		}
 		// Left nil without a board, as deps leaves the first fleet's: the route
 		// then says this fleet has no board instead of writing somewhere else.
 		if o.transfers != nil && f.BoardPath != "" {
 			fd.Transfer = func(ctx context.Context, id string, r orchestrator.TransferRequest) (orchestrator.TransferView, error) {
+				if o.shareSessions {
+					main, err := o.useMainTransfer(f, id, r)
+					if err != nil {
+						return orchestrator.TransferView{}, err
+					}
+					if main {
+						return o.primary.transfer(ctx, f.Name, id, r)
+					}
+				}
 				return o.transfers.Do(ctx, f.Name, id, r, transferOps(o, collector, dc, f, wizard, dispatcherOf(f)))
 			}
-			fd.Previous = func(key string) []string { return o.transfers.Previous(f.Name, key) }
+			fd.Previous = func(key string) []string {
+				if o.shareSessions {
+					return primaryTransfers().Previous(f.Name, key)
+				}
+				return o.transfers.Previous(f.Name, key)
+			}
 		}
 		if f.BoardPath != "" {
 			boardDir := f.BoardPath
@@ -148,7 +171,7 @@ func newFleets(o runOpts, dc *daemon.Client, collector *Collector) func(name str
 			}
 		}
 		if o.transfers != nil {
-			guardFleet(o.transfers, &fd)
+			guardFleet(o, &fd)
 		}
 		return fd, nil
 	}
@@ -171,7 +194,7 @@ func fleetAppointer(o runOpts, f fleet.Fleet, dc *daemon.Client, collector *Coll
 			return server.ErrOrchestratorTaken
 		}
 		if !isClaude(short) {
-			store, e := codexruntime.OpenStore(codexStateDir(o.configPath))
+			store, e := codexruntime.OpenStore(o.runtimeDir())
 			if e != nil {
 				return e
 			}
@@ -262,14 +285,28 @@ func switchLead(path string, c *Collector, name, expected, next string) error {
 	return nil
 }
 
+// The main panel can bind a new owner before it knows whether the message
+// arrived. Both windows must keep that owner reserved until reconciliation.
+func (o runOpts) transferBlocks(key string) bool {
+	if o.transfers != nil && (o.transfers.Reserved(key) || o.transfers.Retired(key)) {
+		return true
+	}
+	if !o.shareSessions {
+		return false
+	}
+	dir := filepath.Join(filepath.Dir(config.DefaultPath()), "transfers")
+	return orchestrator.CheckSession(dir, key) != nil
+}
+
 type gateHeld struct{}
 
-func beginCardEdit(t *orchestrator.Transfers) func(context.Context, string) (context.Context, func(), error) {
+func beginCardEdit(o runOpts) func(context.Context, string) (context.Context, func(), error) {
+	t := o.transfers
 	return func(ctx context.Context, path string) (context.Context, func(), error) {
 		if !t.Gate.TryRLock() {
 			return ctx, nil, orchestrator.ErrBusy
 		}
-		if owner, e := board.ReadOwner(path); e == nil && owner.Session != "" && (t.Reserved(owner.Session) || t.Retired(owner.Session)) {
+		if owner, e := board.ReadOwner(path); e == nil && owner.Session != "" && o.transferBlocks(owner.Session) {
 			t.Gate.RUnlock()
 			return ctx, nil, orchestrator.ErrBusy
 		}
@@ -277,7 +314,8 @@ func beginCardEdit(t *orchestrator.Transfers) func(context.Context, string) (con
 	}
 }
 
-func guardFleet(t *orchestrator.Transfers, fd *server.FleetDeps) {
+func guardFleet(o runOpts, fd *server.FleetDeps) {
+	t := o.transfers
 	if send := fd.SendToSession; send != nil {
 		fd.SendToSession = func(ctx context.Context, key, text string) error {
 			if ctx.Value(gateHeld{}) != t {
@@ -286,7 +324,7 @@ func guardFleet(t *orchestrator.Transfers, fd *server.FleetDeps) {
 				}
 				defer t.Gate.RUnlock()
 			}
-			if t.Reserved(key) || t.Retired(key) {
+			if o.transferBlocks(key) {
 				return executor.ErrConflict
 			}
 			return send(ctx, key, text)
@@ -311,7 +349,7 @@ func guardFleet(t *orchestrator.Transfers, fd *server.FleetDeps) {
 				}
 				defer t.Gate.RUnlock()
 			}
-			if t.Reserved(a.Session) || t.Retired(a.Session) {
+			if o.transferBlocks(a.Session) {
 				return orchestrator.Result{}, orchestrator.ErrBusy
 			}
 			return cleanup(ctx, a)

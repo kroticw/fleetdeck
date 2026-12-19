@@ -11,10 +11,9 @@ import SwiftUI
 //
 // Top to bottom: the head, the one row of cards the session worked on, and
 // its live terminal (LiveTerminal.swift). Both rows are there, at their
-// height, before the terminal is fitted, and never change it: every pane size
-// is the session's, for everyone watching it (live-terminal.md §6). What comes
-// and goes -- a Codex session's requests, the terminal's own notices -- lies
-// over the terminal.
+// height, before the terminal is fitted. A pending Codex request only adds a
+// header button. Only the operator opening its panel changes the space above
+// the terminal (live-terminal.md §6).
 
 nonisolated(unsafe) private var liveSheets: Int32 = 0
 
@@ -218,12 +217,12 @@ struct SessionSheetRoot: View {
                 .overlay(alignment: .bottom) { Rectangle().fill(Design.border).frame(height: 1) }
             VStack(spacing: Design.gap) {
                 CardsRowView(model: model).frame(height: cardsHeight)
-                ZStack(alignment: .bottom) {
+                VStack(spacing: 0) {
+                    RequestPanel(model: model.pending)
                     if let terminal = model.terminal {
                         TerminalHost(terminal: terminal) { model.placed($0) }
                             .id(ObjectIdentifier(terminal))
                     }
-                    RequestsView(model: model.pending)
                 }
                 .padding(Design.gap)
                 .background(RoundedRectangle(cornerRadius: Design.radius).fill(Design.surface))
@@ -270,6 +269,7 @@ private struct SheetHead: View {
             .font(Design.mono(11.5))
             .foregroundStyle(Design.textMuted)
             .fixedSize()
+            RequestButton(model: model.pending)
             Button { model.close() } label: { Text("✕") }
                 .buttonStyle(RoundIconButtonStyle(size: Design.button, foreground: Design.textMuted))
                 .help(t["close_session"])

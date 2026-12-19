@@ -152,6 +152,7 @@ public final class SizeFollower {
     /// The pane's size the session was last given, by attach, by a resize, or
     /// under a take-back: a pane that settles where it was sends nothing.
     private var gate: ResizeGate?
+    private var observer = false
     private var settle: Int?
     private var reclaim: Int?
     private var wider = false
@@ -186,6 +187,7 @@ public final class SizeFollower {
     /// A socket that attaches at `size` was opened.
     public func connected(at size: Geometry) {
         stream = .connecting
+        observer = false
         gate = ResizeGate(attachedAt: size)
         shortOfPane = false
         forgetSize()
@@ -193,7 +195,11 @@ public final class SizeFollower {
     }
 
     /// The bridge attached: sizes can go through.
-    public func ready() {
+    public func ready(writable: Bool = true) {
+        // The Codex runtime ignores a viewer's initial size and all resizes
+        // until it owns input. A hidden pane must still send its first fit.
+        if observer && writable { gate = nil }
+        observer = !writable
         stream = .open
         tellSession()
     }
@@ -304,8 +310,13 @@ public final class SizeFollower {
     }
 
     private func tellSession() {
-        guard stream == .open, let size = host.fit(), let next = gate?.next(size) else { return }
-        sendSize(next)
+        guard stream == .open, let size = host.fit() else { return }
+        if gate == nil {
+            gate = ResizeGate(attachedAt: size)
+        } else if gate?.next(size) == nil {
+            return
+        }
+        sendSize(size)
         shortOfPane = false
         standUp()
     }

@@ -13,11 +13,15 @@ final class RequestModel {
     /// What the last answer or reading of the requests came to, in the server's words.
     private(set) var requestsSaid = ""
     private(set) var answering = false
+    private(set) var disclosure = RequestDisclosure()
+
+    func toggle() { disclosure.toggle() }
 
     func reset() {
         reading?.cancel()
         posting?.cancel()
         reading = nil
+        disclosure = RequestDisclosure()
         requestsAt = nil
         short = ""
         requests = []
@@ -57,6 +61,7 @@ final class RequestModel {
                 requests = []
                 if requestsSaid.isEmpty { requestsSaid = why.text }
             }
+            disclosure.update(tokens: requests.map(\.token), failed: !requestsSaid.isEmpty)
         }
     }
 
@@ -74,11 +79,40 @@ final class RequestModel {
             refreshRequests()
         }
     }
-
-
 }
 
-/// A Codex session's requests, over the foot of its terminal while there are any.
+struct RequestButton: View {
+    let model: RequestModel
+
+    var body: some View {
+        if model.disclosure.available {
+            Button { model.toggle() } label: {
+                Image(systemName: model.disclosure.expanded ? "chevron.up" : "questionmark.bubble")
+            }
+            .buttonStyle(RoundIconButtonStyle(foreground: Design.attn))
+            .help(model.strings["request_toggle"])
+            .accessibilityLabel(model.strings["request_toggle"])
+        }
+    }
+}
+
+/// Only a deliberate press in the header makes room above the terminal.
+/// Keep the terminal mounted and leave its prompt visible for long requests.
+struct RequestPanel: View {
+    let model: RequestModel
+
+    var body: some View {
+        if model.disclosure.expanded {
+            ScrollView {
+                RequestsView(model: model)
+            }
+            .frame(maxHeight: 180)
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+}
+
+/// Shared with the transfer preview, which has no terminal of its own.
 struct RequestsView: View {
     let model: RequestModel
 
@@ -105,6 +139,13 @@ private struct RequestRow: View {
     let request: CodexRequest
     @State private var drafts: [String: String] = [:]
 
+    private func buttons<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack { content() }
+            VStack(alignment: .leading) { content() }
+        }
+    }
+
     var body: some View {
         let t = model.strings
         VStack(alignment: .leading, spacing: 6) {
@@ -113,7 +154,7 @@ private struct RequestRow: View {
                 Text(title).font(.callout.bold())
                 if let command { Text(command).font(.callout.monospaced()).textSelection(.enabled) }
                 ForEach(details, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
-                HStack {
+                buttons {
                     ForEach(CodexRequest.decisions, id: \.self) { decision in
                         Button(t["request_\(decision)"]) { model.answer(RequestAnswer(token: request.token, decision: decision)) }
                     }
@@ -123,7 +164,7 @@ private struct RequestRow: View {
                 ForEach(questions, id: \.id) { q in
                     Text(q.header.flatMap { $0.isEmpty ? nil : $0 } ?? t["request_question"]).font(.callout.bold())
                     if let asked = q.question { Text(asked).font(.callout) }
-                    HStack {
+                    buttons {
                         if q.options.isEmpty {
                             TextField(t["request_question"], text: Binding(get: { drafts[q.id] ?? "" }, set: { drafts[q.id] = $0 }))
                         }

@@ -29,8 +29,6 @@ enum BoardLayout {
     static let boardPadding: CGFloat = 16
     static let boardBottom: CGFloat = 12
     static let columnGap: CGFloat = 16
-    static let columnWidth: CGFloat = 214
-    static let emptyWidth: CGFloat = 120
     static let foldedWidth: CGFloat = 44
 }
 
@@ -242,7 +240,7 @@ private struct Columns: View {
                 .overlay(alignment: .topLeading) {
                     if let tile = model.dragged {
                         TileView(tile: tile, column: tile.stage, strings: model.strings)
-                            .frame(width: BoardLayout.columnWidth - 16)
+                            .frame(width: model.widths.width(tile.stage, empty: false) - 16)
                             .opacity(0.92)
                             .shadow(color: Design.shadow, radius: 12, y: 6)
                             .position(model.dragAt)
@@ -259,6 +257,50 @@ private struct Columns: View {
 
     private func stage(at point: CGPoint) -> String? {
         frames.first { $0.value.contains(point) }?.key
+    }
+}
+
+/// The column's trailing padding is outside its cards and scrollbar.
+struct ColumnGrip: NSViewRepresentable {
+    let model: BoardModel
+    let column: BoardColumn
+
+    func makeNSView(context: Context) -> Handle { Handle() }
+
+    func updateNSView(_ view: Handle, context: Context) {
+        view.width = model.widths.width(column.stage, empty: column.empty)
+        view.toolTip = "\(model.strings["column_resize"]) · \(column.stage)"
+        view.resize = { width, done in model.resizeColumn(column.stage, to: width, done: done) }
+    }
+
+    final class Handle: NSView {
+        var width: CGFloat = 0
+        var resize: ((CGFloat, Bool) -> Void)?
+        private var start: (x: CGFloat, width: CGFloat)?
+
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            start = (event.locationInWindow.x, width)
+        }
+
+        override func mouseDragged(with event: NSEvent) { move(event, done: false) }
+
+        override func mouseUp(with event: NSEvent) {
+            move(event, done: true)
+            start = nil
+        }
+
+        private func move(_ event: NSEvent, done: Bool) {
+            guard let start else { return }
+            let delta = event.locationInWindow.x - start.x
+            if delta == 0 && width == start.width { return }
+            // Like the side panels, stop at 60% of the window. Preserve a
+            // wider saved size when dragging back after the window shrank.
+            let limit = (window?.contentView?.bounds.width ?? .infinity) * 0.6
+            resize?(min(start.width + delta, max(start.width, limit)), done)
+        }
     }
 }
 
@@ -326,18 +368,27 @@ private struct ColumnView: View {
                     ScrollView(.vertical) {
                         VStack(spacing: Design.gap) {
                             ForEach(column.ghosts) { GhostView(ghost: $0, strings: t) }
-                            ForEach(column.tiles) { tile in
-                                TileView(tile: tile, column: column.stage, strings: t)
-                                    .opacity(model.dragged?.path == tile.path ? 0.4 : 1)
-                                    .matchedGeometryEffect(id: tile.path, in: flip)
-                                    .contentShape(RoundedRectangle(cornerRadius: 12))
-                                    .onTapGesture { model.open(tile) }
-                                    .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("boardContent"))
-                                        .onChanged { drag in
-                                            if model.dragged == nil { model.dragStarted(tile) }
-                                            model.dragMoved(to: drag.location, over: stageAt(drag.location))
-                                        }
-                                        .onEnded { _ in model.dragEnded() })
+                            if column.stage == "done", !column.recent.isEmpty {
+                                SectionLabel(text: "\(t["done_recent"]) · \(column.recent.count)")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            tiles(column.recent)
+                            if !column.older.isEmpty {
+                                let searching = !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                Button { model.toggleOlder() } label: {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: column.olderExpanded ? "chevron.down" : "chevron.right")
+                                        Text(t["done_older"])
+                                        Spacer(minLength: 0)
+                                        Text("\(column.older.count)").monospacedDigit()
+                                    }
+                                    .font(Design.ui(Design.fsXs, .semibold))
+                                    .padding(6)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(HoverButtonStyle(radius: Design.radiusSm))
+                                .disabled(searching)
+                                if column.olderExpanded { tiles(column.older) }
                             }
                         }
                         .background(ScrollViewFinder(name: "column:\(column.stage)") { name, view in
@@ -347,15 +398,39 @@ private struct ColumnView: View {
                     .scrollIndicators(.automatic)
                 }
                 .padding(EdgeInsets(top: 10, leading: 8, bottom: 8, trailing: 8))
-                .frame(width: column.empty ? BoardLayout.emptyWidth : BoardLayout.columnWidth)
+                .frame(width: model.widths.width(column.stage, empty: column.empty))
                 .frame(maxHeight: .infinity, alignment: .top)
             }
         }
         .background(RoundedRectangle(cornerRadius: Design.radiusLg).fill(ground(verdict, over)))
         .overlay(RoundedRectangle(cornerRadius: Design.radiusLg).strokeBorder(outline(verdict, over), lineWidth: 2))
+        .overlay(alignment: .trailing) {
+            if !column.folded {
+                ColumnGrip(model: model, column: column)
+                    .frame(width: 8)
+                    .frame(maxHeight: .infinity)
+            }
+        }
         .opacity(verdict == .refused ? 0.45 : 1)
         .animation(model.reduceMotion ? nil : .easeOut(duration: 0.12), value: verdict)
         .animation(model.reduceMotion ? nil : .easeOut(duration: 0.12), value: over)
+    }
+
+    private func tiles(_ group: ArraySlice<BoardTile>) -> some View {
+        let t = model.strings
+        return ForEach(group) { tile in
+            TileView(tile: tile, column: column.stage, strings: t)
+                .opacity(model.dragged?.path == tile.path ? 0.4 : 1)
+                .matchedGeometryEffect(id: tile.path, in: flip)
+                .contentShape(RoundedRectangle(cornerRadius: 12))
+                .onTapGesture { model.open(tile) }
+                .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("boardContent"))
+                    .onChanged { drag in
+                        if model.dragged == nil { model.dragStarted(tile) }
+                        model.dragMoved(to: drag.location, over: stageAt(drag.location))
+                    }
+                    .onEnded { _ in model.dragEnded() })
+        }
     }
 
     /// Where a dragged card can go: open columns under the controls' glass,
@@ -406,6 +481,7 @@ struct TileView: View {
                         Text(session)
                             .font(Design.mono(Design.fs2xs, tile.stopped ? .semibold : .regular))
                             .foregroundStyle(tile.stopped ? Design.textMuted : Design.textFaint)
+                            .lineLimit(1).truncationMode(.middle).help(session)
                     }
                 }
                 if let status = tile.status {
@@ -414,12 +490,20 @@ struct TileView: View {
                         .foregroundStyle(status == .failed ? Design.danger : status == .slow ? Design.attn : Design.textMuted)
                 }
                 if let badge = tile.badge {
-                    HStack {
-                        let (ink, fill) = badgeColours(badge)
-                        Badge(text: t[badge.wordKey], fill: fill, foreground: ink, dot: true)
-                            .frame(height: 20)
-                        Spacer(minLength: 6)
-                        Text("\(tile.progress)%").font(Design.mono(Design.fs2xs)).foregroundStyle(Design.textFaint)
+                    let (ink, fill) = badgeColours(badge)
+                    let progress = Text("\(tile.progress)%").font(Design.mono(Design.fs2xs)).foregroundStyle(Design.textFaint)
+                    ViewThatFits(in: .horizontal) {
+                        HStack {
+                            Badge(text: t[badge.wordKey], fill: fill, foreground: ink, dot: true)
+                                .frame(height: 20)
+                            Spacer(minLength: 6)
+                            progress
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t[badge.wordKey]).font(Design.ui(Design.fs2xs, .semibold))
+                                .foregroundStyle(ink).fixedSize(horizontal: false, vertical: true)
+                            progress
+                        }
                     }
                 }
                 if tile.showsBar {

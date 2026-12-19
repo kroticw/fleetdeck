@@ -79,7 +79,7 @@ func isClaudeDaemon(pid int) bool {
 // uid, so a stand's would be the operator's. A daemon that does not come up
 // is an error; the panel still runs, as it did without a daemon before.
 func ensureDaemon(ctx context.Context, o runOpts, agent config.AgentConfig, list func(context.Context) ([]daemon.Session, error)) (*ownedDaemon, error) {
-	if o.standSocket != "" {
+	if o.standSocket != "" || o.shareSessions {
 		return nil, nil
 	}
 	if _, err := list(ctx); !errors.Is(err, daemon.ErrDaemonUnavailable) {

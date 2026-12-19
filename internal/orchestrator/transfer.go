@@ -150,6 +150,28 @@ func pendingState(state string) bool {
 	return false
 }
 
+// CheckSession reads the other panel's journal at the time of the request.
+// A snapshot taken at dev startup misses subsequent handoffs.
+func CheckSession(dir, key string) error {
+	t := NewTransfers(dir)
+	if t.loadErr != nil || t.Reserved(key) || t.Retired(key) {
+		return executor.ErrConflict
+	}
+	return nil
+}
+
+// Request resolves an action by the original preview. The action body does
+// not carry a trustworthy card or transfer kind.
+func (t *Transfers) Request(fleet, id string) (TransferRequest, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	r, ok := t.records[id]
+	if !ok || t.loadErr != nil || r.Fleet != fleet {
+		return TransferRequest{}, false
+	}
+	return r.Request, true
+}
+
 func (t *Transfers) Reserved(key string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()

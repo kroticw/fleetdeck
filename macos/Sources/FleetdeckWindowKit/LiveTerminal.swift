@@ -1,6 +1,15 @@
 import AppKit
+import Carbon.HIToolbox
 import FleetdeckCore
 import SwiftTerm
+
+private final class SessionTerminalView: TerminalView {
+    var pasteImage: (() -> Bool)?
+
+    override func paste(_ sender: Any) {
+        if pasteImage?() != true { super.paste(sender) }
+    }
+}
 
 // A session's live terminal drawn natively: SwiftTerm over
 // GET /api/sessions/{short}/pty, the port of web/js/liveterminal.js (read
@@ -61,7 +70,7 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
     public var notice: String {
         if !streamError.isEmpty { return streamError }
         if !actionError.isEmpty { return actionError }
-        if readOnly { return strings["terminal_read_only"] }
+        if readOnly { return strings[short.hasPrefix("codex:") ? "terminal_codex_observer" : "terminal_read_only"] }
         if unfitted { return strings["terminal_not_fitted"] }
         return ""
     }
@@ -92,7 +101,7 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
     /// stream into this view, as SwiftTerm's own state is.
     private var mouseEncoding = MouseEncodingTracker()
     private var wheel = WheelFollower()
-    private var wheelMonitor: Any?
+    private var inputMonitor: Any?
     private var focusWatch: NSKeyValueObservation?
 
     /// The pane and the session's size: ResizeGate for the pane's own sizes,
@@ -137,9 +146,11 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
         self.palette = palette
         fontSize = fontKey.flatMap { TerminalFont.stored(UserDefaults.standard.object(forKey: $0)) } ?? TerminalFont.defaultSize
         // As xterm was built: \n is a new line, and 2000 rows of scrollback.
-        terminal = TerminalView(frame: .zero, font: LiveTerminal.font(fontSize),
-                                options: TerminalOptions(convertEol: true, scrollback: 2000))
+        let view = SessionTerminalView(frame: .zero, font: LiveTerminal.font(fontSize),
+                                       options: TerminalOptions(convertEol: true, scrollback: 2000))
+        terminal = view
         super.init(frame: .zero)
+        view.pasteImage = { [weak self] in self?.pasteImage() ?? false }
         terminal.autoresizingMask = [.width, .height]
         terminal.terminalDelegate = self
         // Plain addresses are no links: the window opens nothing for them.
@@ -276,15 +287,20 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
     private func control(_ text: String) {
         switch TerminalProtocol.control(text) {
         case .ready(let canWrite):
-            attached = true
             writable = canWrite
             readOnly = !canWrite
+            if attached {
+                follower.ready(writable: canWrite)
+                changed()
+                return
+            }
+            attached = true
             failures = 0
             streamError = ""
             changed()
             onReady?()
             // The pane may have moved while the bridge was attaching.
-            follower.ready()
+            follower.ready(writable: canWrite)
         case .error(let message):
             actionError = message
             changed()
@@ -338,11 +354,8 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
             changed()
             return
         }
-        guard writable else {
-            actionError = strings["terminal_read_only"]
-            changed()
-            return
-        }
+        // The read-only note follows the lease and clears when this view owns input.
+        guard writable else { return }
         socket.send(.data(Data(bytes))) { _ in }
         if !actionError.isEmpty {
             actionError = ""
@@ -536,7 +549,28 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
         openCard?(found.path)
     }
 
-    // --- the wheel ----------------------------------------------------------------------
+    private func pasteImage() -> Bool {
+        guard short.hasPrefix("codex:") else { return false }
+        let types = NSPasteboard.general.types?.map(\.rawValue) ?? []
+        switch TerminalPaste.action(session: short, types: types) {
+        case .standard: return false
+        case .send(let byte): send(source: terminal, data: [byte])
+        case .unsupported:
+            actionError = strings["terminal_image_format"]
+            changed()
+        }
+        return true
+    }
+
+    // SwiftTerm encodes Ctrl with the active layout. Recognize the physical
+    // V key too, but leave every non-image keystroke to the terminal.
+    private func handleInput(_ event: NSEvent) -> Bool {
+        if event.type == .scrollWheel { return followWheel(event) }
+        guard let window, event.window === window, window.firstResponder === terminal,
+              event.modifierFlags.intersection([.control, .option, .shift, .command]) == .control,
+              event.keyCode == kVK_ANSI_V || event.characters(byApplyingModifiers: []) == "v" else { return false }
+        return pasteImage()
+    }
 
     /// The wheel is taken before SwiftTerm sees it while this view is in a
     /// window: SwiftTerm's scrollWheel cannot be overridden from here, and it
@@ -551,11 +585,11 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
             }
         }
         if window == nil {
-            if let wheelMonitor { NSEvent.removeMonitor(wheelMonitor) }
-            wheelMonitor = nil
-        } else if wheelMonitor == nil {
-            wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-                let taken = MainActor.assumeIsolated { self?.followWheel(event) ?? false }
+            if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
+            inputMonitor = nil
+        } else if inputMonitor == nil {
+            inputMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .keyDown]) { [weak self] event in
+                let taken = MainActor.assumeIsolated { self?.handleInput(event) ?? false }
                 return taken ? nil : event
             }
         }

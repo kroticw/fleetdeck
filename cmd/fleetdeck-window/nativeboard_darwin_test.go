@@ -22,13 +22,16 @@ type boardTileState struct {
 }
 
 type boardColumnState struct {
-	Stage   string           `json:"stage"`
-	Count   int              `json:"count"`
-	Folded  bool             `json:"folded"`
-	Empty   bool             `json:"empty"`
-	Tiles   []boardTileState `json:"tiles"`
-	Ghosts  []string         `json:"ghosts"`
-	Verdict string           `json:"verdict"`
+	RecentCount   int              `json:"recentCount"`
+	OlderExpanded bool             `json:"olderExpanded"`
+	Width         float64          `json:"width"`
+	Stage         string           `json:"stage"`
+	Count         int              `json:"count"`
+	Folded        bool             `json:"folded"`
+	Empty         bool             `json:"empty"`
+	Tiles         []boardTileState `json:"tiles"`
+	Ghosts        []string         `json:"ghosts"`
+	Verdict       string           `json:"verdict"`
 }
 
 type boardState struct {
@@ -109,6 +112,16 @@ func TestTheBoardIgnoresTheTitleBarsSafeArea(t *testing.T) {
 	}
 }
 
+func TestDraggingTheBoardColumnEdgeOnlyWidensThatStage(t *testing.T) {
+	s := boardStep(t, "resized")
+	if got := s.column("active").Width; got != 264 {
+		t.Fatalf("active width after a 50 pt drag = %v, want 264", got)
+	}
+	if got := s.column("review").Width; got != 214 {
+		t.Fatalf("neighbour changed width to %v", got)
+	}
+}
+
 // The columns in their order with their counts, done folded until opened, and
 // every tile in the state the snapshot gives it.
 func TestTheBoardDrawsItsColumnsAndTiles(t *testing.T) {
@@ -157,6 +170,19 @@ func TestFindCardKeepsTheCardsItFindsAndFoldingOpensDone(t *testing.T) {
 	}
 	if c := boardStep(t, "unfolded").column("done"); c.Folded || len(c.Tiles) != 24 {
 		t.Errorf("done unfolded: folded %v with %d tiles", c.Folded, len(c.Tiles))
+	}
+}
+
+func TestDoneShowsFifteenAndTemporarilyRevealsOldSearchResults(t *testing.T) {
+	for _, step := range []string{"unfolded", "older", "recent", "cleared"} {
+		c := boardStep(t, step).column("done")
+		if c.Count != 24 || c.RecentCount != 15 || c.OlderExpanded != (step == "older") {
+			t.Fatalf("%s: count=%d recent=%d expanded=%v", step, c.Count, c.RecentCount, c.OlderExpanded)
+		}
+	}
+	c := boardStep(t, "found old").column("done")
+	if c.Folded || !c.OlderExpanded || c.Count != 1 || c.RecentCount != 0 {
+		t.Fatalf("old match is not visible: %+v", c)
 	}
 }
 

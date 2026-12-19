@@ -311,3 +311,54 @@ func TestCodexWizardPinsBeforeSendingWithoutClaudeOrOrchestratorSection(t *testi
 		t.Fatalf("appointment %+v, sends %d, error %v", res, sent, err)
 	}
 }
+
+func TestSharedDevCannotChangeTheLeadOrConfirmAPreviousTransfer(t *testing.T) {
+	path, _, c, _ := twoFleetPanel(t, "")
+	o := runOpts{configPath: path, shareSessions: true, transfers: orchestrator.NewTransfers(t.TempDir())}
+	f, err := newFleets(o, deadDaemon(t), c)("B")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.SetOrchestratorSession(""); !errors.Is(err, errSharedLead) {
+		t.Errorf("unpin: %v", err)
+	}
+	if _, err := f.Appoint(t.Context(), orchestrator.Request{New: true}); !errors.Is(err, errSharedLead) {
+		t.Errorf("appoint: %v", err)
+	}
+	req := orchestrator.TransferRequest{Kind: "orchestrator", ExpectedSession: "b0000001", Executor: "codex"}
+	if _, err := f.Transfer(t.Context(), "", req); !errors.Is(err, errSharedLead) {
+		t.Errorf("preview: %v", err)
+	}
+	ops := orchestrator.TransferOps{Inspect: func(context.Context, orchestrator.TransferRequest) (orchestrator.Draft, error) {
+		return orchestrator.Draft{Activity: "idle", Revision: "previous"}, nil
+	}}
+	v, err := o.transfers.Do(t.Context(), "B", "", req, ops)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Transfer(t.Context(), v.ID, orchestrator.TransferRequest{Action: "confirm", Revision: v.Revision, Summary: "handoff"}); !errors.Is(err, errSharedLead) {
+		t.Errorf("previous confirmation: %v", err)
+	}
+	if got := c.Config().FleetList()[1].Orchestrator; got != "b0000001" {
+		t.Fatalf("pin changed: %q", got)
+	}
+}
+
+func TestSharedDevCannotResumeASessionRetiredByTheMainPanel(t *testing.T) {
+	path, cfg, c, _ := twoFleetPanel(t, "")
+	o := runOpts{configPath: path, shareSessions: true, transfers: orchestrator.NewTransfers(t.TempDir())}
+	d := deps(nil, deadDaemon(t), c, cfg, o)
+	dir := filepath.Join(filepath.Dir(config.DefaultPath()), "transfers")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{"stopping", "sent", "reviewed"} {
+		text := `{"Request":{"expectedSession":"b0000001"},"View":{"operationId":"main","state":"` + state + `"}}`
+		if err := os.WriteFile(filepath.Join(dir, "main.json"), []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.ResumeSession("b0000001"); !errors.Is(err, executor.ErrConflict) {
+			t.Errorf("%s: resume returned %v", state, err)
+		}
+	}
+}

@@ -150,3 +150,23 @@ private func requests(_ json: String) -> [CodexRequest] { try! JSONDecoder().dec
     #expect(e.requests(id: "codex:x").absoluteString == "http://127.0.0.1:7777/api/sessions/codex:x/requests")
     #expect(e.respond(id: "codex:x").absoluteString == "http://127.0.0.1:7777/api/sessions/codex:x/requests/respond")
 }
+
+@Test func requestsOpenOnlyByHandAndNeverCarryOverToANewQuestion() {
+    var panel = RequestDisclosure()
+    panel.update(tokens: ["first"], failed: false)
+    #expect(panel.available && !panel.expanded)
+    panel.toggle()
+    panel.update(tokens: ["first"], failed: false)
+    #expect(panel.expanded)
+    panel.update(tokens: ["second"], failed: false)
+    #expect(panel.available && !panel.expanded)
+    panel.toggle()
+    panel.update(tokens: [], failed: false)
+    #expect(!panel.available && !panel.expanded)
+    panel.update(tokens: [], failed: true)
+    #expect(panel.available && !panel.expanded)
+    panel.toggle()
+    #expect(panel.expanded)
+    panel.toggle()
+    #expect(!panel.expanded)
+}

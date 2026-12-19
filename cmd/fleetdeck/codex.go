@@ -35,6 +35,15 @@ func codexStateDir(configPath string) string {
 	return filepath.Join(filepath.Dir(configPath), "runtime")
 }
 
+// Sharing points the dev panel at the same runtime records and sockets.
+// Keep all other files, including daemon ownership, beside its own config.
+func (o runOpts) runtimeDir() string {
+	if o.shareSessions && o.standSocket == "" {
+		return codexStateDir(config.DefaultPath())
+	}
+	return codexStateDir(o.configPath)
+}
+
 // codexAllowed is whether this panel may start or resume Codex at all: a
 // stand without a Codex home of its own would reach the operator's real one.
 func codexAllowed(o runOpts, cfg config.Config) bool {
@@ -59,7 +68,7 @@ func codexAdapter(o runOpts, cfg config.Config) (executor.Adapter, error) {
 		}
 	}
 	return codex.NewAdapter(codex.Runtimes{
-		StateDir: codexStateDir(o.configPath),
+		StateDir: o.runtimeDir(),
 		Spawn:    codexruntime.StartSpec{Command: []string{exe}, ConfigPath: configPath, Board: board},
 	}), nil
 }
@@ -303,7 +312,7 @@ func externalCodex(o runOpts, collector *Collector, includeManaged bool) func(co
 		}
 		socket := filepath.Join(home, "app-server-control", "app-server-control.sock")
 		managed := map[string]string{}
-		dir := codexStateDir(o.configPath)
+		dir := o.runtimeDir()
 		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
 			store, err := codexruntime.OpenStore(dir)
 			if err != nil {

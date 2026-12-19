@@ -63,6 +63,7 @@ final class CardSheetModel {
     private(set) var chosen: DockPlace
     private(set) var sizes: [DockPlace: Double]
     private(set) var dockOpen: Bool
+    let dockRequests = RequestModel()
     private(set) var terminal: LiveTerminal?
     private(set) var attached = false
     private(set) var resuming = false
@@ -478,10 +479,15 @@ final class CardSheetModel {
             stopTerminal()
             return
         }
-        guard attachedShort != author.short else { return flipOnStand() }
+        if attachedShort == author.short {
+            dockRequests.strings = strings
+            dockRequests.pollRequests(snapshot)
+            return flipOnStand()
+        }
         stopTerminal()
         guard let endpoints else { return }
         attachedShort = author.short
+        dockRequests.bind(author.short, endpoints, strings)
         // No reconnect, as the page's xterm: folding and opening attaches anew.
         let made = LiveTerminal(endpoints: endpoints, short: author.short, reconnect: false, fontKey: dockFontKey,
                                 strings: strings, palette: palette())
@@ -513,6 +519,7 @@ final class CardSheetModel {
     }
 
     private func stopTerminal() {
+        dockRequests.reset()
         attachedShort = ""
         attached = false
         guard let terminal else { return }
@@ -1299,7 +1306,10 @@ private struct Dock: View {
             } else {
                 VStack(spacing: 0) {
                     DockHandle(model: model, place: place)
-                    if model.dockOpen { DockBody(model: model) }
+                    if model.dockOpen {
+                        RequestPanel(model: model.dockRequests)
+                        DockBody(model: model)
+                    }
                 }
             }
         }
@@ -1402,6 +1412,7 @@ private struct DockHandle: View {
                     .disabled(!room)
                     .accessibilityLabel(t["dock_right"]).help(room ? t["dock_right"] : t["dock_right_no_room"])
             }
+            RequestButton(model: model.dockRequests)
             Button(model.dockOpen ? t["dock_close"] : t["dock_open"]) { model.setOpen(!model.dockOpen) }
                 .buttonStyle(CapsuleButtonStyle())
                 .measured(model, "control")

@@ -144,7 +144,8 @@ type Collector struct {
 	now func() time.Time
 
 	// codexState is the Codex runtimes' state directory; empty lists none.
-	codexState string
+	codexState  string
+	doneHistory board.DoneHistory
 
 	// stalls judges every collected session's waiting verdict and stall,
 	// remembering between cycles how long a bare blocked flag has been seen.
@@ -608,6 +609,7 @@ func (c *Collector) Collect(ctx context.Context) state.Snapshot {
 			if err != nil {
 				fb.BoardError = err.Error()
 			} else {
+				c.doneHistory.Apply(f.BoardPath, scanned)
 				fb.Cards = scanned
 			}
 		}

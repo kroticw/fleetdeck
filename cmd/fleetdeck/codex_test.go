@@ -223,3 +223,57 @@ func TestLibraryScopesOpaqueReferencesByProfile(t *testing.T) {
 		t.Fatal("stale profile ref")
 	}
 }
+
+func TestDevSessionSharingKeepsConfigurationAndOwnershipSeparate(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	operator := config.DefaultPath()
+	o := runOpts{configPath: filepath.Join(filepath.Dir(operator), "dev", "7818", "config.yaml"), port: 7818}
+	if o.runtimeDir() == codexStateDir(operator) {
+		t.Fatal("dev shared runtimes by default")
+	}
+	record := daemonOwnership(o)
+	o.shareSessions = true
+	if o.runtimeDir() != codexStateDir(operator) || daemonOwnership(o) != record {
+		t.Fatal("only the runtime directory should be shared")
+	}
+	owned, err := ensureDaemon(t.Context(), o, config.AgentConfig{}, func(context.Context) ([]daemon.Session, error) {
+		t.Fatal("shared dev panel tried to manage the daemon")
+		return nil, nil
+	})
+	if err != nil || owned != nil {
+		t.Fatalf("daemon ownership: %v, %v", owned, err)
+	}
+	o.standSocket = "/test/isolated.sock"
+	if o.runtimeDir() == codexStateDir(operator) {
+		t.Fatal("test stand reached real sessions")
+	}
+}
+
+func TestDevSharingRejectsIncorrectPanelConfigOrIsolatedStand(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dev := filepath.Join(filepath.Dir(config.DefaultPath()), "dev", "7818", "config.yaml")
+	for _, o := range []runOpts{
+		{configPath: config.DefaultPath(), port: 7818, shareSessions: true},
+		{configPath: dev, port: 7819, shareSessions: true},
+		{configPath: dev, port: 7818, standSocket: "isolated", shareSessions: true},
+		{configPath: dev, shareSessions: true},
+	} {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := serve(ctx, o); err == nil || !strings.Contains(err.Error(), "shared sessions require") {
+			t.Errorf("invalid sharing config accepted: %v", err)
+		}
+	}
+}
+
+func TestSharedDevLeavesWakeAndToolPollingToMainPanel(t *testing.T) {
+	for _, shared := range []bool{true, false} {
+		var d server.Deps
+		var o runOpts
+		o.shareSessions = shared
+		poll := wireFleetAutomation(t.Context(), o, nil, &d)
+		if (poll == nil) != shared || (d.FleetOpened == nil) != shared {
+			t.Errorf("shared=%t, poll=%t, wake=%t", shared, poll != nil, d.FleetOpened != nil)
+		}
+	}
+}

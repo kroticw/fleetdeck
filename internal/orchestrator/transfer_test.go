@@ -215,3 +215,27 @@ func TestDirectoryRecoveryNeedsAnExactPathBeforePreparing(t *testing.T) {
 		t.Fatal(sent, err)
 	}
 }
+
+func TestCheckSessionReadsTheCurrentJournalAndRejectsUnreadableState(t *testing.T) {
+	dir := t.TempDir()
+	if err := CheckSession(dir, codexKey); err != nil {
+		t.Fatal(err)
+	}
+	tr := NewTransfers(dir)
+	row := transferRecord{Request: TransferRequest{ExpectedSession: codexKey}, View: TransferView{ID: "handed", State: "sent"}}
+	if err := tr.save(row); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSession(dir, codexKey); !errors.Is(err, executor.ErrConflict) {
+		t.Fatalf("retired: %v", err)
+	}
+	if err := CheckSession(dir, "another"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bad.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSession(dir, "another"); !errors.Is(err, executor.ErrConflict) {
+		t.Fatalf("invalid journal: %v", err)
+	}
+}

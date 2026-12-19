@@ -269,6 +269,10 @@ func (t *Terminal) Read(p []byte) (int, error) {
 		}
 		if ev.Writable != nil {
 			t.writable.Store(*ev.Writable)
+			// Wake the bridge on a lease change even when the screen is idle.
+			if len(ev.Data) == 0 && !ev.Reset && ev.End == "" {
+				return 0, nil
+			}
 		}
 		if ev.End != "" {
 			return 0, io.EOF

@@ -15,6 +15,22 @@ make dev-app DEV_OPEN=0         # build only, and print the command that opens i
 - **Who opens it.** Opening a window happens on the screen of whoever is at the machine. A session builds with `DEV_OPEN=0` and hands the printed `open` command to the person watching the screen; it does not open the window itself. A session does not build over a dev app that is running either: `make dev-app` removes the bundle first.
 - **The SDK.** The first line of the output names the macOS SDK the build links against (see "The SDK" below).
 
+## Sharing Codex sessions
+
+A regular dev panel keeps its Codex runtimes next to its port-specific configuration. To work with the installed panel's sessions, quit the existing dev window and add `--share-sessions` to the printed open command. For example, after building with `make dev-app DEV_PORT=7779 DEV_OPEN=0`, run the following command from the checkout.
+
+```bash
+open -n "$PWD/bin/fleetdeck-dev.app" --args -url http://127.0.0.1:7779/ --share-sessions
+```
+
+The dev panel uses the same Codex records and sockets as the installed panel. Typing, answering a request, starting a session or stopping it affects the real fleet. The first attached view owns input. Close that session's sheet or fold its terminal in the original window to give the next attached view input. Leave the main app running to handle the orchestrator's background commands and automatic wake-up. The dev panel keeps its own settings and does not start or take ownership of the Claude daemon in this mode.
+
+Use the main window to appoint, unpin or replace an orchestrator. A dev window sharing sessions refuses these operations before touching the lead because the two panels keep separate pins and transfer journals. Before resuming a session, the dev panel checks the main panel’s current journal too. Pending and retired sessions stay unavailable, as do resumes when the journal cannot be read.
+
+Both windows can transfer an assigned card. The installed panel handles preview, confirmation, status and session resumption under its own transfer lock. Its configuration determines the target executor. The shared dev panel checks the listener on 127.0.0.1:7777 against the installed Fleetdeck executable in /Applications or ~/Applications. Keep the main window running. If it is unavailable, check the operation in the main window before retrying. There is no local retry of a failed handoff. While the main journal reports a pending transfer or an uncertain delivery, the dev panel also blocks card edits, panel messages and session cleanup for the affected sessions. Picking an executor for a new card without a session still works locally.
+
+The flag is available only in a dev window and is incompatible with an isolated stand. Omit it on the next launch to use the dev panel's own Codex runtimes again.
+
 ## Closing it
 
 Quit it: ⌘Q, or Quit from its Dock menu. Its panel was started with `--owner-pid` and goes by itself once the window's process is gone. The red button only hides the window, and the panel stays. To check that nothing of it is left:
@@ -53,10 +69,10 @@ The dev app's window writes the copy at every start, from the operator's config 
 
 What a dev panel may write to it, each only when asked from its page:
 
-- `orchestrator.session`, pinning or unpinning the orchestrator;
+- `orchestrator.session`, pinning or unpinning the orchestrator outside shared mode,
 - `session_labels`, a session's name;
 - `fleets`, a fleet added;
-- a fleet's orchestrator, appointed from the wizard (drawn natively in the window since phase 5c).
+- a fleet's orchestrator, appointed from the wizard outside shared mode.
 
 At the next start all of that is replaced from the operator's config, with one exception: **a fleet made from a dev panel is kept**, since it was made there and the operator's config does not have it. Beside each copy, `copied-fleets.json` records the names of the operator's fleets it was made with. A fleet of the previous copy that is not among them was made in a dev app, and is carried into the new copy whole, unless a fleet of the operator's config has its name now — that one stays — or its board or orchestrator, when the copy would not load with both, and the window's log says the fleet was left out. A fleet the operator removed or renamed since the previous copy is not brought back.
 
@@ -68,7 +84,7 @@ Why a copy: a panel reads its config once, at its start, and changes it by readi
 
 ## Shared on purpose
 
-- **The fleet daemon.** The dev panel lists, opens and types into the real sessions. Attaching and resizing a terminal from it is real, for everyone attached.
+- **The Claude Code daemon.** The dev panel lists, opens and types into real Claude Code sessions. Attaching and resizing a terminal from it is real, for everyone attached.
 - **The boards.** Cards made or changed from the dev panel are real cards, committed to the board's git history.
 - **Adding a fleet** makes its board or workspace for real, and adds the folder to `permissions.additionalDirectories` in `~/.claude/settings.json`, the file every Claude Code session on the machine reads. It does not set Claude Code's statusline: the steps say `statusline: not set by a dev app`, and the statusline stays the installed app's.
 

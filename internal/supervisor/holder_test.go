@@ -104,3 +104,15 @@ func TestStopHolderWithNothingAtTheURLHasNothingToDo(t *testing.T) {
 		t.Fatalf("StopHolder on an empty port = %v, want nil", err)
 	}
 }
+
+func TestSharedWindowRejectsForeignPanelEvenWhenItAnswers(t *testing.T) {
+	needLsof(t)
+	addr, _, _ := startForeign(t, "listen")
+	port, err := portOf("http://" + addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if InstalledPanelOn(t.Context(), port) {
+		t.Fatal("a different executable was accepted as the installed panel")
+	}
+}
