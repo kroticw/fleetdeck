@@ -38,6 +38,7 @@ final class BoardModel {
     /// The columns as drawn: the snapshot with what the board waits on on top.
     private(set) var view: BoardView = .columns([])
     private(set) var folded: Set<String>
+    private(set) var widths: BoardWidths
     /// "Find card".
     var query = "" {
         didSet {
@@ -122,6 +123,7 @@ final class BoardModel {
         self.defaults = defaults
         caller = SurfaceCaller(name: name)
         folded = BoardFolds.folded(defaults)
+        widths = BoardWidths(defaults)
         docsSort = DocsSort.read(defaults)
         liveBoards += 1
     }
@@ -279,8 +281,14 @@ final class BoardModel {
     func isolate() {
         defaults = UserDefaults(suiteName: "fleetdeck-board-probe-\(UUID().uuidString)") ?? defaults
         folded = BoardFolds.folded(defaults)
+        widths = BoardWidths(defaults)
         docsSort = DocsSort.read(defaults)
         redraw()
+    }
+
+    func resizeColumn(_ stage: String, to width: Double, done: Bool) {
+        widths.resize(stage, to: width)
+        if done { widths.save(stage, defaults) }
     }
 
     func toggleFold(_ stage: String) {
@@ -1040,6 +1048,7 @@ final class NativeBoard {
         host.layoutSubtreeIfNeeded()
         let columns: [[String: Any]] = model.columns.map { c in
             var column: [String: Any] = [
+                "width": model.widths.width(c.stage, empty: c.empty),
                 "stage": c.stage, "count": c.count, "folded": c.folded, "empty": c.empty,
                 "tiles": c.tiles.map { t -> [String: Any] in
                     ["path": t.path, "status": t.status?.wordKey ?? "", "badge": t.badge?.wordKey ?? "",
@@ -1165,6 +1174,27 @@ public func testNativeBoardRun(_ pointer: UnsafeMutableRawPointer, _ command: Un
                 if let docs = try? JSONDecoder().decode([Doc].self, from: Data(rest.utf8)) { model.setDocs(docs) }
             case "find":
                 model.query = rest
+            case "resize":
+                // Hit the padding next to the real column scroll view. This
+                // also catches a grip with no height or a view blocking it.
+                guard let window = board.host.window, let parent = board.host.superview,
+                      let scroll = model.scrollView("column:\(rest)") else { return board.state() }
+                let rect = scroll.convert(scroll.bounds, to: nil)
+                let point = NSPoint(x: rect.maxX + 4, y: rect.midY)
+                guard let target = board.host.hitTest(parent.convert(point, from: nil)) as? ColumnGrip.Handle else {
+                    return board.state()
+                }
+                let number = window.windowNumber
+                func event(_ type: NSEvent.EventType, _ dx: CGFloat) -> NSEvent? {
+                    NSEvent.mouseEvent(with: type, location: NSPoint(x: point.x + dx, y: point.y), modifierFlags: [],
+                                       timestamp: 0, windowNumber: number, context: nil,
+                                       eventNumber: 0, clickCount: 1, pressure: 1)
+                }
+                if let down = event(.leftMouseDown, 0), let drag = event(.leftMouseDragged, 25), let up = event(.leftMouseUp, 50) {
+                    target.mouseDown(with: down)
+                    target.mouseDragged(with: drag)
+                    target.mouseUp(with: up)
+                }
             case "fold":
                 model.toggleFold(rest)
             case "drag":

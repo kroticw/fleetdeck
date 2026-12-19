@@ -36,6 +36,7 @@ public struct Strings: Sendable {
         "no_sessions": ("No sessions", "Нет сессий"),
         "only_orchestrator": ("No sessions besides the orchestrator", "Кроме оркестратора сессий нет"),
         "background_task": ("background task", "фоновая задача"),
+        "column_resize": ("Drag to resize the column", "Потяните, чтобы изменить ширину колонки"),
         "column_fold": ("fold the column away", "свернуть колонку"),
         "column_unfold": ("bring the column back", "развернуть колонку"),
         "folded_running": ("sessions running", "сессий в работе"),

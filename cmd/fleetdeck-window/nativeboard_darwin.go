@@ -113,6 +113,7 @@ func probeNativeBoardForTest(f *frame) boardProbe {
 	snap := probeBoardSnapshot()
 	out.states["listed"] = run(b, "snapshot:"+snap)
 	C.fd_test_turn_run_loop(0.3)
+	out.states["resized"] = run(b, "resize:active")
 	out.states["found"] = run(b, "find:draw")
 	run(b, "find:")
 	out.states["unfolded"] = run(b, "fold:done")

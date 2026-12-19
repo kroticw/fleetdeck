@@ -493,3 +493,25 @@ private func at(_ seconds: TimeInterval) -> Date { Date(timeIntervalSince1970: s
         #expect(BoardSection.allCases.map { english[$0.labelKey] } == ["Board", "Docs"])
     }
 }
+
+@Test func boardWidthsFollowStagesAcrossFoldsEmptyColumnsAndRelaunches() throws {
+    let suite = "fleetdeck-tests-\(UUID().uuidString)"
+    let d = try #require(UserDefaults(suiteName: suite))
+    defer { d.removePersistentDomain(forName: suite) }
+    var widths = BoardWidths(d)
+    #expect(widths.width("active", empty: false) == 214)
+    #expect(widths.width("review", empty: true) == 120)
+    widths.resize("active", to: 273.8)
+    #expect(widths.width("active", empty: true) == 274)
+    #expect(BoardWidths(d).width("active", empty: false) == 214, "wait for mouse up")
+    widths.save("active", d)
+    widths.resize("done", to: 308)
+    widths.save("done", d)
+    BoardFolds.toggle("done", d)
+    let restored = BoardWidths(d)
+    #expect(restored.width("active", empty: false) == 274)
+    #expect(restored.width("done", empty: true) == 308)
+    #expect(restored.width("review", empty: false) == 214)
+    widths.resize("active", to: -100)
+    #expect(widths.width("active", empty: false) == 120)
+}

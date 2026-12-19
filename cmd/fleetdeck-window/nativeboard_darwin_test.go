@@ -22,6 +22,7 @@ type boardTileState struct {
 }
 
 type boardColumnState struct {
+	Width   float64          `json:"width"`
 	Stage   string           `json:"stage"`
 	Count   int              `json:"count"`
 	Folded  bool             `json:"folded"`
@@ -106,6 +107,16 @@ func TestTheBoardIgnoresTheTitleBarsSafeArea(t *testing.T) {
 		if s := boardStep(t, step); s.DrawnTop != 0 {
 			t.Errorf("%s: the board's island begins %v pt down its layer, want 0", step, s.DrawnTop)
 		}
+	}
+}
+
+func TestDraggingTheBoardColumnEdgeOnlyWidensThatStage(t *testing.T) {
+	s := boardStep(t, "resized")
+	if got := s.column("active").Width; got != 264 {
+		t.Fatalf("active width after a 50 pt drag = %v, want 264", got)
+	}
+	if got := s.column("review").Width; got != 214 {
+		t.Fatalf("neighbour changed width to %v", got)
 	}
 }
 

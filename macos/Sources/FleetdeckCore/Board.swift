@@ -80,6 +80,34 @@ public func dropVerdict(from: String, session: String, to stage: String) -> Drop
 
 // --- folding ------------------------------------------------------------------------
 
+/// Each stage keeps its own width. Until the first drag, empty columns
+/// still shrink and filled ones return to their original size.
+public struct BoardWidths: Sendable {
+    private var sizes: [String: Double] = [:]
+    private static let minimum = 120.0
+    private static func key(_ stage: String) -> String { "fleetdeck-board-width-\(stage)" }
+
+    public init(_ defaults: UserDefaults) {
+        for stage in boardStages + [otherStage] {
+            let value = defaults.double(forKey: Self.key(stage))
+            if value.isFinite && value >= Self.minimum { sizes[stage] = value.rounded() }
+        }
+    }
+
+    public func width(_ stage: String, empty: Bool) -> Double {
+        sizes[stage] ?? (empty ? Self.minimum : 214)
+    }
+
+    public mutating func resize(_ stage: String, to width: Double) {
+        guard width.isFinite else { return }
+        sizes[stage] = max(Self.minimum, width.rounded())
+    }
+
+    public func save(_ stage: String, _ defaults: UserDefaults) {
+        if let width = sizes[stage] { defaults.set(width, forKey: Self.key(stage)) }
+    }
+}
+
 /// Done is the one column that folds, and it is folded until the operator
 /// opens it; the choice is kept in defaults (the page's localStorage key).
 public enum BoardFolds {
