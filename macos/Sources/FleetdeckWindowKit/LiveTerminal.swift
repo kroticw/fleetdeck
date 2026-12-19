@@ -290,7 +290,7 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
             writable = canWrite
             readOnly = !canWrite
             if attached {
-                // A lease change on the same socket is not a new attachment.
+                follower.ready(writable: canWrite)
                 changed()
                 return
             }
@@ -300,7 +300,7 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
             changed()
             onReady?()
             // The pane may have moved while the bridge was attaching.
-            follower.ready()
+            follower.ready(writable: canWrite)
         case .error(let message):
             actionError = message
             changed()

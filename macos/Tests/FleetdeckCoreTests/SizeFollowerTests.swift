@@ -913,3 +913,30 @@ private func afterOwnSize() -> Client {
     column.stop()
     #expect(column.timers.count == 0)
 }
+
+@MainActor @Test func takingInputSendsTheObserversSizeOnceWithoutARepaint() {
+    let client = Client(cols: 80, rows: 24, timers: Clock())
+    client.follower.ready(writable: false)
+    #expect(client.resizes.isEmpty)
+    client.follower.ready(writable: true)
+    client.follower.ready(writable: true)
+    client.follower.paneMoved()
+    client.timers.tick()
+    #expect(client.resizes == [Geometry(cols: 80, rows: 24)])
+}
+
+@MainActor @Test func aHiddenObserverSendsItsGeometryWhenVisibleAndForgetsThePreviousLeaseOnReconnect() {
+    let client = Client(cols: 80, rows: 24, timers: Clock())
+    client.follower.ready(writable: false)
+    client.pane.hidden = true
+    client.follower.ready(writable: true)
+    #expect(client.resizes.isEmpty)
+    client.pane.hidden = false
+    client.follower.paneMoved()
+    client.timers.tick()
+    #expect(client.resizes == [Geometry(cols: 80, rows: 24)])
+    client.follower.ready(writable: false)
+    client.reconnect()
+    client.follower.ready(writable: true)
+    #expect(client.resizes.isEmpty)
+}
