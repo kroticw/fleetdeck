@@ -26,25 +26,21 @@ type cachedBoard struct {
 const reconcileAfter = 30 * time.Second
 
 type cachedCard struct {
-	stamp cardStamp
+	stamp unix.Stat_t
 	card  Card
 }
 
 // The change time catches writes that restore both length and mtime.
 // Recheck identity and permissions even when the watcher missed an event.
-type cardStamp struct {
-	device, inode     uint64
-	mode              uint32
-	size              int64
-	modified, changed unix.Timespec
+func sameCardStamp(a, b *unix.Stat_t) bool {
+	return a.Dev == b.Dev && a.Ino == b.Ino && a.Mode == b.Mode &&
+		a.Size == b.Size && a.Mtim == b.Mtim && a.Ctim == b.Ctim
 }
 
-func stampOf(path string) (cardStamp, bool) {
+func stampOf(path string) (unix.Stat_t, bool) {
 	var st unix.Stat_t
-	if err := unix.Stat(path, &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFREG {
-		return cardStamp{}, false
-	}
-	return cardStamp{device: uint64(st.Dev), inode: st.Ino, mode: uint32(st.Mode), size: st.Size, modified: st.Mtim, changed: st.Ctim}, true
+	err := unix.Stat(path, &st)
+	return st, err == nil && st.Mode&unix.S_IFMT == unix.S_IFREG
 }
 
 // Scan checks membership and every file's metadata on each pass. Only
@@ -80,7 +76,7 @@ func (c *ScanCache) scanAt(root string, now time.Time, parse func(string) (Card,
 	next := make(map[string]cachedCard, len(prev))
 	cards, err := scan(root, func(path string) (Card, error) {
 		before, ok := stampOf(path)
-		if prior, hit := prev[path]; ok && hit && !dirty[path] && prior.stamp == before {
+		if prior, hit := prev[path]; ok && hit && !dirty[path] && sameCardStamp(&prior.stamp, &before) {
 			next[path] = prior
 			card := prior.card
 			card.Links = slices.Clone(card.Links)
@@ -88,7 +84,7 @@ func (c *ScanCache) scanAt(root string, now time.Time, parse func(string) (Card,
 		}
 		card, err := parse(path)
 		if ok && err == nil && card.ParseError == "" {
-			if after, valid := stampOf(path); valid && after == before {
+			if after, valid := stampOf(path); valid && sameCardStamp(&after, &before) {
 				saved := card
 				saved.Links = slices.Clone(card.Links)
 				next[path] = cachedCard{stamp: before, card: saved}
