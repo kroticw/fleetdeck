@@ -22,14 +22,16 @@ type boardTileState struct {
 }
 
 type boardColumnState struct {
-	Width   float64          `json:"width"`
-	Stage   string           `json:"stage"`
-	Count   int              `json:"count"`
-	Folded  bool             `json:"folded"`
-	Empty   bool             `json:"empty"`
-	Tiles   []boardTileState `json:"tiles"`
-	Ghosts  []string         `json:"ghosts"`
-	Verdict string           `json:"verdict"`
+	RecentCount   int              `json:"recentCount"`
+	OlderExpanded bool             `json:"olderExpanded"`
+	Width         float64          `json:"width"`
+	Stage         string           `json:"stage"`
+	Count         int              `json:"count"`
+	Folded        bool             `json:"folded"`
+	Empty         bool             `json:"empty"`
+	Tiles         []boardTileState `json:"tiles"`
+	Ghosts        []string         `json:"ghosts"`
+	Verdict       string           `json:"verdict"`
 }
 
 type boardState struct {
@@ -168,6 +170,19 @@ func TestFindCardKeepsTheCardsItFindsAndFoldingOpensDone(t *testing.T) {
 	}
 	if c := boardStep(t, "unfolded").column("done"); c.Folded || len(c.Tiles) != 24 {
 		t.Errorf("done unfolded: folded %v with %d tiles", c.Folded, len(c.Tiles))
+	}
+}
+
+func TestDoneShowsFifteenAndTemporarilyRevealsOldSearchResults(t *testing.T) {
+	for _, step := range []string{"unfolded", "older", "recent", "cleared"} {
+		c := boardStep(t, step).column("done")
+		if c.Count != 24 || c.RecentCount != 15 || c.OlderExpanded != (step == "older") {
+			t.Fatalf("%s: count=%d recent=%d expanded=%v", step, c.Count, c.RecentCount, c.OlderExpanded)
+		}
+	}
+	c := boardStep(t, "found old").column("done")
+	if c.Folded || !c.OlderExpanded || c.Count != 1 || c.RecentCount != 0 {
+		t.Fatalf("old match is not visible: %+v", c)
 	}
 }
 

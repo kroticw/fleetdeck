@@ -108,6 +108,7 @@ public struct Snapshot: Decodable, Sendable, Equatable {
 /// One card as internal/board.Card marshals it. A head (`cards=heads`) has no
 /// body and no links, and both read empty.
 public struct Card: Decodable, Sendable, Equatable {
+    public var doneOrder = 0
     public var path: String?
     public var id: String?
     public var zone: String?
@@ -147,7 +148,7 @@ public struct Card: Decodable, Sendable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case path, id, zone, stage, progress, session, executor, repo, worktree, created, title, body, links, parseError
+        case path, id, zone, stage, progress, session, executor, repo, worktree, created, title, body, links, parseError, doneOrder
     }
 
     public init(from decoder: Decoder) throws {
@@ -166,6 +167,7 @@ public struct Card: Decodable, Sendable, Equatable {
         body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
         links = try c.decodeIfPresent([String].self, forKey: .links) ?? []
         parseError = try c.decodeIfPresent(String.self, forKey: .parseError)
+        doneOrder = try c.decodeIfPresent(Int.self, forKey: .doneOrder) ?? 0
     }
 }
 

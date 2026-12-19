@@ -515,3 +515,28 @@ private func at(_ seconds: TimeInterval) -> Date { Date(timeIntervalSince1970: s
     widths.resize("active", to: -100)
     #expect(widths.width("active", empty: false) == 120)
 }
+
+@Test func doneGroupsByTransitionThenSortsEachGroupByNumber() throws {
+    let ids = [1, 2, 3] + Array(990...1004)
+    let rows = ids.map { n in
+        #"{"path":"\#(n).md","id":"T-\#(n)","stage":"done","doneOrder":\#(n == 1 ? 42 : 0),"title":"task \#(n)"}"#
+    }
+    let snap = try board((rows + [#"{"path":"x","id":"T-8","stage":"active"}"#, #"{"path":"y","id":"T-9","stage":"active"}"#]).joined(separator: ","))
+    var state = BoardState()
+    let view = state.view(snap, folded: [])
+    let done = try #require(column(view, "done"))
+    #expect(done.count == 18)
+    #expect(done.recent.map(\.path) == (991...1004).reversed().map { "\($0).md" } + ["1.md"])
+    #expect(done.older.map(\.path) == ["990.md", "3.md", "2.md"])
+    #expect(!done.olderExpanded)
+    #expect(column(view, "active")?.tiles.map(\.path) == ["x", "y"])
+    state.query = "task 990"
+    let found = try #require(column(state.view(snap), "done"))
+    #expect(!found.folded && found.olderExpanded)
+    #expect(found.older.map(\.path) == ["990.md"])
+    state.query = ""
+    #expect(column(state.view(snap), "done")?.folded == true)
+    #expect(column(state.view(snap, folded: []), "done")?.olderExpanded == false)
+    state.showOlder = true
+    #expect(column(state.view(snap, folded: []), "done")?.olderExpanded == true)
+}

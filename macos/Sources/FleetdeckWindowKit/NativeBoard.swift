@@ -291,6 +291,11 @@ final class BoardModel {
         if done { widths.save(stage, defaults) }
     }
 
+    func toggleOlder() {
+        state.showOlder.toggle()
+        redraw()
+    }
+
     func toggleFold(_ stage: String) {
         folded = BoardFolds.toggle(stage, defaults)
         redraw()
@@ -1049,6 +1054,7 @@ final class NativeBoard {
         let columns: [[String: Any]] = model.columns.map { c in
             var column: [String: Any] = [
                 "width": model.widths.width(c.stage, empty: c.empty),
+                "recentCount": c.recent.count, "olderExpanded": c.olderExpanded,
                 "stage": c.stage, "count": c.count, "folded": c.folded, "empty": c.empty,
                 "tiles": c.tiles.map { t -> [String: Any] in
                     ["path": t.path, "status": t.status?.wordKey ?? "", "badge": t.badge?.wordKey ?? "",
@@ -1195,6 +1201,8 @@ public func testNativeBoardRun(_ pointer: UnsafeMutableRawPointer, _ command: Un
                     target.mouseDragged(with: drag)
                     target.mouseUp(with: up)
                 }
+            case "older":
+                model.toggleOlder()
             case "fold":
                 model.toggleFold(rest)
             case "drag":

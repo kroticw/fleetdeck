@@ -187,6 +187,10 @@ In the fleetdeck app on macOS 26 the board fills the window, and the orchestrato
 
 Drag the right edge of any expanded board column to resize it. Each stage keeps its own width across launches. Folding and reopening the done column restores its width.
 
+The expanded `done` column shows the last 15 cards moved there. Click **Older** to show the rest and click again to hide them. Each group lists the highest card number first. Searching temporarily reveals matches even in a folded column. Clearing the search restores the previous view.
+
+Fleetdeck uses the board's Git history at launch and tracks moves as they happen while the panel is running. If fewer than 15 transitions are known, the highest numbered remaining cards fill the available places.
+
 The type in a live terminal — the orchestrator column's and the session panel's — is resized from the keyboard while the terminal has the focus: Cmd+= (or Cmd+Shift+=) makes it bigger, Cmd+- smaller, Cmd+0 brings back the 12 px it starts at. It goes from 9 to 24 px, and each of the two places remembers its own size across launches. A bigger type in the same pane leaves fewer columns, and the columns are the session's own: every change reshapes the session for everyone attached to it, a `claude attach` in Terminal.app included, just as dragging the column's edge does. So the new size is shown over the terminal for a moment — the type's and the session's, as in "14 px · session 69 × 25" — and at either end of the range the same note says that it is the limit.
 
 The same three steps are buttons too: A−, the current size, and A+. In the orchestrator column they sit in the strip at its top, beside the fold button; in the session panel, in its header beside the session's name. The size between them is the button that brings back 12 px. Each does exactly what its key does, and the button that cannot do anything at the current size is greyed out: A− at 9 px, A+ at 24 px, the size at 12 px. Pressing one leaves the keyboard focus in the terminal. When the session panel is too narrow to hold them beside the session's name and the close button, its header leaves them out; the keys still work there.

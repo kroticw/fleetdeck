@@ -368,18 +368,27 @@ private struct ColumnView: View {
                     ScrollView(.vertical) {
                         VStack(spacing: Design.gap) {
                             ForEach(column.ghosts) { GhostView(ghost: $0, strings: t) }
-                            ForEach(column.tiles) { tile in
-                                TileView(tile: tile, column: column.stage, strings: t)
-                                    .opacity(model.dragged?.path == tile.path ? 0.4 : 1)
-                                    .matchedGeometryEffect(id: tile.path, in: flip)
-                                    .contentShape(RoundedRectangle(cornerRadius: 12))
-                                    .onTapGesture { model.open(tile) }
-                                    .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("boardContent"))
-                                        .onChanged { drag in
-                                            if model.dragged == nil { model.dragStarted(tile) }
-                                            model.dragMoved(to: drag.location, over: stageAt(drag.location))
-                                        }
-                                        .onEnded { _ in model.dragEnded() })
+                            if column.stage == "done", !column.recent.isEmpty {
+                                SectionLabel(text: "\(t["done_recent"]) · \(column.recent.count)")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            tiles(column.recent)
+                            if !column.older.isEmpty {
+                                let searching = !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                Button { model.toggleOlder() } label: {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: column.olderExpanded ? "chevron.down" : "chevron.right")
+                                        Text(t["done_older"])
+                                        Spacer(minLength: 0)
+                                        Text("\(column.older.count)").monospacedDigit()
+                                    }
+                                    .font(Design.ui(Design.fsXs, .semibold))
+                                    .padding(6)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(HoverButtonStyle(radius: Design.radiusSm))
+                                .disabled(searching)
+                                if column.olderExpanded { tiles(column.older) }
                             }
                         }
                         .background(ScrollViewFinder(name: "column:\(column.stage)") { name, view in
@@ -405,6 +414,23 @@ private struct ColumnView: View {
         .opacity(verdict == .refused ? 0.45 : 1)
         .animation(model.reduceMotion ? nil : .easeOut(duration: 0.12), value: verdict)
         .animation(model.reduceMotion ? nil : .easeOut(duration: 0.12), value: over)
+    }
+
+    private func tiles(_ group: ArraySlice<BoardTile>) -> some View {
+        let t = model.strings
+        return ForEach(group) { tile in
+            TileView(tile: tile, column: column.stage, strings: t)
+                .opacity(model.dragged?.path == tile.path ? 0.4 : 1)
+                .matchedGeometryEffect(id: tile.path, in: flip)
+                .contentShape(RoundedRectangle(cornerRadius: 12))
+                .onTapGesture { model.open(tile) }
+                .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("boardContent"))
+                    .onChanged { drag in
+                        if model.dragged == nil { model.dragStarted(tile) }
+                        model.dragMoved(to: drag.location, over: stageAt(drag.location))
+                    }
+                    .onEnded { _ in model.dragEnded() })
+        }
     }
 
     /// Where a dragged card can go: open columns under the controls' glass,

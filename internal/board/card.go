@@ -53,7 +53,10 @@ var (
 )
 
 type Card struct {
-	Path string `json:"path"`
+	// DoneOrder is a snapshot-only rank, higher for more recent transitions.
+	// Zero means no transition was observed or found in the board's history.
+	DoneOrder int    `json:"doneOrder,omitempty"`
+	Path      string `json:"path"`
 	// ID is the card's permanent identifier, "T-NNN" as the board's
 	// new_card.py writes it: the one thing about a card that a person can
 	// read off the screen, say out loud, and hand to card_path.py to get
