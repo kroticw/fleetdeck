@@ -76,6 +76,49 @@ private func requests(_ json: String) -> [CodexRequest] { try! JSONDecoder().dec
     #expect(h.snapshot(closed, short: "ab") == 3, "a failed history is asked for again with the next snapshot")
 }
 
+@Test func snapshotsDoNotDisplaceASlowHistoryRetry() throws {
+    var history = CardsHistory()
+    let snap = snapshot(#"{"cards":[{"path":"/a","session":"ab"}]}"#)
+    let firstRequest = history.snapshot(snap, short: "ab")
+    let first = try #require(firstRequest)
+    history.answered(first, .failure(Refusal("offline")))
+    let retryRequest = history.snapshot(snap, short: "ab")
+    let retry = try #require(retryRequest)
+    #expect(history.snapshot(snap, short: "ab") == nil)
+    history.answered(retry, .failure(Refusal("busy")))
+    #expect(history.row == .failed("busy"))
+    let nextRequest = history.snapshot(snap, short: "ab")
+    let next = try #require(nextRequest)
+    #expect(history.snapshot(snap, short: "ab") == nil)
+    let chain = cards(#"[{"path":"/a"}]"#)
+    history.answered(next, .success(chain))
+    #expect(history.row == .chain(chain))
+    #expect(history.snapshot(snap, short: "ab") == nil)
+}
+
+@Test func changedCardsAndReopeningSupersedeAPendingRetry() throws {
+    var history = CardsHistory()
+    let before = snapshot(#"{"cards":[]}"#)
+    let after = snapshot(#"{"cards":[{"path":"/a","session":"ab"}]}"#)
+    let firstRequest = history.snapshot(before, short: "ab")
+    let first = try #require(firstRequest)
+    history.answered(first, .failure(Refusal("offline")))
+    let retryRequest = history.snapshot(before, short: "ab")
+    let retry = try #require(retryRequest)
+    let changedRequest = history.snapshot(after, short: "ab")
+    let changed = try #require(changedRequest)
+    history.answered(retry, .success([]))
+    #expect(history.row == .failed("offline"))
+    #expect(history.snapshot(after, short: "ab") == nil)
+    history.cancel()
+    let reopenedRequest = history.snapshot(after, short: "ab")
+    let reopened = try #require(reopenedRequest)
+    history.answered(changed, .failure(Refusal("late")))
+    #expect(history.row == .failed("offline"))
+    history.answered(reopened, .success([]))
+    #expect(history.row == .none)
+}
+
 @Test func anOlderAnswerIsNeverDrawnOverANewerOne() {
     var h = CardsHistory()
     _ = h.snapshot(snapshot(#"{"cards":[]}"#), short: "ab")
