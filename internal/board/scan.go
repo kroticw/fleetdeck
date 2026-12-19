@@ -42,8 +42,12 @@ func CardsDir(boardDir string) string {
 // which is worse than one explicit convention with a clear error when it
 // is not met.
 func Scan(dir string) ([]Card, error) {
+	return scan(dir, ParseCard)
+}
+
+func scan(dir string, parse func(string) (Card, error)) ([]Card, error) {
 	cardsDir := CardsDir(dir)
-	cards, err := readCardsIn(cardsDir)
+	cards, err := readCards(cardsDir, parse)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("%w: %s", ErrNoCardsDir, cardsDir)
@@ -59,6 +63,10 @@ func Scan(dir string) ([]Card, error) {
 // directory means: a board that is not one for Scan, a board with no archive
 // yet for SessionCards.
 func readCardsIn(dir string) ([]Card, error) {
+	return readCards(dir, ParseCard)
+}
+
+func readCards(dir string, parse func(string) (Card, error)) ([]Card, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -69,7 +77,7 @@ func readCardsIn(dir string) ([]Card, error) {
 			continue
 		}
 		p := filepath.Join(dir, e.Name())
-		c, err := ParseCard(p)
+		c, err := parse(p)
 		if err != nil {
 			c = Card{Path: p, ParseError: err.Error()}
 		}

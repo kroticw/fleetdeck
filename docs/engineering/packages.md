@@ -6,7 +6,7 @@ Like the rest of `docs/engineering/`, this page is English only.
 
 ## The panel's own packages
 
-- **`internal/board`** reads and writes Markdown cards. Ordinary field updates and the dedicated `TransferOwner` operation share a write lock. Transfers compare the previous pair and file revision before replacing both identity fields.
+- **`internal/board`** reads and writes Markdown cards. Ordinary field updates and the dedicated `TransferOwner` operation share a write lock. Transfers compare the previous pair and file revision before replacing both identity fields. The collector reuses successfully parsed cards between polls. It checks directory entries, file identity, permissions, size and change times each pass, then rereads the whole board on the first pass after 30 seconds. Watch events invalidate paths before the refresh delay. A lost watch or an overflow invalidates the board. Direct scans for writes, review and ownership checks bypass this cache.
 - **`internal/executor`** defines adapter contracts, provider keys and session roles. **`internal/codex`** adapts managed sessions. **`internal/codexruntime`** owns a TUI, the native App Server connection and private IPC. Discovery and paginated history use a separate read-only connection.
 - **`internal/buildinfo`** — says which build of the panel is running: its version, the binary's path, the commit it was built from, and when. It rides on every snapshot, which is how the app tells which panel answers it.
 - **`internal/config`** — loads and saves the YAML configuration described in [configuration.md](../en/configuration.md). A missing file is a set of defaults, not a failure. A malformed file is a failure.

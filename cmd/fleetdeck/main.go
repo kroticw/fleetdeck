@@ -172,21 +172,21 @@ func poll(ctx context.Context, interval time.Duration, refresh func(context.Cont
 	}
 }
 
-// watchBoard runs board.Watch on boardDir's cards subdirectory (board.CardsDir)
+// watchBoard watches the cards subdirectory using the collector's scan cache
 // so an edit made by an agent or in the operator's own editor reaches the panel
 // when it happens rather than up to a poll interval later (spec section 5: the
 // board is ordinary markdown that anything may edit). This must watch the same
-// directory Collect's board.Scan call actually reads, or a card edit would wake
+// directory the collector scans, or a card edit would wake
 // the panel to re-scan a directory with nothing new in it.
 //
 // A board that cannot be watched — unconfigured, missing, removed while running —
 // does not take the panel down. It is reported once and the panel goes on polling,
 // the same way an unreachable daemon does not stop the board from being served.
-func watchBoard(ctx context.Context, boardDir string, onChange func()) {
+func (c *Collector) watchBoard(ctx context.Context, boardDir string, onChange func()) {
 	if boardDir == "" {
 		return
 	}
-	if err := board.Watch(ctx, board.CardsDir(boardDir), onChange); err != nil {
+	if err := c.cardScan.Watch(ctx, boardDir, onChange); err != nil {
 		log.Printf("board watch: %v (the panel keeps running; board edits will be picked up by the next poll)", err)
 	}
 }
@@ -492,21 +492,12 @@ type runOpts struct {
 	// configuration file has no server.port of its own but the default, and a
 	// test stand must not take the default: it belongs to the operator's panel.
 	port int
-	// watch watches one fleet's board; nil is watchBoard. A test counts the
-	// watches a panel starts through it.
-	watch func(ctx context.Context, boardDir string, onChange func())
+	// watchStarted lets the stand count watches without replacing the collector's watcher.
+	watchStarted func(boardDir string)
 	// live is the configuration as the settings page last left it; nil is
 	// the one the panel started with, which is all a test or a subcommand has.
 	live      func() config.Config
 	transfers *orchestrator.Transfers
-}
-
-// boardWatch is o.watch, or watchBoard when none was given.
-func (o runOpts) boardWatch() func(ctx context.Context, boardDir string, onChange func()) {
-	if o.watch != nil {
-		return o.watch
-	}
-	return watchBoard
 }
 
 // runWith is run with every option, serving until a signal arrives.
@@ -663,7 +654,13 @@ func serve(parent context.Context, o runOpts) error {
 	)
 	p.liveNotify = func() config.NotifyConfig { return collector.Config().Notify }
 
-	live := &liveFleets{ctx: ctx, collector: collector, watch: o.boardWatch(), refresh: p.refresh}
+	watch := func(ctx context.Context, root string, refresh func()) {
+		if o.watchStarted != nil {
+			o.watchStarted(root)
+		}
+		collector.watchBoard(ctx, root, refresh)
+	}
+	live := &liveFleets{ctx: ctx, collector: collector, watch: watch, refresh: p.refresh}
 	o.transfers = orchestrator.NewTransfers(filepath.Join(filepath.Dir(o.configPath), "transfers"))
 	d := deps(p, dc, collector, cfg, o)
 	d.External = externalCodex(o, collector, false)

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kroticw/fleetdeck/internal/board"
 	"github.com/kroticw/fleetdeck/internal/config"
 	"github.com/kroticw/fleetdeck/internal/daemon"
 	"github.com/kroticw/fleetdeck/internal/daemon/daemontest"
@@ -1000,5 +1001,39 @@ func TestCollectCarriesTheLimitsLabels(t *testing.T) {
 	snap := NewCollector(cfg, deadDaemon(t), nil, t.TempDir()).Collect(context.Background())
 	if snap.LimitsLabels["claude"] != "подписка Max" {
 		t.Fatalf("labels = %v", snap.LimitsLabels)
+	}
+}
+
+func TestCollectComputesDoneOrderAfterEachCachedScan(t *testing.T) {
+	root := t.TempDir()
+	dir := board.CardsDir(root)
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.BoardPath = root
+	cfg.UsageEnabled = false
+	c := NewCollector(cfg, deadDaemon(t), nil, t.TempDir())
+	writeSampleCard(t, dir)
+	first := c.Collect(t.Context())
+	if len(first.Cards) != 1 || first.Cards[0].Stage != "active" {
+		t.Fatal("missing active card")
+	}
+	path := first.Cards[0].Path
+	if err := os.WriteFile(path, []byte("---\nstage: done\n---\n# finished\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	done := c.Collect(t.Context())
+	if len(done.Cards) != 1 || done.Cards[0].DoneOrder <= 0 {
+		t.Fatal("missing completion order")
+	}
+	hit := c.Collect(t.Context())
+	if len(hit.Cards) != 1 || hit.Cards[0].DoneOrder != done.Cards[0].DoneOrder {
+		t.Fatal("order lost on a cache hit")
+	}
+	writeSampleCard(t, dir)
+	reopened := c.Collect(t.Context())
+	if len(reopened.Cards) != 1 || reopened.Cards[0].DoneOrder != 0 || done.Cards[0].Stage != "done" || first.Cards[0].Stage != "active" {
+		t.Fatal("card state leaked between snapshots")
 	}
 }
