@@ -12,6 +12,10 @@ Run `go test -count=1 -v ./scripts/codexprobe -run 'TestControlLive(SharedThread
 
 `TestControlLiveBoardRoot` used the separate root reported by the API in `command/exec` with implicit temp grants excluded. The command wrote a disposable card and review reply. It failed under read-only access and without the grant. Terminal launch adds `--add-dir` under the same explicit opt-in. These checks use no inference. Native tool calls and permission answers are exercised with protocol fixtures. A live model, an actual Desktop client and a write initiated by a model still require end-to-end checks.
 
+## Local context fallback
+
+When a live runtime has no context reading, Fleetdeck looks for the newest valid token count in the last 4 MiB of the thread's local journal. It reads backwards in disjoint blocks starting at 64 KiB, joining split lines before parsing them. A partial final record does not hide an earlier valid one. Reads of different journals can proceed independently. A cached reading belongs to one file identity, size and modification time.
+
 ## Environment and scope
 
 Measured on macOS with `codex-cli 0.166.0` on 2026-11-04. Experiments used an explicitly created disposable Git repository, read-only sandbox and `on-request` approvals. No existing task was submitted, stopped or resumed. No credential file was read or copied. The normal CLI used the user's existing configuration; a disposable CWD does not isolate global plugins, hooks or MCP configuration. No hook-trust bypass was used.
