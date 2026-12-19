@@ -11,7 +11,7 @@ The terminals in the macOS window are native (SwiftTerm, `LiveTerminal.swift`). 
    - screen bytes and keystrokes travel as binary frames;
    - the page sends `{"type":"resize","cols","rows"}` as a text frame.
 
-   `writable` is false when the panel has no control key. The terminal then shows the session but cannot type.
+   A Claude Code terminal without a control key or a Codex view without the input lease is read-only. The bridge repeats the ready frame when input ownership changes, even on an idle screen. The window updates the existing terminal without reattaching or replaying keys.
 3. The terminal socket uses the daemon's **short** id. The digest uses the **full** session id, because the transcript file is named after it. Mixing the two produced "transcript not found" on every session (measured).
 4. How a stream ends is carried in the close code:
 

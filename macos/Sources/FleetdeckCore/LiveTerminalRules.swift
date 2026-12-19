@@ -1,4 +1,23 @@
 import Foundation
+import UniformTypeIdentifiers
+
+public enum TerminalPaste: Equatable {
+    case standard
+    case send(UInt8)
+    case unsupported
+
+    public static func action(session: String, types: [String]) -> Self {
+        guard session.hasPrefix("codex:") else { return .standard }
+        let offered = types.compactMap { UTType($0) }
+        guard !offered.contains(where: { $0.conforms(to: .plainText) || $0.conforms(to: .fileURL) }) else {
+            return .standard
+        }
+        // Codex reads the local pasteboard on Ctrl+V. No file path or
+        // clipboard bytes need to travel through the terminal.
+        if offered.contains(where: { $0 == .png || $0 == .tiff || $0 == .jpeg }) { return .send(0x16) }
+        return offered.contains(where: { $0.conforms(to: .image) }) ? .unsupported : .standard
+    }
+}
 
 // The rules of a live terminal that need no view and no socket, ported from
 // web/js/liveterminal.js, terminalfont.js, terminallinks.js, card.js

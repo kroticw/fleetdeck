@@ -64,7 +64,7 @@ const maxCloseReason = 123
 // Frames, both ways:
 //
 //   - daemon to browser, binary: the session's terminal bytes, as they arrive;
-//   - daemon to browser, text: {"type":"ready","writable":bool} once on connect, and
+//   - daemon to browser, text: {"type":"ready","writable":bool} on connect and on input ownership changes, and
 //     {"type":"error","error":"..."} when something the browser asked for was refused;
 //   - browser to daemon, binary: keystrokes, written into the session unchanged;
 //   - browser to daemon, text: {"type":"resize","cols":N,"rows":M}.
@@ -133,7 +133,8 @@ func (d Deps) handlePTY(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	if err := writeControl(ctx, conn, map[string]any{"type": "ready", "writable": term.Writable()}); err != nil {
+	writable := term.Writable()
+	if err := writeControl(ctx, conn, map[string]any{"type": "ready", "writable": writable}); err != nil {
 		return
 	}
 
@@ -142,7 +143,7 @@ func (d Deps) handlePTY(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		defer close(streamDone)
 		defer cancel()
-		pumpToBrowser(ctx, conn, term, func() (websocket.StatusCode, string) { return d.streamEnding(ctx, session) })
+		pumpToBrowser(ctx, conn, term, writable, func() (websocket.StatusCode, string) { return d.streamEnding(ctx, session) })
 	}()
 	pumpToSession(ctx, conn, term)
 
@@ -246,10 +247,16 @@ func boundedInt(s, name string, maxValue int) (int, error) {
 // pumpToBrowser copies the session's bytes into binary frames until the stream ends,
 // then closes the socket with a code that says how it ended. A kick names itself;
 // a plain end of stream does not, and explainEOF is asked what it meant.
-func pumpToBrowser(ctx context.Context, conn *websocket.Conn, term Terminal, explainEOF func() (websocket.StatusCode, string)) {
+func pumpToBrowser(ctx context.Context, conn *websocket.Conn, term Terminal, writable bool, explainEOF func() (websocket.StatusCode, string)) {
 	buf := make([]byte, 32*1024)
 	for {
 		n, err := term.Read(buf)
+		if current := term.Writable(); current != writable {
+			writable = current
+			if writeControl(ctx, conn, map[string]any{"type": "ready", "writable": writable}) != nil {
+				return
+			}
+		}
 		if n > 0 {
 			wctx, cancel := context.WithTimeout(ctx, writeTimeout)
 			werr := conn.Write(wctx, websocket.MessageBinary, buf[:n])

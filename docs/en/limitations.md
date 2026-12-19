@@ -50,6 +50,10 @@ A session frozen inside a tool call — `ssh` asking about a host key nobody wil
 
 What the panel can establish is how long the session has owed its next move and said nothing. Past sixteen minutes it stops repeating the daemon's "no question outstanding" and shows that it does not know whether anyone is waiting, naming the tool call only when the transcript shows one. Claude Code writes some calls to the transcript only once they return, so for those the panel can say that the session is not answering, but not what it is inside. It does not raise a banner of its own for this; the silence notification still does, after `notify.silence_after`.
 
+## Pasting images into Codex
+
+With the Codex terminal focused, press ⌘V or Ctrl+V to paste a clipboard image (PNG, JPEG or TIFF). Fleetdeck sends Ctrl+V to the local CLI, which reads the image itself. If the clipboard also offers plain text or a file URL, the terminal keeps its usual paste behavior. Copy the image itself for an image-only paste.
+
 ## External threads and transfers
 
 The Codex sessions window reads the selected `CODEX_HOME` through App Server and falls back to local history when the socket is unavailable. Set `FLEETDECK_CODEX_HISTORY_HOME` to an absolute path to include a second profile’s saved local history for reading only. This leaves the launch profile unchanged. Local history excludes archived threads, subagents and tool output. With Codex CLI 0.175.0 two clients could still modify the same thread after `thread/resume`. Browsing provides no input or stop controls. Connecting for writes is blocked until exclusive ownership can be guaranteed.

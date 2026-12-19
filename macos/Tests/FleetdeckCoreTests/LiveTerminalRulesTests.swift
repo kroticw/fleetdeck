@@ -2,6 +2,20 @@ import Foundation
 import Testing
 @testable import FleetdeckCore
 
+@Test func imageOnlyPasteAsksLocalCodexToReadTheClipboard() {
+    for type in ["public.png", "public.tiff", "public.jpeg"] {
+        #expect(TerminalPaste.action(session: "codex:probe", types: [type]) == .send(0x16))
+    }
+    #expect(TerminalPaste.action(session: "codex:probe", types: ["public.svg-image"]) == .unsupported)
+}
+
+@Test func textAndFilePastesKeepTheirTerminalSemantics() {
+    for types in [[], ["public.utf8-plain-text"], ["public.png", "public.utf8-plain-text"], ["public.file-url", "public.tiff"]] {
+        #expect(TerminalPaste.action(session: "codex:probe", types: types) == .standard)
+    }
+    #expect(TerminalPaste.action(session: "ab12cd34", types: ["public.png"]) == .standard)
+}
+
 // --- reconnecting ---------------------------------------------------------------------
 
 @Test func reconnectWaitsOneTwoFiveThenTen() {

@@ -147,3 +147,12 @@ func TestObserveCarriesReportedContextAndLimitsOnly(t *testing.T) {
 		t.Fatalf("unreported metrics appeared: %+v", bare)
 	}
 }
+
+func TestQuietTerminalReportsInputOwnershipBeforeAnotherScreenByte(t *testing.T) {
+	yes := true
+	stream := &fakeStream{events: []codexruntime.TerminalEvent{{Writable: &yes}}}
+	term := &Terminal{stream: stream}
+	if n, err := term.Read(make([]byte, 32)); err != nil || n != 0 || !term.Writable() {
+		t.Fatalf("read after lease transfer = %d, %v, writable=%v", n, err, term.Writable())
+	}
+}

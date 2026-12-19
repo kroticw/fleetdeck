@@ -173,6 +173,8 @@ public struct Strings: Sendable {
         "review_open": ("review", "ревью"),
         // The live terminal (LiveTerminal.swift, after web/js/liveterminal.js).
         "terminal_not_connected": ("the terminal is not connected yet", "терминал ещё не подключён"),
+        "terminal_image_format": ("Copy the image as PNG, JPEG or TIFF to paste it into Codex.", "Для вставки в Codex скопируйте изображение в формате PNG, JPEG или TIFF."),
+        "terminal_codex_observer": ("Another view has input for this Codex session.", "Ввод в этой сессии Codex сейчас доступен в другом окне."),
         "terminal_read_only": ("this terminal only shows the session: the control key is unavailable, so typing is off", "этот терминал только показывает сессию: ключа управления нет, поэтому набор выключен"),
         "terminal_not_fitted": ("the terminal could not measure this pane, so it is drawn at its default size — and the session runs at that size too", "терминал не смог измерить панель и нарисован в размере по умолчанию — в этом же размере теперь работает и сессия"),
         "terminal_session_ended": ("the session has ended", "сессия завершилась"),

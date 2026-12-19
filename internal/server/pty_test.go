@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -548,5 +549,55 @@ func TestPTYBrowserLeavingClosesTheAttach(t *testing.T) {
 	case <-returned:
 	case <-time.After(2 * time.Second):
 		t.Fatal("the handler did not return after the browser left")
+	}
+}
+
+type promotedTerminal struct {
+	*fakeTerminal
+	promote chan struct{}
+	owner   atomic.Bool
+}
+
+func (p *promotedTerminal) Writable() bool { return p.owner.Load() }
+
+func (p *promotedTerminal) Read(buf []byte) (int, error) {
+	if !p.Writable() {
+		select {
+		case <-p.promote:
+			p.owner.Store(true)
+			return 0, nil
+		case <-p.closed:
+			return 0, net.ErrClosed
+		}
+	}
+	return p.fakeTerminal.Read(buf)
+}
+
+func TestPTYQuietObserverCanPasteAfterTakingOver(t *testing.T) {
+	term := &promotedTerminal{fakeTerminal: newFakeTerminal(false), promote: make(chan struct{})}
+	d, _ := ptyDeps(term.fakeTerminal, nil)
+	d.Attach = func(context.Context, string, int, int) (Terminal, error) { return term, nil }
+	url, _ := wsServer(t, d)
+	conn, _, err := dialPTY(t, url+"/api/sessions/abc/pty?cols=80&rows=24", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg := readControl(t, conn); msg["writable"] != false {
+		t.Fatalf("observer has input: %v", msg)
+	}
+	close(term.promote)
+	if msg := readControl(t, conn); msg["type"] != "ready" || msg["writable"] != true {
+		t.Fatalf("input transfer: %v", msg)
+	}
+	if err := conn.Write(t.Context(), websocket.MessageBinary, []byte{0x16}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-term.written:
+		if string(got) != "\x16" {
+			t.Fatalf("paste = %x", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("paste was lost")
 	}
 }
