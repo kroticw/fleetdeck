@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-func initRepo(t *testing.T) string {
+func initRepo(t testing.TB) string {
 	t.Helper()
 	dir := t.TempDir()
 	for _, args := range [][]string{

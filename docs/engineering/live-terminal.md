@@ -144,6 +144,28 @@ The remaining rules:
 
 ## 9. Measuring: the stand
 
+### Synthetic replay on macOS
+
+Run from a clean checkout with the toolchain used by the project. The script prints the path of a new private temporary directory and leaves the measurements there. Run it twice on the same revision before comparing changes. Keep other builds off the machine during collection.
+
+```sh
+bash scripts/replay-baseline.sh
+```
+
+The replay creates disposable boards and Git histories, synthetic journals and a private daemon socket. It uses a loopback test server. It never starts the app or connects to the operator's panel. The fixtures and benchmarks are only used in tests. The regular profile has 312 cards (280 done) and 91 sessions (2 live). The large profile has 1,000 cards (968 done) and 91 sessions (10 live). The newest 15 completions have the lowest numbers to expose an accidental sort before grouping.
+
+| Output | Measurement |
+| --- | --- |
+| `build.txt`, `build.log` | Revision, working tree state, host architecture, toolchain versions and optimized Swift test build |
+| `go.log` | Five runs of each scan, history, fleet projection and journal benchmark, including missing inputs. Setup is outside the loop. The ten-journal case invalidates timestamps before starting the timer and reads ten separate 4 MiB files concurrently |
+| `events.log` | 100 sequential binary echoes through the terminal WebSocket and fake daemon. Separately, 100 writes followed by a scan, explicit notification and receipt of the decoded board frame. This includes the server's push gap and excludes the file watcher and window |
+| `regular.json`, `large.json` | Synthetic card heads from the Go server consumed by the Swift tests |
+| `swift.log` | After ten warm-up iterations, 100 samples per operation for decoding, board projection and SwiftTerm screen and input-state reads. The terminal replays 100 batches at 80×24, 120×40 and 180×60 |
+
+The latency logs retain observations in nanoseconds in the original order. The 50th and 95th sorted observations give p50 and p95. Compare like profiles, operations and toolchains. Allocation totals are bytes per operation, not process memory. Use a separate isolated window run for actual keystroke-to-frame latency, scrolling, occlusion, render counters and CPU. For each scenario alternate baseline and candidate across five pairs, warming up for 15 seconds and recording 60 seconds per run. Keep window geometry, display scale, input and power conditions constant.
+
+### Historical browser measurements
+
 - A stand is this tree's panel on its own port and config, plus a headless Chrome with its own profile, driven over the DevTools Protocol. Headless Chrome has no browser zoom at all.
   - `Input.dispatchKeyEvent` with `modifiers` as a bitmask (Alt 1, Ctrl 2, Meta 4, Shift 8).
   - `Input.dispatchMouseEvent` for wheel, press, move and release, with modifiers for Option-drag.
