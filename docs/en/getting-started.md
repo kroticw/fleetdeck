@@ -189,7 +189,7 @@ Drag the right edge of any expanded board column to resize it. Each stage keeps 
 
 The expanded `done` column shows the last 15 cards moved there. Click **Older** to show the rest and click again to hide them. Each group lists the highest card number first. Searching temporarily reveals matches even in a folded column. Clearing the search restores the previous view.
 
-Fleetdeck uses the board's Git history at launch and tracks moves as they happen while the panel is running. If fewer than 15 transitions are known, the highest numbered remaining cards fill the available places.
+Fleetdeck uses the board's Git history at launch and tracks moves as they happen while the panel is running. Cards completed in one commit share a rank, with higher numbers first. If fewer than 15 transitions are known, the highest numbered remaining cards fill the available places.
 
 The type in a live terminal — the orchestrator column's and the session panel's — is resized from the keyboard while the terminal has the focus: Cmd+= (or Cmd+Shift+=) makes it bigger, Cmd+- smaller, Cmd+0 brings back the 12 px it starts at. It goes from 9 to 24 px, and each of the two places remembers its own size across launches. A bigger type in the same pane leaves fewer columns, and the columns are the session's own: every change reshapes the session for everyone attached to it, a `claude attach` in Terminal.app included, just as dragging the column's edge does. So the new size is shown over the terminal for a moment — the type's and the session's, as in "14 px · session 69 × 25" — and at either end of the range the same note says that it is the limit.
 
