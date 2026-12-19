@@ -160,6 +160,18 @@ func CheckResume(dir, key string) error {
 	return nil
 }
 
+// Request resolves an action by the original preview. The action body does
+// not carry a trustworthy card or transfer kind.
+func (t *Transfers) Request(fleet, id string) (TransferRequest, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	r, ok := t.records[id]
+	if !ok || t.loadErr != nil || r.Fleet != fleet {
+		return TransferRequest{}, false
+	}
+	return r.Request, true
+}
+
 func (t *Transfers) Reserved(key string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()

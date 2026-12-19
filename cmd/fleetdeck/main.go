@@ -482,6 +482,7 @@ func run(configPath, standSocket string, owner int) error {
 type runOpts struct {
 	configPath, standSocket string
 	shareSessions           bool
+	primary                 *sharedPanel
 	// standClaude is the claude a stand starts sessions with; see
 	// sessionStarter.
 	standClaude string
@@ -528,6 +529,7 @@ func serve(parent context.Context, o runOpts) error {
 		if o.standSocket != "" || o.port <= 0 || o.configPath != devPath {
 			return errors.New("shared sessions require a separate dev configuration and no stand socket")
 		}
+		o.primary = installedPanel()
 	}
 	if o.owner != 0 {
 		if err := checkOwner(o.owner); err != nil {
@@ -1223,6 +1225,7 @@ func deps(p *panel, dc *daemon.Client, collector *Collector, cfg config.Config, 
 				if err := orchestrator.CheckResume(dir, key); err != nil {
 					return err
 				}
+				return o.primary.resume(key)
 			}
 			return resumeVia(reg)(key)
 		},

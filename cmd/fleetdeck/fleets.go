@@ -130,9 +130,23 @@ func newFleets(o runOpts, dc *daemon.Client, collector *Collector) func(name str
 		// then says this fleet has no board instead of writing somewhere else.
 		if o.transfers != nil && f.BoardPath != "" {
 			fd.Transfer = func(ctx context.Context, id string, r orchestrator.TransferRequest) (orchestrator.TransferView, error) {
+				if o.shareSessions {
+					main, err := o.useMainTransfer(f, id, r)
+					if err != nil {
+						return orchestrator.TransferView{}, err
+					}
+					if main {
+						return o.primary.transfer(ctx, f.Name, id, r)
+					}
+				}
 				return o.transfers.Do(ctx, f.Name, id, r, transferOps(o, collector, dc, f, wizard, dispatcherOf(f)))
 			}
-			fd.Previous = func(key string) []string { return o.transfers.Previous(f.Name, key) }
+			fd.Previous = func(key string) []string {
+				if o.shareSessions {
+					return primaryTransfers().Previous(f.Name, key)
+				}
+				return o.transfers.Previous(f.Name, key)
+			}
 		}
 		if f.BoardPath != "" {
 			boardDir := f.BoardPath

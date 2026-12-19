@@ -8,7 +8,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -153,6 +155,29 @@ func executableOf(ctx context.Context, pid int) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("lsof lists no binary for pid %d", pid)
+}
+
+// InstalledPanelOn checks the actual listener before a dev panel sends
+// a handoff summary. An HTTP build fingerprint alone is self-reported.
+func InstalledPanelOn(ctx context.Context, port int) bool {
+	pid, err := listenerPID(ctx, port)
+	if err != nil || pid == 0 {
+		return false
+	}
+	exe, err := executableOf(ctx, pid)
+	if err != nil {
+		return false
+	}
+	dirs := []string{"/Applications"}
+	if home, err := os.UserHomeDir(); err == nil {
+		dirs = append(dirs, filepath.Join(home, "Applications"))
+	}
+	for _, dir := range dirs {
+		if exe == realPath(filepath.Join(dir, "fleetdeck.app", "Contents", "MacOS", "fleetdeck")) {
+			return true
+		}
+	}
+	return false
 }
 
 // portFreed waits up to d for nothing to listen on port.

@@ -27,6 +27,8 @@ The dev panel uses the same Codex records and sockets as the installed panel. Ty
 
 Use the main window to appoint, unpin or replace an orchestrator. A dev window sharing sessions refuses these operations before touching the lead because the two panels keep separate pins and transfer journals. Before resuming a session, the dev panel checks the main panel’s current journal too. Pending and retired sessions stay unavailable, as do resumes when the journal cannot be read.
 
+Both windows can transfer an assigned card. The installed panel handles preview, confirmation, status and session resumption under its own transfer lock. Its configuration determines the target executor. The shared dev panel checks the listener on 127.0.0.1:7777 against the installed Fleetdeck executable in /Applications or ~/Applications. Keep the main window running. If it is unavailable, check the operation in the main window before retrying. There is no local retry of a failed handoff. Picking an executor for a new card without a session still works locally.
+
 The flag is available only in a dev window and is incompatible with an isolated stand. Omit it on the next launch to use the dev panel's own Codex runtimes again.
 
 ## Closing it
