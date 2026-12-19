@@ -25,6 +25,8 @@ open -n "$PWD/bin/fleetdeck-dev.app" --args -url http://127.0.0.1:7779/ --share-
 
 The dev panel uses the same Codex records and sockets as the installed panel. Typing, answering a request, starting a session or stopping it affects the real fleet. The first attached view owns input. Close that session's sheet or fold its terminal in the original window to give the next attached view input. Leave the main app running to handle the orchestrator's background commands and automatic wake-up. The dev panel keeps its own settings and does not start or take ownership of the Claude daemon in this mode.
 
+Use the main window to appoint, unpin or replace an orchestrator. A dev window sharing sessions refuses these operations before touching the lead because the two panels keep separate pins and transfer journals. Before resuming a session, the dev panel checks the main panel’s current journal too. Pending and retired sessions stay unavailable, as do resumes when the journal cannot be read.
+
 The flag is available only in a dev window and is incompatible with an isolated stand. Omit it on the next launch to use the dev panel's own Codex runtimes again.
 
 ## Closing it
@@ -65,10 +67,10 @@ The dev app's window writes the copy at every start, from the operator's config 
 
 What a dev panel may write to it, each only when asked from its page:
 
-- `orchestrator.session`, pinning or unpinning the orchestrator;
+- `orchestrator.session`, pinning or unpinning the orchestrator outside shared mode,
 - `session_labels`, a session's name;
 - `fleets`, a fleet added;
-- a fleet's orchestrator, appointed from the wizard (drawn natively in the window since phase 5c).
+- a fleet's orchestrator, appointed from the wizard outside shared mode.
 
 At the next start all of that is replaced from the operator's config, with one exception: **a fleet made from a dev panel is kept**, since it was made there and the operator's config does not have it. Beside each copy, `copied-fleets.json` records the names of the operator's fleets it was made with. A fleet of the previous copy that is not among them was made in a dev app, and is carried into the new copy whole, unless a fleet of the operator's config has its name now — that one stays — or its board or orchestrator, when the copy would not load with both, and the window's log says the fleet was left out. A fleet the operator removed or renamed since the previous copy is not brought back.
 

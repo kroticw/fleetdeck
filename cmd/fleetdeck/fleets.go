@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -18,6 +19,8 @@ import (
 	"github.com/kroticw/fleetdeck/internal/orchestrator"
 	"github.com/kroticw/fleetdeck/internal/server"
 )
+
+var errSharedLead = errors.New("change the orchestrator in the main Fleetdeck window when sharing sessions")
 
 // newFleets is server.Deps.Fleet: for a fleet named in a request, its board,
 // documentation, card start, orchestrator pin and orchestrator wizard.
@@ -62,6 +65,9 @@ func newFleets(o runOpts, dc *daemon.Client, collector *Collector) func(name str
 			BoardDir:  f.BoardPath,
 			DocsRoots: f.DocsPaths,
 			SetOrchestratorSession: func(id string) error {
+				if o.shareSessions {
+					return errSharedLead
+				}
 				if o.transfers != nil {
 					o.transfers.Gate.Lock()
 					defer o.transfers.Gate.Unlock()
@@ -88,6 +94,9 @@ func newFleets(o runOpts, dc *daemon.Client, collector *Collector) func(name str
 			},
 			OrchestratorPreview: wizard.Preview,
 			Appoint: func(ctx context.Context, r orchestrator.Request) (orchestrator.Result, error) {
+				if o.shareSessions {
+					return orchestrator.Result{}, errSharedLead
+				}
 				if o.transfers != nil {
 					if !o.transfers.Gate.TryLock() {
 						return orchestrator.Result{}, orchestrator.ErrBusy

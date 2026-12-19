@@ -21,10 +21,9 @@ import (
 // A dev app is this window built from a working tree by `make dev-app`, opened
 // beside the installed app to try a change before it is released
 // (docs/engineering/dev-app.md). It shares the operator's fleet daemon and
-// board, and nothing else of the installed app's: it has an identifier, a port,
-// a log and panel widths of its own, its panel runs on a copy of the operator's
-// config, and it never updates, removes a leftover bundle, takes a panel over
-// or stops a process that is not its own panel.
+// board. With --share-sessions it also controls the real Codex sessions.
+// Its config copy, port, logs and panel widths remain separate. The dev
+// window never updates or takes over the installed panel.
 
 // Written in by `make dev-app` (-ldflags -X): devBuild is "true" for a dev
 // app, and devURL is the URL it opens on when started with no -url, from

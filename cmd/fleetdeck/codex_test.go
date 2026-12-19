@@ -248,3 +248,32 @@ func TestDevSessionSharingKeepsConfigurationAndOwnershipSeparate(t *testing.T) {
 		t.Fatal("test stand reached real sessions")
 	}
 }
+
+func TestDevSharingRejectsIncorrectPanelConfigOrIsolatedStand(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dev := filepath.Join(filepath.Dir(config.DefaultPath()), "dev", "7818", "config.yaml")
+	for _, o := range []runOpts{
+		{configPath: config.DefaultPath(), port: 7818, shareSessions: true},
+		{configPath: dev, port: 7819, shareSessions: true},
+		{configPath: dev, port: 7818, standSocket: "isolated", shareSessions: true},
+		{configPath: dev, shareSessions: true},
+	} {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := serve(ctx, o); err == nil || !strings.Contains(err.Error(), "shared sessions require") {
+			t.Errorf("invalid sharing config accepted: %v", err)
+		}
+	}
+}
+
+func TestSharedDevLeavesWakeAndToolPollingToMainPanel(t *testing.T) {
+	for _, shared := range []bool{true, false} {
+		var d server.Deps
+		var o runOpts
+		o.shareSessions = shared
+		poll := wireFleetAutomation(t.Context(), o, nil, &d)
+		if (poll == nil) != shared || (d.FleetOpened == nil) != shared {
+			t.Errorf("shared=%t, poll=%t, wake=%t", shared, poll != nil, d.FleetOpened != nil)
+		}
+	}
+}

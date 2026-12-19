@@ -126,6 +126,10 @@ func transferOps(o runOpts, c *Collector, dc *daemon.Client, f fleet.Fleet, w *o
 	cfg := fleetConfig(c.Config(), f)
 	registry := executors(o, cfg, orchestrator.Claude{List: dc.ListSessions, Send: dc.SendText, SendFirst: dc.SendFirst, Stop: claudeStopper(o, cfg.Agent)})
 	currentOwner := func(r orchestrator.TransferRequest) (string, error) {
+		// Confirmation by ID uses the stored kind, not the incoming body.
+		if o.shareSessions && r.Kind == "orchestrator" {
+			return "", errSharedLead
+		}
 		current, e := fleet.Select(c.Config().FleetList(), f.Name)
 		if e != nil {
 			return "", e

@@ -707,22 +707,8 @@ func serve(parent context.Context, o runOpts) error {
 	d.ReviewWorkdir = first.ReviewWorkdir
 	var wg sync.WaitGroup
 	d.HandOver = func() { handedOver.Store(true) }
-	// Only the main panel wakes the lead and claims its background tools.
-	// A dev panel's pin and transfer gates are local to its config copy.
-	if !o.shareSessions {
-		waker := &orchestratorWaker{
-			fleets: func() []fleet.Fleet { return collector.Config().FleetList() },
-			listed: d.SessionListed,
-			resume: d.ResumeSession,
-			every:  2 * time.Minute,
-		}
-		d.FleetOpened = func(name string) {
-			if err := waker.wake(context.WithoutCancel(ctx), name); err != nil {
-				log.Printf("fleetdeck: %v", err)
-			}
-		}
-
-		wg.Go(func() { serveFleetTools(ctx, o, collector, d) })
+	if pollTools := wireFleetAutomation(ctx, o, collector, &d); pollTools != nil {
+		wg.Go(pollTools)
 	}
 	wg.Add(1)
 	go func() {
@@ -761,6 +747,27 @@ func serve(parent context.Context, o runOpts) error {
 	wg.Wait()
 	live.wait()
 	return shutdown(srv, quiet)
+}
+
+// A shared dev panel has a separate pin and transfer journal. Only the main
+// panel should wake the lead or claim a background command.
+func wireFleetAutomation(ctx context.Context, o runOpts, collector *Collector, d *server.Deps) func() {
+	if o.shareSessions {
+		return nil
+	}
+	waker := &orchestratorWaker{
+		fleets: func() []fleet.Fleet { return collector.Config().FleetList() },
+		listed: d.SessionListed,
+		resume: d.ResumeSession,
+		every:  2 * time.Minute,
+	}
+	d.FleetOpened = func(name string) {
+		if err := waker.wake(context.WithoutCancel(ctx), name); err != nil {
+			log.Printf("fleetdeck: %v", err)
+		}
+	}
+
+	return func() { serveFleetTools(ctx, o, collector, *d) }
 }
 
 // queueDrain is how long a panel shutting down waits for its board commits.
@@ -1211,6 +1218,12 @@ func deps(p *panel, dc *daemon.Client, collector *Collector, cfg config.Config, 
 					return executor.ErrConflict
 				}
 			}
+			if o.shareSessions {
+				dir := filepath.Join(filepath.Dir(config.DefaultPath()), "transfers")
+				if err := orchestrator.CheckResume(dir, key); err != nil {
+					return err
+				}
+			}
 			return resumeVia(reg)(key)
 		},
 		// Returned through a local, not directly: a nil *daemon.Attachment put straight
@@ -1293,6 +1306,9 @@ func deps(p *panel, dc *daemon.Client, collector *Collector, cfg config.Config, 
 		PutStatus: collector.PutStatus,
 
 		SetOrchestratorSession: func(id string) error {
+			if o.shareSessions {
+				return errSharedLead
+			}
 			return setOrchestratorSession(configPath, collector, id)
 		},
 		SetSessionLabel: func(sessionID, label string) error {
