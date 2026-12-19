@@ -148,7 +148,7 @@ func transferOps(o runOpts, c *Collector, dc *daemon.Client, f fleet.Fleet, w *o
 		return current.Orchestrator, nil
 	}
 	rpc := func(ctx context.Context, key executor.Key, method string, params, out any) error {
-		client, e := codexruntime.Connect(ctx, codexStateDir(o.configPath), key)
+		client, e := codexruntime.Connect(ctx, o.runtimeDir(), key)
 		if e != nil {
 			return e
 		}
@@ -200,7 +200,7 @@ func transferOps(o runOpts, c *Collector, dc *daemon.Client, f fleet.Fleet, w *o
 			}
 			d.Activity = source.Activity
 			if a.ID == executor.Codex && r.Kind == "card" {
-				store, err := codexruntime.OpenStore(codexStateDir(o.configPath))
+				store, err := codexruntime.OpenStore(o.runtimeDir())
 				if err != nil {
 					return d, err
 				}
@@ -317,7 +317,7 @@ func transferOps(o runOpts, c *Collector, dc *daemon.Client, f fleet.Fleet, w *o
 				return d, err
 			}
 			if d.CWD != "" {
-				resolve := reviewWorkdir(jobStoreDir, codexStateDir(o.configPath))
+				resolve := reviewWorkdir(jobStoreDir, o.runtimeDir())
 				if e := checkWorktree(c.Config().FleetList(), d.CWD, actual, func(card board.Card) (string, error) { return resolve(ctx, card) }); e != nil {
 					return d, e
 				}
@@ -505,7 +505,7 @@ func transferOps(o runOpts, c *Collector, dc *daemon.Client, f fleet.Fleet, w *o
 			if isClaude(key) {
 				return executor.DeliveryUnknown, nil
 			}
-			store, err := codexruntime.OpenStore(codexStateDir(o.configPath))
+			store, err := codexruntime.OpenStore(o.runtimeDir())
 			if err != nil {
 				return "", err
 			}

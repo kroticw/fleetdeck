@@ -109,7 +109,7 @@ func serveFleetTools(ctx context.Context, o runOpts, c *Collector, d server.Deps
 func handleFleetTool(ctx context.Context, o runOpts, c *Collector, d server.Deps, f fleet.Fleet) {
 	wait, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	client, err := codexruntime.Connect(wait, codexStateDir(o.configPath), executor.Key(f.Orchestrator))
+	client, err := codexruntime.Connect(wait, o.runtimeDir(), executor.Key(f.Orchestrator))
 	if err != nil || client.Record.Role != executor.Orchestrator {
 		return
 	}

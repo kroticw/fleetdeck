@@ -140,3 +140,26 @@ func TestADevAppRefusesToStart(t *testing.T) {
 		t.Error("a refused dev app wrote a config copy")
 	}
 }
+
+func TestSharingSessionsIsExplicitAndOnlyForDevWindows(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "config.yaml")
+	writeFile(t, path, operatorConfig)
+	in := startInput{url: "http://127.0.0.1:7818/", home: home, pid: 1234, exe: devExe(t), operatorConfig: path, shareSessions: true}
+	if _, err := planStart(in); err == nil {
+		t.Fatal("installed window accepted dev sharing")
+	}
+	in.dev = true
+	in.standSocket = "/test/isolated.sock"
+	if _, err := planStart(in); err == nil {
+		t.Fatal("isolated stand accepted sharing")
+	}
+	in.standSocket = ""
+	plan, err := planStart(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(plan.keeper.Args, " "); got != "--owner-pid 1234 --port 7818 --config "+devConfigPath(home, 7818)+" --dev-share-sessions" {
+		t.Fatalf("unexpected panel args: %s", got)
+	}
+}

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"time"
 
 	"github.com/kroticw/fleetdeck/internal/supervisor"
@@ -13,7 +14,8 @@ import (
 // of it is made.
 type startInput struct {
 	// dev: this is a dev app (devapp.go).
-	dev bool
+	dev           bool
+	shareSessions bool
 	// url is the URL the window looks at (-url).
 	url string
 	// exe is this binary's path, and home the person's home directory.
@@ -65,6 +67,9 @@ func planStart(in startInput) (startPlan, error) {
 	if err != nil {
 		return plan, err
 	}
+	if in.shareSessions && (!in.dev || in.standSocket != "") {
+		return plan, errors.New("sharing sessions requires a dev window outside an isolated stand")
+	}
 	panelConfig := ""
 	if in.dev {
 		if err := devFlagsRefusal(in.handover, in.canonical); err != nil {
@@ -95,6 +100,9 @@ func planStart(in startInput) (startPlan, error) {
 		Poll:         takenPanelPoll,
 		// A dev app stops no process but its own panel's.
 		StopsOnly: stopsOnly(in.exe, in.dev),
+	}
+	if in.shareSessions {
+		plan.keeper.Args = append(plan.keeper.Args, "--dev-share-sessions")
 	}
 	plan.widthsSuite = widthsSuite(in.standSocket, in.dev)
 	plan.title = windowTitle(in.dev)

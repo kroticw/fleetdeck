@@ -15,6 +15,18 @@ make dev-app DEV_OPEN=0         # build only, and print the command that opens i
 - **Who opens it.** Opening a window happens on the screen of whoever is at the machine. A session builds with `DEV_OPEN=0` and hands the printed `open` command to the person watching the screen; it does not open the window itself. A session does not build over a dev app that is running either: `make dev-app` removes the bundle first.
 - **The SDK.** The first line of the output names the macOS SDK the build links against (see "The SDK" below).
 
+## Sharing Codex sessions
+
+A regular dev panel keeps its Codex runtimes next to its port-specific configuration. To work with the installed panel's sessions, quit the existing dev window and add `--share-sessions` to the printed open command. For example, after building with `make dev-app DEV_PORT=7779 DEV_OPEN=0`, run the following command from the checkout.
+
+```bash
+open -n "$PWD/bin/fleetdeck-dev.app" --args -url http://127.0.0.1:7779/ --share-sessions
+```
+
+The dev panel uses the same Codex records and sockets as the installed panel. Typing, answering a request, starting a session or stopping it affects the real fleet. The first attached view owns input. Close that session's sheet or fold its terminal in the original window to give the next attached view input. Leave the main app running to handle the orchestrator's background commands and automatic wake-up. The dev panel keeps its own settings and does not start or take ownership of the Claude daemon in this mode.
+
+The flag is available only in a dev window and is incompatible with an isolated stand. Omit it on the next launch to use the dev panel's own Codex runtimes again.
+
 ## Closing it
 
 Quit it: ⌘Q, or Quit from its Dock menu. Its panel was started with `--owner-pid` and goes by itself once the window's process is gone. The red button only hides the window, and the panel stays. To check that nothing of it is left:
@@ -68,7 +80,7 @@ Why a copy: a panel reads its config once, at its start, and changes it by readi
 
 ## Shared on purpose
 
-- **The fleet daemon.** The dev panel lists, opens and types into the real sessions. Attaching and resizing a terminal from it is real, for everyone attached.
+- **The Claude Code daemon.** The dev panel lists, opens and types into real Claude Code sessions. Attaching and resizing a terminal from it is real, for everyone attached.
 - **The boards.** Cards made or changed from the dev panel are real cards, committed to the board's git history.
 - **Adding a fleet** makes its board or workspace for real, and adds the folder to `permissions.additionalDirectories` in `~/.claude/settings.json`, the file every Claude Code session on the machine reads. It does not set Claude Code's statusline: the steps say `statusline: not set by a dev app`, and the statusline stays the installed app's.
 

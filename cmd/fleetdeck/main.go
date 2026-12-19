@@ -387,6 +387,7 @@ func main() {
 	}
 
 	configPath := flag.String("config", config.DefaultPath(), "path to the configuration file")
+	shareSessions := flag.Bool("dev-share-sessions", false, "use the operator's Codex sessions from a dev panel")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	standSocket := flag.String("stand-socket", "", "fixed daemon control-socket path for an isolated test stand: given, this panel connects ONLY to this socket and never discovers the real fleet daemon (see internal/daemon.New); required for a panel run anywhere a live fleet daemon might otherwise be found")
 	ownerPID := flag.Int("owner-pid", 0, "the fleetdeck window that started this panel, as its parent: the panel stops when that process is gone")
@@ -425,7 +426,7 @@ func main() {
 	// PATH; the git, gpg and claude it runs are found on the operator's own.
 	userenv.Start()
 
-	if err := runWith(runOpts{configPath: *configPath, standSocket: *standSocket, standClaude: *standClaude, owner: *ownerPID, port: *port}); err != nil {
+	if err := runWith(runOpts{configPath: *configPath, standSocket: *standSocket, standClaude: *standClaude, shareSessions: *shareSessions, owner: *ownerPID, port: *port}); err != nil {
 		log.Fatalf("fleetdeck: %v", err)
 	}
 }
@@ -480,6 +481,7 @@ func run(configPath, standSocket string, owner int) error {
 // runOpts is what the command line hands the panel.
 type runOpts struct {
 	configPath, standSocket string
+	shareSessions           bool
 	// standClaude is the claude a stand starts sessions with; see
 	// sessionStarter.
 	standClaude string
@@ -521,6 +523,12 @@ func runWith(o runOpts) error {
 // same listener, without a restart — the window watching it sees no gap. A
 // panel that has a configuration never offers setup.
 func serve(parent context.Context, o runOpts) error {
+	if o.shareSessions {
+		devPath := filepath.Join(filepath.Dir(config.DefaultPath()), "dev", fmt.Sprint(o.port), "config.yaml")
+		if o.standSocket != "" || o.port <= 0 || o.configPath != devPath {
+			return errors.New("shared sessions require a separate dev configuration and no stand socket")
+		}
+	}
 	if o.owner != 0 {
 		if err := checkOwner(o.owner); err != nil {
 			return err
@@ -638,7 +646,7 @@ func serve(parent context.Context, o runOpts) error {
 	}()
 	uf := usage.NewFetcher(usage.KeychainToken, usage.Endpoint, usageTTL)
 	collector := NewCollector(cfg, dc, uf, projectsDir(claudeDir))
-	collector.codexState = codexStateDir(o.configPath)
+	collector.codexState = o.runtimeDir()
 	// Domains live beside the configuration file, in a file the panel owns.
 	if collector.domains, err = domains.Open(domainsPath(o.configPath), homeDir); err != nil {
 		return err
@@ -697,21 +705,25 @@ func serve(parent context.Context, o runOpts) error {
 	d.OrchestratorPreview, d.Appoint, d.SetOrchestratorSession, d.StartWork = first.OrchestratorPreview, first.Appoint, first.SetOrchestratorSession, first.StartWork
 	d.SendToSession, d.CleanupSession = first.SendToSession, first.CleanupSession
 	d.ReviewWorkdir = first.ReviewWorkdir
-	waker := &orchestratorWaker{
-		fleets: func() []fleet.Fleet { return collector.Config().FleetList() },
-		listed: d.SessionListed,
-		resume: d.ResumeSession,
-		every:  2 * time.Minute,
-	}
-	d.HandOver = func() { handedOver.Store(true) }
-	d.FleetOpened = func(name string) {
-		if err := waker.wake(context.WithoutCancel(ctx), name); err != nil {
-			log.Printf("fleetdeck: %v", err)
-		}
-	}
-
 	var wg sync.WaitGroup
-	wg.Go(func() { serveFleetTools(ctx, o, collector, d) })
+	d.HandOver = func() { handedOver.Store(true) }
+	// Only the main panel wakes the lead and claims its background tools.
+	// A dev panel's pin and transfer gates are local to its config copy.
+	if !o.shareSessions {
+		waker := &orchestratorWaker{
+			fleets: func() []fleet.Fleet { return collector.Config().FleetList() },
+			listed: d.SessionListed,
+			resume: d.ResumeSession,
+			every:  2 * time.Minute,
+		}
+		d.FleetOpened = func(name string) {
+			if err := waker.wake(context.WithoutCancel(ctx), name); err != nil {
+				log.Printf("fleetdeck: %v", err)
+			}
+		}
+
+		wg.Go(func() { serveFleetTools(ctx, o, collector, d) })
+	}
 	wg.Add(1)
 	go func() {
 		defer wg.Done()

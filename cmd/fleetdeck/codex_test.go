@@ -223,3 +223,28 @@ func TestLibraryScopesOpaqueReferencesByProfile(t *testing.T) {
 		t.Fatal("stale profile ref")
 	}
 }
+
+func TestDevSessionSharingKeepsConfigurationAndOwnershipSeparate(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	operator := config.DefaultPath()
+	o := runOpts{configPath: filepath.Join(filepath.Dir(operator), "dev", "7818", "config.yaml"), port: 7818}
+	if o.runtimeDir() == codexStateDir(operator) {
+		t.Fatal("dev shared runtimes by default")
+	}
+	record := daemonOwnership(o)
+	o.shareSessions = true
+	if o.runtimeDir() != codexStateDir(operator) || daemonOwnership(o) != record {
+		t.Fatal("only the runtime directory should be shared")
+	}
+	owned, err := ensureDaemon(t.Context(), o, config.AgentConfig{}, func(context.Context) ([]daemon.Session, error) {
+		t.Fatal("shared dev panel tried to manage the daemon")
+		return nil, nil
+	})
+	if err != nil || owned != nil {
+		t.Fatalf("daemon ownership: %v, %v", owned, err)
+	}
+	o.standSocket = "/test/isolated.sock"
+	if o.runtimeDir() == codexStateDir(operator) {
+		t.Fatal("test stand reached real sessions")
+	}
+}

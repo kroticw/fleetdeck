@@ -81,6 +81,10 @@ func main() {
 	if dev {
 		openDevWindowLog()
 	}
+	var shareSessions bool
+	if dev {
+		flag.BoolVar(&shareSessions, "share-sessions", false, "connect to the installed panel's Codex sessions")
+	}
 	url := flag.String("url", startURL(dev, devURL), "URL the panel answers on")
 	handover := flag.String("handover", "", "set by an update: the handover file of the window taking the panel over")
 	toldCanonical := flag.String("canonical", "", "set by an update: the installed app bundle this window replaces")
@@ -120,8 +124,8 @@ func main() {
 	}
 	// What the window works out before anything of it is made -- its panel's
 	// keeper, logs, widths, title, how it updates -- taken as it is
-	// (startplan.go). A dev app keeps off everything of the installed app's
-	// but the fleet daemon and the board (devapp.go).
+	// (startplan.go). A dev app shares the board and Claude daemon and
+	// optionally connects to the same Codex runtimes (devapp.go).
 	plan, err := planStart(startInput{
 		dev:            dev,
 		url:            *url,
@@ -132,6 +136,7 @@ func main() {
 		standSocket:    standSocket,
 		pid:            os.Getpid(),
 		operatorConfig: appconfig.DefaultPath(),
+		shareSessions:  shareSessions,
 		startTimeout:   stand.startTimeout(),
 		env:            os.Environ(),
 	})
