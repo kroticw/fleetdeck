@@ -148,3 +148,65 @@ func TestSharedCardConflictReturnsRevisedPreview(t *testing.T) {
 		t.Fatalf("conflict: %+v %v", v, err)
 	}
 }
+
+func TestUnknownDeliveryBlocksBothWindowsUntilReviewed(t *testing.T) {
+	isolateHome(t)
+	dir := filepath.Join(filepath.Dir(config.DefaultPath()), "transfers")
+	main := orchestrator.NewTransfers(dir)
+	source, target := "aaaa0001", "bbbb0002"
+	card := filepath.Join(t.TempDir(), "work.md")
+	ops := orchestrator.TransferOps{
+		Inspect: func(context.Context, orchestrator.TransferRequest) (orchestrator.Draft, error) {
+			return orchestrator.Draft{Activity: "idle", Revision: "rev"}, nil
+		},
+		Prepare: func(context.Context, orchestrator.TransferRequest, orchestrator.Draft) (string, error) {
+			return target, nil
+		},
+		Stop: func(context.Context, string) error { return nil },
+		Bind: func(orchestrator.TransferRequest, orchestrator.Draft, string) error {
+			return os.WriteFile(card, []byte("---\nstage: active\nsession: "+target+"\n---\n"), 0600)
+		},
+		Send:    func(context.Context, string, string, string, bool) error { return executor.ErrDeliveryUnknown },
+		Current: func(orchestrator.TransferRequest) (string, error) { return target, nil },
+	}
+	view, err := main.Do(t.Context(), "A", "", orchestrator.TransferRequest{Kind: "card", ExpectedSession: source, Card: card, Executor: "claude"}, ops)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err = main.Do(t.Context(), "A", view.ID, orchestrator.TransferRequest{Action: "confirm", Revision: view.Revision, Summary: "approved"}, ops)
+	if err != nil || view.State != "unknown" {
+		t.Fatal(view.State, err)
+	}
+	for _, o := range []runOpts{{transfers: main}, {shareSessions: true, transfers: orchestrator.NewTransfers(t.TempDir())}} {
+		_, release, err := beginCardEdit(o)(t.Context(), card)
+		if release != nil {
+			release()
+		}
+		if !errors.Is(err, orchestrator.ErrBusy) {
+			t.Errorf("shared=%t edit: %v", o.shareSessions, err)
+		}
+		fd := server.FleetDeps{
+			SendToSession: func(context.Context, string, string) error { t.Fatal("sent during pending handoff"); return nil },
+			CleanupSession: func(context.Context, orchestrator.Accepted) (orchestrator.Result, error) {
+				t.Fatal("cleanup during pending handoff")
+				return orchestrator.Result{}, nil
+			},
+		}
+		guardFleet(o, &fd)
+		if !errors.Is(fd.SendToSession(t.Context(), target, "text"), executor.ErrConflict) {
+			t.Fatal("send was not held")
+		}
+		if _, err := fd.CleanupSession(t.Context(), orchestrator.Accepted{Session: target}); !errors.Is(err, orchestrator.ErrBusy) {
+			t.Fatal("cleanup was not held")
+		}
+	}
+	if _, err := main.Do(t.Context(), "A", view.ID, orchestrator.TransferRequest{Action: "reviewed"}, ops); err != nil {
+		t.Fatal(err)
+	}
+	o := runOpts{shareSessions: true, transfers: orchestrator.NewTransfers(t.TempDir())}
+	_, release, err := beginCardEdit(o)(t.Context(), card)
+	if err != nil {
+		t.Fatalf("reviewed target still blocked: %v", err)
+	}
+	release()
+}

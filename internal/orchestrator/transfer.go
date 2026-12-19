@@ -150,9 +150,9 @@ func pendingState(state string) bool {
 	return false
 }
 
-// CheckResume reads the other panel's journal at the time of the request.
+// CheckSession reads the other panel's journal at the time of the request.
 // A snapshot taken at dev startup misses subsequent handoffs.
-func CheckResume(dir, key string) error {
+func CheckSession(dir, key string) error {
 	t := NewTransfers(dir)
 	if t.loadErr != nil || t.Reserved(key) || t.Retired(key) {
 		return executor.ErrConflict

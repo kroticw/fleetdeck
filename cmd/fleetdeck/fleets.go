@@ -171,7 +171,7 @@ func newFleets(o runOpts, dc *daemon.Client, collector *Collector) func(name str
 			}
 		}
 		if o.transfers != nil {
-			guardFleet(o.transfers, &fd)
+			guardFleet(o, &fd)
 		}
 		return fd, nil
 	}
@@ -285,14 +285,28 @@ func switchLead(path string, c *Collector, name, expected, next string) error {
 	return nil
 }
 
+// The main panel can bind a new owner before it knows whether the message
+// arrived. Both windows must keep that owner reserved until reconciliation.
+func (o runOpts) transferBlocks(key string) bool {
+	if o.transfers != nil && (o.transfers.Reserved(key) || o.transfers.Retired(key)) {
+		return true
+	}
+	if !o.shareSessions {
+		return false
+	}
+	dir := filepath.Join(filepath.Dir(config.DefaultPath()), "transfers")
+	return orchestrator.CheckSession(dir, key) != nil
+}
+
 type gateHeld struct{}
 
-func beginCardEdit(t *orchestrator.Transfers) func(context.Context, string) (context.Context, func(), error) {
+func beginCardEdit(o runOpts) func(context.Context, string) (context.Context, func(), error) {
+	t := o.transfers
 	return func(ctx context.Context, path string) (context.Context, func(), error) {
 		if !t.Gate.TryRLock() {
 			return ctx, nil, orchestrator.ErrBusy
 		}
-		if owner, e := board.ReadOwner(path); e == nil && owner.Session != "" && (t.Reserved(owner.Session) || t.Retired(owner.Session)) {
+		if owner, e := board.ReadOwner(path); e == nil && owner.Session != "" && o.transferBlocks(owner.Session) {
 			t.Gate.RUnlock()
 			return ctx, nil, orchestrator.ErrBusy
 		}
@@ -300,7 +314,8 @@ func beginCardEdit(t *orchestrator.Transfers) func(context.Context, string) (con
 	}
 }
 
-func guardFleet(t *orchestrator.Transfers, fd *server.FleetDeps) {
+func guardFleet(o runOpts, fd *server.FleetDeps) {
+	t := o.transfers
 	if send := fd.SendToSession; send != nil {
 		fd.SendToSession = func(ctx context.Context, key, text string) error {
 			if ctx.Value(gateHeld{}) != t {
@@ -309,7 +324,7 @@ func guardFleet(t *orchestrator.Transfers, fd *server.FleetDeps) {
 				}
 				defer t.Gate.RUnlock()
 			}
-			if t.Reserved(key) || t.Retired(key) {
+			if o.transferBlocks(key) {
 				return executor.ErrConflict
 			}
 			return send(ctx, key, text)
@@ -334,7 +349,7 @@ func guardFleet(t *orchestrator.Transfers, fd *server.FleetDeps) {
 				}
 				defer t.Gate.RUnlock()
 			}
-			if t.Reserved(a.Session) || t.Retired(a.Session) {
+			if o.transferBlocks(a.Session) {
 				return orchestrator.Result{}, orchestrator.ErrBusy
 			}
 			return cleanup(ctx, a)

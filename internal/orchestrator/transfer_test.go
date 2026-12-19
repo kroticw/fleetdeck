@@ -216,9 +216,9 @@ func TestDirectoryRecoveryNeedsAnExactPathBeforePreparing(t *testing.T) {
 	}
 }
 
-func TestCheckResumeReadsTheCurrentJournalAndRejectsUnreadableState(t *testing.T) {
+func TestCheckSessionReadsTheCurrentJournalAndRejectsUnreadableState(t *testing.T) {
 	dir := t.TempDir()
-	if err := CheckResume(dir, codexKey); err != nil {
+	if err := CheckSession(dir, codexKey); err != nil {
 		t.Fatal(err)
 	}
 	tr := NewTransfers(dir)
@@ -226,16 +226,16 @@ func TestCheckResumeReadsTheCurrentJournalAndRejectsUnreadableState(t *testing.T
 	if err := tr.save(row); err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckResume(dir, codexKey); !errors.Is(err, executor.ErrConflict) {
+	if err := CheckSession(dir, codexKey); !errors.Is(err, executor.ErrConflict) {
 		t.Fatalf("retired: %v", err)
 	}
-	if err := CheckResume(dir, "another"); err != nil {
+	if err := CheckSession(dir, "another"); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "bad.json"), []byte("{"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckResume(dir, "another"); !errors.Is(err, executor.ErrConflict) {
+	if err := CheckSession(dir, "another"); !errors.Is(err, executor.ErrConflict) {
 		t.Fatalf("invalid journal: %v", err)
 	}
 }

@@ -668,7 +668,7 @@ func serve(parent context.Context, o runOpts) error {
 	d := deps(p, dc, collector, cfg, o)
 	d.External = externalCodex(o, collector, false)
 	d.CodexLibrary = externalCodex(o, collector, true)
-	d.BeginEdit = beginCardEdit(o.transfers)
+	d.BeginEdit = beginCardEdit(o)
 
 	// A write answers once its file is written, its commit queued (T-161), and
 	// every socket hears of it at once rather than at its next tick. The queues
@@ -1216,15 +1216,11 @@ func deps(p *panel, dc *daemon.Client, collector *Collector, cfg config.Config, 
 					return executor.ErrConflict
 				}
 				defer o.transfers.Gate.RUnlock()
-				if o.transfers.Reserved(key) || o.transfers.Retired(key) {
-					return executor.ErrConflict
-				}
+			}
+			if o.transferBlocks(key) {
+				return executor.ErrConflict
 			}
 			if o.shareSessions {
-				dir := filepath.Join(filepath.Dir(config.DefaultPath()), "transfers")
-				if err := orchestrator.CheckResume(dir, key); err != nil {
-					return err
-				}
 				return o.primary.resume(key)
 			}
 			return resumeVia(reg)(key)
