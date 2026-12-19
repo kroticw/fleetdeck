@@ -2,12 +2,14 @@ package board
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
 	"maps"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -64,6 +66,7 @@ func (h *DoneHistory) Apply(root string, cards []Card) {
 	// snapshot. Replay the intervening commits before overlaying live moves.
 	b.refresh(root)
 	pending := b.last + 1
+	var ranked []int
 	for i, card := range cards {
 		cards[i].DoneOrder = 0
 		if card.ParseError != "" || card.Stage == "" {
@@ -84,7 +87,40 @@ func (h *DoneHistory) Apply(root string, cards []Card) {
 			}
 		}
 		cards[i].DoneOrder = b.order[key]
+		if cards[i].DoneOrder > 0 {
+			ranked = append(ranked, i)
+		}
 	}
+	// Commits refine a tie within one poll, never the order between polls.
+	// Keep equal commit ranks tied for the board's numeric fallback.
+	earlier := func(i, j int) int {
+		if c := cmp.Compare(cards[i].DoneOrder, cards[j].DoneOrder); c != 0 {
+			return c
+		}
+		return cmp.Compare(b.commitRank(cards[i]), b.commitRank(cards[j]))
+	}
+	slices.SortFunc(ranked, earlier)
+	for end := len(ranked); end > 0; {
+		start := end - 1
+		for start > 0 && earlier(ranked[start-1], ranked[start]) == 0 {
+			start--
+		}
+		for _, i := range ranked[start:end] {
+			cards[i].DoneOrder = end
+		}
+		end = start
+	}
+}
+
+func (b *doneBoard) commitRank(c Card) int {
+	key := c.ID
+	if key == "" {
+		key = filepath.Base(c.Path)
+	}
+	if rank := b.committed[key]; rank > 0 {
+		return rank
+	}
+	return b.last + 1
 }
 
 // Read the committed versions in order, not the text of their diffs. A code
@@ -152,7 +188,9 @@ func (b *doneBoard) refresh(root string) {
 		}
 	}
 	for key, current := range order {
-		if b.committed[key] != current {
+		// The first commit of a move already seen live is an acknowledgement.
+		// A changed nonzero rank means Git saw a reopening between scans.
+		if b.order[key] == 0 || (b.committed[key] != 0 && b.committed[key] != current) {
 			b.order[key] = current
 		}
 	}

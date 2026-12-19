@@ -263,3 +263,25 @@ func TestCommitsOrderMovesFirstSeenInOnePoll(t *testing.T) {
 		t.Fatal("queued commits did not refine the tie")
 	}
 }
+
+func TestLateCommitKeepsObservedCompletionOrder(t *testing.T) {
+	root, dir := doneRepo(t)
+	var h DoneHistory
+	for _, name := range []string{"a", "b", "c"} {
+		saveDoneStage(t, root, name+".md", name, "active", "")
+	}
+	doneScan(t, root, &h)
+	for _, name := range []string{"a", "b", "c"} {
+		writeCard(t, dir, name+".md", "---\nid: "+name+"\nstage: done\n---\n")
+		doneScan(t, root, &h)
+	}
+	for _, name := range []string{"a.md", "b.md"} {
+		if err := CommitCard(root, filepath.Join(dir, name), "test: flush previous completion"); err != nil {
+			t.Fatal(err)
+		}
+		cards := doneScan(t, root, &h)
+		if cards[0].DoneOrder >= cards[1].DoneOrder || cards[1].DoneOrder >= cards[2].DoneOrder {
+			t.Fatalf("late commit changed observed order: %d %d %d", cards[0].DoneOrder, cards[1].DoneOrder, cards[2].DoneOrder)
+		}
+	}
+}
