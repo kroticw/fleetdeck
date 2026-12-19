@@ -75,6 +75,26 @@ Removing `com.apple.quarantine` also stops translocation, which is the other hal
 - **Decided, by the operator: the header shows the version, not the commit.** A person who downloaded the app cannot read a commit hash. The build fingerprint carries `version`, taken from the same `internal/version` that answers `fleetdeck version`, so the two cannot differ. A release shows its tag. A checkout build reports `dev`, and shows `dev` with the short commit so it never passes for a release. A panel from before this change reports no version, and shows the commit as it did. Checked by tests and by seven mutants, all killed. **Measured end to end:** a stand panel built with `VERSION=v9.9.9` (its own HOME, port 7791 and `-stand-socket`) answered `/api/snapshot` with `build.version` `v9.9.9`, and the real `brandHTML` rendered that snapshot as `fleetdeck v9.9.9*`. The asterisk was there because the tree had uncommitted edits. It was not looked at in a browser.
 - **Decided: the tag without its `v`** goes into `CFBundleShortVersionString` and `CFBundleVersion`, where Finder's Get Info reads it. Every other plist key is `window-app`'s, and the test and the verification both compare them.
 
+### Building the Swift layer
+
+Three failures surfaced only on CI, where Xcode 26.6 used a different Swift Package Manager (SwiftPM) build system from the local default. [`build-swift-layer.sh`](../../scripts/build-swift-layer.sh) handles each one.
+
+- Building both architectures at once produced an object (`.o`) where the script expected a static library (`.a`). Build each architecture separately and join the finished archives with `lipo`.
+- SwiftPM's native build system emitted `__LLVM,__swift_modhash` in whole-module builds. Go 1.27.4 rejected it with `disallowed LTO section`. For each architecture, `ld -r` merges the objects and drops that segment. Go 1.27.5 lifted the blanket restriction on `__LLVM`, but the script still checks each archive with `otool`.
+- Both `FleetdeckCore` and `FleetdeckWindowKit` have a `Board.swift` and a `Capsules.swift`. When archive members share a name, `ar -x` overwrites the first object with the second. Passing the archive directly to `ld -r` with `-force_load` keeps both.
+
+Before pushing changes to the layer build, exercise the native build system explicitly from the repository root. Swift 6.4.4 defaults to `swiftbuild` and marks `native` deprecated. The loop checks the Swift products. Run `make swift-layer` to check the merge and the universal archive as well.
+
+```sh
+(
+  set -e
+  for arch in arm64 x86_64; do
+    swift build --build-system native --package-path macos --scratch-path "macos/.build/layer-$arch" \
+      --configuration release --product FleetdeckWindowKit --arch "$arch"
+  done
+)
+```
+
 ## 5. A gate that passes when it breaks
 
 This defect was in the gate written for this very change, and a mutation pass found it. No test had.
@@ -237,3 +257,9 @@ Five mutants, all killed: `Applications` as a folder rather than a symlink; the 
 - **Decided: the gate demands equal, not "no newer".** `app_runs_on_its_minimum_macos` in `scripts/dist-app-checks.sh`, run by `verify-dist-app` and `verify-dist-dmg`, and so by `make dist-app`, `make dist-dmg` and every verification step of the release workflow: the plist promises exactly the minimum, and every slice of every binary names exactly it. A slice that names an older macOS was built without being told, and is the same defect waiting for a different runner. `TestDistAppBuildsAnAppAPersonCanInstall` reads each slice's `LC_BUILD_VERSION` on its own, and `TestTheAppPromisesTheMacOSItIsBuiltFor` pins the number.
 - **Measured: red before the flags, green after.** A `make dist-app` build with the plist already at 13.0 and no flags (`DARWIN_CGO_ENV=` on the command line): `verify-dist-app: fleetdeck-window (arm64) is built for macOS 26.0, not 13.0: what it links and which availability checks it keeps assume that macOS, and Info.plist promises 13.0`, and the Go test failed the same way for both slices. On the installed v0.9.1 the check stops one question earlier: `Info.plist LSMinimumSystemVersion is '11.0', not '13.0'`. After the flags, every slice of all three binaries names `minos 13.0`, with `sdk 26.5` for the window and `26.2` for the two the Go linker links — on this machine and in CI's `oldest-macos-app`, which builds on `macos-latest` as the release does.
 - **Not verified: macOS 13 and 14.** GitHub retired its macOS 13 runners in December 2025, and its macOS 14 runners are being retired: jobs fail on purpose on brownout days from 2026-07-06, and the label goes on 2026-11-02. The oldest macOS the app has been opened on is 15.7.9, by CI's `window-on-oldest-macos`. Below that, "it opens" follows from the minimum this build names, the imports read above and the API list; it has not been run. Neither has v0.9.1's `Symbol not found` below 15.4.
+
+## 12. Announcing a breaking change
+
+The generated list in [v3.0.0](https://github.com/kroticw/fleetdeck/releases/tag/v3.0.0) gave browser users one line, `feat!: remove the browser mode`. GitHub used the [PR title](https://github.com/kroticw/fleetdeck/pull/256) and omitted the migration instructions in the body. The warning above the list is separate.
+
+Name the break in the PR title. Before tagging, put a **Breaking** section in the PR body and prepare the same text for the release notes. Say what stops working and what to do instead. Keep that text outside the GitHub release draft. [`requireOurs`](../../internal/releasepublish/publish.go) refuses to publish a draft with hand-written notes. Once the workflow publishes the release, prepend the prepared warning and verify it on the release page.
