@@ -179,3 +179,87 @@ func TestDoneOrderTreatsMissingHistoryAsUnknownUntilALiveTransition(t *testing.T
 		t.Fatal("missed live transition without Git")
 	}
 }
+
+func TestDoneOrderReloadsAReclosureBetweenScans(t *testing.T) {
+	root, _ := doneRepo(t)
+	saveDoneStage(t, root, "a.md", "first", "done", "")
+	saveDoneStage(t, root, "b.md", "second", "done", "")
+	var h DoneHistory
+	doneScan(t, root, &h)
+	saveDoneStage(t, root, "a.md", "first", "active", "")
+	saveDoneStage(t, root, "a.md", "first", "done", "")
+	cards := doneScan(t, root, &h)
+	if cards[0].DoneOrder <= cards[1].DoneOrder {
+		t.Fatal("committed reclosure missed between scans")
+	}
+}
+
+func TestDoneOrderRecoversFromInvalidFirstScan(t *testing.T) {
+	root, dir := doneRepo(t)
+	saveDoneStage(t, root, "a.md", "first", "done", "")
+	saveDoneStage(t, root, "b.md", "second", "done", "")
+	writeCard(t, dir, "a.md", "---\nstage: [")
+	var h DoneHistory
+	doneScan(t, root, &h)
+	writeCard(t, dir, "a.md", "---\nid: first\nstage: done\n---\n# restored\n")
+	cards := doneScan(t, root, &h)
+	if cards[0].DoneOrder == 0 || cards[0].DoneOrder >= cards[1].DoneOrder {
+		t.Fatal("initial parse error lost history")
+	}
+}
+
+func TestDoneOrderKeepsRankWhenIDsAreBackfilled(t *testing.T) {
+	for _, rename := range []bool{false, true} {
+		root, dir := doneRepo(t)
+		saveDoneStage(t, root, "a.md", "", "done", "")
+		saveDoneStage(t, root, "b.md", "", "done", "")
+		var h DoneHistory
+		doneScan(t, root, &h)
+		name := "a.md"
+		paths := []string{"cards/a.md"}
+		if rename {
+			name = "first-a.md"
+			if err := os.Rename(filepath.Join(dir, "a.md"), filepath.Join(dir, name)); err != nil {
+				t.Fatal(err)
+			}
+			paths = append(paths, "cards/"+name)
+		}
+		writeCard(t, dir, name, "---\nid: first\nstage: done\n---\n# backfilled\n")
+		if err := commitPaths(root, "test: backfill", paths...); err != nil {
+			t.Fatal(err)
+		}
+		for _, history := range []*DoneHistory{&h, new(DoneHistory)} {
+			cards := doneScan(t, root, history)
+			old, newer := cards[0], cards[1]
+			if rename {
+				old, newer = newer, old
+			}
+			if old.DoneOrder == 0 || old.DoneOrder >= newer.DoneOrder {
+				t.Errorf("backfill (rename %v) changed rank", rename)
+			}
+		}
+	}
+}
+
+func TestCommitsOrderMovesFirstSeenInOnePoll(t *testing.T) {
+	root, dir := doneRepo(t)
+	saveDoneStage(t, root, "a.md", "first", "active", "")
+	saveDoneStage(t, root, "b.md", "second", "active", "")
+	var h DoneHistory
+	doneScan(t, root, &h)
+	writeCard(t, dir, "a.md", "---\nid: first\nstage: done\n---\n")
+	writeCard(t, dir, "b.md", "---\nid: second\nstage: done\n---\n")
+	pending := doneScan(t, root, &h)
+	if pending[0].DoneOrder != pending[1].DoneOrder {
+		t.Fatal("unobserved order guessed")
+	}
+	for _, name := range []string{"b.md", "a.md"} {
+		if err := CommitCard(root, filepath.Join(dir, name), "test: flush queued move"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cards := doneScan(t, root, &h)
+	if cards[0].DoneOrder <= cards[1].DoneOrder {
+		t.Fatal("queued commits did not refine the tie")
+	}
+}

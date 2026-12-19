@@ -5,9 +5,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 
@@ -23,15 +23,29 @@ type DoneHistory struct {
 }
 
 type doneBoard struct {
-	order map[string]int
-	last  int
+	order     map[string]int
+	committed map[string]int
+	head      string
+	last      int
 }
 
-func doneKey(id, path string) string {
-	if id != "" {
-		return id
+// The backfill script inserts the ID and may prefix the old filename in
+// the same commit. Migrate its path key without recording a new completion.
+func doneKey(order map[string]int, id, path string) string {
+	name := filepath.Base(path)
+	if id == "" {
+		return name
 	}
-	return filepath.Base(path)
+	if _, known := order[id]; !known {
+		for _, old := range []string{name, strings.TrimPrefix(name, id+"-")} {
+			if rank, ok := order[old]; ok {
+				order[id] = rank
+				delete(order, old)
+				break
+			}
+		}
+	}
+	return id
 }
 
 func (h *DoneHistory) Apply(root string, cards []Card) {
@@ -43,75 +57,58 @@ func (h *DoneHistory) Apply(root string, cards []Card) {
 	b := h.boards[root]
 	first := b == nil
 	if first {
-		b = &doneBoard{order: make(map[string]int)}
+		b = &doneBoard{order: make(map[string]int), committed: make(map[string]int)}
 		h.boards[root] = b
 	}
-	// Only a successfully parsed stage can establish that a card left done.
-	// Editors can remove a file briefly, or expose an incomplete YAML block.
-	var incoming []int
+	// A card may have left and re-entered done without changing the final
+	// snapshot. Replay the intervening commits before overlaying live moves.
+	b.refresh(root)
+	pending := b.last + 1
 	for i, card := range cards {
 		cards[i].DoneOrder = 0
 		if card.ParseError != "" || card.Stage == "" {
 			continue
 		}
-		key := doneKey(card.ID, card.Path)
+		key := doneKey(b.order, card.ID, card.Path)
 		if card.Stage != "done" {
 			delete(b.order, key)
-		} else if rank, ok := b.order[key]; ok {
-			cards[i].DoneOrder = rank
-		} else {
-			incoming = append(incoming, i)
+			continue
 		}
-	}
-	if len(incoming) == 0 {
-		return
-	}
-	keyAt := func(i int) string { return doneKey(cards[i].ID, cards[i].Path) }
-	var history map[string]int
-	if first || len(incoming) > 1 {
-		history = doneRanks(root)
-	}
-	if !first {
-		// Missing commits are still in flight. Leave simultaneous unknown
-		// moves tied so the board's numeric tie-breaker applies.
-		slices.SortStableFunc(incoming, func(i, j int) int {
-			return history[keyAt(i)] - history[keyAt(j)]
-		})
-	}
-	previous := -1
-	for _, i := range incoming {
-		key := keyAt(i)
-		rank := history[key]
-		if first {
-			b.last = max(b.last, rank)
-		} else {
-			if rank != previous {
-				b.last++
+		if _, known := b.order[key]; !known {
+			// Uncommitted moves seen in the same poll have no known order.
+			if first {
+				b.order[key] = 0
+			} else {
+				b.order[key] = pending
+				b.last = pending
 			}
-			previous = rank
-			rank = b.last
 		}
-		b.order[key] = rank
-		cards[i].DoneOrder = rank
+		cards[i].DoneOrder = b.order[key]
 	}
 }
 
 // Read the committed versions in order, not the text of their diffs. A code
 // example in the body or different YAML quoting is not a stage transition.
 // With rename detection off, a new path supplies the same permanent card ID.
-func doneRanks(root string) map[string]int {
-	out, err := run(root, "log", "--first-parent", "--reverse", "--no-renames", "--no-abbrev", "--raw", "--relative", "--format=rev:%H", "-z", "--diff-filter=AM", "--", "cards/")
+func (b *doneBoard) refresh(root string) {
+	args := []string{"log", "--first-parent", "--reverse", "--no-renames", "--no-abbrev", "--raw", "--relative", "--format=rev:%H", "-z", "--diff-filter=AM"}
+	if b.head != "" {
+		args = append(args, b.head+"..HEAD")
+	}
+	out, err := run(root, append(args, "--", "cards/")...)
 	if err != nil {
-		return nil
+		return
 	}
 	fields := strings.Split(out, "\x00")
 	var versions []doneVersion
-	rank := 0
+	rank := b.last
+	head := b.head
 	var input strings.Builder
 	for i := 0; i+1 < len(fields); {
 		// There is no transition order within one commit. Preserve the tie
 		// for the numeric fallback instead of using Git's path ordering.
 		if strings.HasPrefix(fields[i], "rev:") {
+			head = strings.TrimPrefix(fields[i], "rev:")
 			rank++
 			i++
 			continue
@@ -126,7 +123,8 @@ func doneRanks(root string) map[string]int {
 		versions = append(versions, doneVersion{path, rank})
 	}
 	if len(versions) == 0 {
-		return nil
+		b.head = head
+		return
 	}
 	// Stream blobs from one process, retaining only the current header.
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
@@ -137,16 +135,28 @@ func doneRanks(root string) map[string]int {
 	cmd.Stdin = strings.NewReader(input.String())
 	stdout, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
-		return nil
+		return
 	}
-	order, err := readDoneRanks(bufio.NewReader(stdout), versions)
+	order, err := readDoneRanks(bufio.NewReader(stdout), versions, maps.Clone(b.committed))
 	if err != nil {
 		cancel()
 	}
 	if waitErr := cmd.Wait(); err != nil || waitErr != nil {
-		return nil
+		return
 	}
-	return order
+	// A poll can see several uncommitted moves before the queue flushes.
+	// Resolve only their actual transitions, leaving other live ranks intact.
+	for key := range b.committed {
+		if _, ok := order[key]; !ok {
+			delete(b.order, key)
+		}
+	}
+	for key, current := range order {
+		if b.committed[key] != current {
+			b.order[key] = current
+		}
+	}
+	b.committed, b.head, b.last = order, head, rank
 }
 
 type doneVersion struct {
@@ -154,8 +164,7 @@ type doneVersion struct {
 	rank int
 }
 
-func readDoneRanks(r *bufio.Reader, versions []doneVersion) (map[string]int, error) {
-	order := make(map[string]int)
+func readDoneRanks(r *bufio.Reader, versions []doneVersion, order map[string]int) (map[string]int, error) {
 	for _, version := range versions {
 		path := version.path
 		header, err := r.ReadString('\n')
@@ -178,7 +187,7 @@ func readDoneRanks(r *bufio.Reader, versions []doneVersion) (map[string]int, err
 		if !ok {
 			continue
 		}
-		key := doneKey(fm.ID, path)
+		key := doneKey(order, fm.ID, path)
 		if fm.Stage != "done" {
 			delete(order, key)
 		} else if order[key] == 0 {
