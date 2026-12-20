@@ -30,8 +30,12 @@ type DoneHistory struct {
 type doneBoard struct {
 	order     map[string]int
 	committed map[string]int
-	head      string
-	last      int
+	// A move observed after a working-tree reopen while Git still
+	// shows the previous closure. Rank comparisons alone cannot tell
+	// this apart from a late acknowledgement after a history rewrite.
+	reclosed map[string]bool
+	head     string
+	last     int
 }
 
 // The backfill script inserts the ID and may prefix the old filename in
@@ -78,6 +82,7 @@ func (h *DoneHistory) Apply(root string, cards []Card) {
 		key := doneKey(b.order, card.ID, card.Path)
 		if card.Stage != "done" {
 			delete(b.order, key)
+			delete(b.reclosed, key)
 			continue
 		}
 		if _, known := b.order[key]; !known {
@@ -85,6 +90,9 @@ func (h *DoneHistory) Apply(root string, cards []Card) {
 			if first {
 				b.order[key] = 0
 			} else {
+				if b.committed[key] != 0 {
+					b.markReclosed(key)
+				}
 				b.order[key] = pending
 				b.last = pending
 			}
@@ -113,6 +121,13 @@ func (h *DoneHistory) Apply(root string, cards []Card) {
 		}
 		end = start
 	}
+}
+
+func (b *doneBoard) markReclosed(key string) {
+	if b.reclosed == nil {
+		b.reclosed = make(map[string]bool)
+	}
+	b.reclosed[key] = true
 }
 
 func (b *doneBoard) commitRank(c Card) int {
@@ -205,12 +220,132 @@ func (b *doneBoard) refresh(root string) {
 			fresh := doneBoard{order: make(map[string]int), committed: make(map[string]int)}
 			fresh.replay(root, tip)
 			if fresh.head == tip {
+				compatible := keepsDoneGroups(b.committed, fresh.committed)
+				if compatible && len(b.committed) == len(fresh.committed) {
+					// Only the cursor changed. Keep the timeline on which
+					// live moves and their later acknowledgements were seen.
+					b.head = tip
+					return
+				}
+				fresh.restoreLocalOrder(b, compatible)
 				*b = fresh
 			}
 			return
 		}
 	}
 	b.replay(root, tip)
+}
+
+// Replaying Git alone removes gaps left by local moves. Compare the
+// ordering and ties of existing completions, allowing new cards in next.
+func keepsDoneGroups(old, next map[string]int) bool {
+	if len(old) > len(next) {
+		return false
+	}
+	keys := slices.SortedFunc(maps.Keys(old), func(a, b string) int {
+		return cmp.Compare(old[a], old[b])
+	})
+	for i, key := range keys {
+		if _, ok := next[key]; !ok {
+			return false
+		}
+		if i > 0 {
+			prev := keys[i-1]
+			if cmp.Compare(old[prev], old[key]) != cmp.Compare(next[prev], next[key]) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// The two histories have different rank scales. Insert local completions
+// after the last committed group already seen at the time of their poll.
+// Never promote an undated card, or split a tie in the rebuilt Git order.
+func (b *doneBoard) restoreLocalOrder(old *doneBoard, keepAcknowledged bool) {
+	keys := slices.SortedFunc(maps.Keys(old.order), func(a, c string) int {
+		if d := cmp.Compare(old.order[a], old.order[c]); d != 0 {
+			return d
+		}
+		// Keep the same tie breaker as Apply: confirmed moves in
+		// Git order, then any that are still waiting for a commit.
+		left, right := b.committed[a], b.committed[c]
+		if left == 0 {
+			left = b.last + 1
+		}
+		if right == 0 {
+			right = b.last + 1
+		}
+		return cmp.Compare(left, right)
+	})
+	type group struct{ git, poll int }
+	live := make(map[string]group)
+	acknowledged := make(map[int]group)
+	after, anchorPoll := 0, 0
+	for _, key := range keys {
+		observed, committed := old.order[key], old.committed[key]
+		current := b.committed[key]
+		switch {
+		case observed == 0 && current == 0:
+			b.order[key] = 0
+		case old.reclosed[key]:
+			live[key] = group{after, observed}
+			if current != 0 {
+				b.markReclosed(key)
+			}
+		case keepAcknowledged && observed > 0 && current != 0 &&
+			(current < after || (current == after && observed > anchorPoll)):
+			// Move a late acknowledgement only if the commit order
+			// contradicts the polls. Other commits may be inserted
+			// between two confirmations that already agree.
+			g := group{after, observed}
+			live[key] = g
+			if prev, ok := acknowledged[current]; !ok || prev.poll < observed {
+				acknowledged[current] = g
+			}
+		case committed == 0 && current == 0:
+			live[key] = group{after, observed}
+		default:
+			if current > after {
+				after, anchorPoll = current, observed
+			}
+		}
+	}
+	// A new member of an acknowledged batch shares its place unless
+	// the panel had already observed that card in another poll.
+	for key, rank := range b.committed {
+		if g, ok := acknowledged[rank]; ok && old.order[key] == 0 {
+			live[key] = g
+		}
+	}
+	if len(live) == 0 {
+		return
+	}
+	// Use the same scale for the displayed order and Git tie breaker.
+	groups := make(map[group]int)
+	for _, r := range b.committed {
+		groups[group{git: r}] = 0
+	}
+	for _, g := range live {
+		groups[g] = 0
+	}
+	sorted := slices.SortedFunc(maps.Keys(groups), func(a, b group) int {
+		if d := cmp.Compare(a.git, b.git); d != 0 {
+			return d
+		}
+		return cmp.Compare(a.poll, b.poll)
+	})
+	for i, g := range sorted {
+		groups[g] = i + 1
+	}
+	for k, r := range b.committed {
+		rank := groups[group{git: r}]
+		b.committed[k], b.order[k] = rank, rank
+	}
+	for k, g := range live {
+		b.order[k] = groups[g]
+	}
+	b.last = len(groups)
 }
 
 // A merge may contain old as a second parent. The oldest new commit
@@ -295,6 +430,9 @@ func (b *doneBoard) replay(root, tip string) {
 	// A poll can see several uncommitted moves before the queue flushes.
 	// Resolve only their actual transitions, leaving other live ranks intact.
 	for key := range b.committed {
+		if order[key] != b.committed[key] {
+			delete(b.reclosed, key)
+		}
 		if _, ok := order[key]; !ok {
 			delete(b.order, key)
 		}

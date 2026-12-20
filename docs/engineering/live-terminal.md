@@ -159,7 +159,7 @@ The replay creates disposable boards and Git histories, synthetic journals and a
 | Output | Measurement |
 | --- | --- |
 | `build.txt`, `build.log` | Revision, working tree state, host architecture, toolchain versions and optimized Swift test build |
-| `go.log` | Five runs of each scan, history, fleet projection and journal benchmark, including missing inputs. Setup is outside the loop. The ten-journal case invalidates timestamps before starting the timer and reads ten separate 4 MiB files concurrently |
+| `go.log` | Five runs of each full scan, warm cached scan, history, fleet projection and journal benchmark, including missing inputs. Setup is outside the loop. The ten-journal case invalidates timestamps before starting the timer and reads ten separate 4 MiB files concurrently |
 | `events.log` | 100 sequential binary echoes through the terminal WebSocket and fake daemon. Separately, 100 writes followed by a scan, explicit notification and receipt of the decoded board frame. This includes the server's push gap and excludes the file watcher and window |
 | `regular.json`, `large.json` | Synthetic card heads from the Go server consumed by the Swift tests |
 | `swift.log` | After ten warm-up iterations, 100 samples per operation for decoding, board projection and SwiftTerm screen and input-state reads. The terminal replays 100 batches at 80×24, 120×40 and 180×60 |
