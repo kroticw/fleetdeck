@@ -188,3 +188,13 @@ private func cells(_ text: String) -> [TerminalCell] {
     #expect(snap.terminalFontSize == 15 && snap.accent == "blue" && snap.terminalBackground == "dark")
     #expect(try Snapshot.decode(Data("{}".utf8)).terminalFontSize == 0)
 }
+
+@Test func terminalThemeFollowsTheSystemOnlyWithoutAnExplicitChoice() throws {
+    let snap = try Snapshot.decode(Data(#"{"accent":"teal","terminalBackground":"dark"}"#.utf8))
+    let light = TerminalPalette(dark: false, accent: "teal", terminalBackground: "dark")
+    let dark = TerminalPalette(dark: true, accent: "teal", terminalBackground: "dark")
+    #expect(TerminalPalette(themeChoice: "light", systemDark: true, snapshot: snap) == light)
+    #expect(TerminalPalette(themeChoice: "dark", systemDark: false, snapshot: snap) == dark)
+    #expect(TerminalPalette(themeChoice: "", systemDark: true, snapshot: snap) == dark)
+    #expect(TerminalPalette(themeChoice: "", systemDark: false, snapshot: snap) == light)
+}

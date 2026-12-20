@@ -338,7 +338,7 @@ final class ReviewSheetModel {
         guard let endpoints else { return }
         attachedShort = author
         let made = LiveTerminal(endpoints: endpoints, short: author, reconnect: false, fontKey: dockFontKey,
-                                strings: strings, palette: palette())
+                                strings: strings, palette: TerminalPalette(themeChoice: themeChoice, snapshot: snapshot))
         made.openCard = { [weak self] path in self?.call("fleetdeckOpen", ["kind": "card", "path": path]) }
         made.onFontStep = { [weak self] value in self?.fontWriter?.write(value) }
         if let snapshot {
@@ -383,14 +383,8 @@ final class ReviewSheetModel {
         recolour()
     }
 
-    private func palette() -> TerminalPalette {
-        let system = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let dark = themeChoice == "dark" || (themeChoice != "light" && system)
-        return TerminalPalette(dark: dark, accent: snapshot?.accent, terminalBackground: snapshot?.terminalBackground)
-    }
-
     private func recolour() {
-        let next = palette()
+        let next = TerminalPalette(themeChoice: themeChoice, snapshot: snapshot)
         if terminal?.palette != next { terminal?.palette = next }
     }
 

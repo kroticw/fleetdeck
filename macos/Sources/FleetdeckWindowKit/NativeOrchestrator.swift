@@ -133,7 +133,7 @@ final class OrchestratorModel {
 
     private func holdTerminal(_ short: String, _ endpoints: PanelEndpoints) {
         let made = LiveTerminal(endpoints: endpoints, short: short, reconnect: true,
-                                fontKey: "fleetdeck-terminal-font-orchestrator", strings: strings, palette: palette())
+                                fontKey: "fleetdeck-terminal-font-orchestrator", strings: strings, palette: TerminalPalette(themeChoice: themeChoice, snapshot: snapshot))
         made.openCard = { [weak self] path in self?.call("fleetdeckOpen", ["kind": "card", "path": path]) }
         made.onFontStep = { [weak self] value in self?.fontWriter?.write(value) }
         terminal = made
@@ -176,14 +176,8 @@ final class OrchestratorModel {
         }
     }
 
-    private func palette() -> TerminalPalette {
-        let system = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let dark = themeChoice == "dark" || (themeChoice != "light" && system)
-        return TerminalPalette(dark: dark, accent: snapshot?.accent, terminalBackground: snapshot?.terminalBackground)
-    }
-
     private func recolour() {
-        let next = palette()
+        let next = TerminalPalette(themeChoice: themeChoice, snapshot: snapshot)
         if terminal?.palette != next { terminal?.palette = next }
     }
 

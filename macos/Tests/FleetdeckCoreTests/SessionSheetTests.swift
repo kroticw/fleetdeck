@@ -157,9 +157,12 @@ private func requests(_ json: String) -> [CodexRequest] { try! JSONDecoder().dec
     guard case .choose(let qs) = r.shape(t) else { Issue.record("not a choice"); return }
     #expect(qs.map(\.id) == ["a", "b"])
     var c = RequestChoices()
-    #expect(c.choose("x", for: "a", in: r) == nil, "not until every question has a choice")
-    #expect(c.choose("y", for: "a", in: r) == nil, "a choice can change")
-    let answer = c.choose("z", for: "b", in: r)
+    c["a", in: r] = "x"
+    #expect(c.answer(for: r) == nil)
+    c["a", in: r] = "y"
+    #expect(c.answer(for: r) == nil)
+    c["b", in: r] = "z"
+    let answer = c.answer(for: r)
     #expect(answer == RequestAnswer(token: "k", answers: ["a": ["y"], "b": ["z"]]))
     let body = try JSONSerialization.jsonObject(with: JSONEncoder().encode(answer)) as? [String: Any]
     #expect(body?["decision"] == nil, "an answer carries the choices only")
@@ -171,9 +174,24 @@ private func requests(_ json: String) -> [CodexRequest] { try! JSONDecoder().dec
     let free = requests(#"[{"kind":"userInput","token":"k","questions":[{"id":"a","question":"why?","options":[]}]}]"#)[0]
     #expect(free.shape(t) == .choose(free.questions))
     var choices = RequestChoices()
-    #expect(choices.choose("because", for: "a", in: free) == RequestAnswer(token: "k", answers: ["a": ["because"]]))
+    choices["a", in: free] = "because"
+    #expect(choices.answer(for: free) == RequestAnswer(token: "k", answers: ["a": ["because"]]))
     let other = requests(#"[{"kind":"mcp","token":"k","method":"elicit"}]"#)[0]
     #expect(other.shape(t) == .inTerminal(["\(t["request_in_terminal"]): elicit"]))
+}
+
+@Test func aBlankAnswerAndAnAnswerForAnotherTokenCannotCompleteARequest() {
+    let entries = requests(#"[{"kind":"userInput","token":"old","questions":[{"id":"a","options":[]}]},{"kind":"userInput","token":"new","questions":[{"id":"a","options":[]}]}]"#)
+    var draft = RequestChoices()
+    draft["a", in: entries[0]] = " \n "
+    #expect(draft.answer(for: entries[0]) == nil)
+    draft["a", in: entries[0]] = " old "
+    #expect(draft.answer(for: entries[0])?.answers == ["a": [" old "]])
+    #expect(draft["a", in: entries[1]].isEmpty)
+    #expect(draft.answer(for: entries[1]) == nil)
+    draft["a", in: entries[1]] = "new answer"
+    #expect(draft.answer(for: entries[0]) == nil)
+    #expect(draft.answer(for: entries[1]) == RequestAnswer(token: "new", answers: ["a": ["new answer"]]))
 }
 
 @Test func theRequestsAreAskedForWhileTheSessionWaitsAtMostEveryThreeSeconds() {

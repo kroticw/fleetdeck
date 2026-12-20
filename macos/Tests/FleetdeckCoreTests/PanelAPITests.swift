@@ -77,6 +77,36 @@ final class StubProtocol: URLProtocol {
 
     var seen: [StubProtocol.Seen] { StubProtocol.state.withLock { $0.seen } }
 
+    @Test func settingsWritesUseTheControlTypesOnTheWire() async throws {
+        answer(200, #"{"values":{"ui.terminal_font_size":13},"restart":[],"claude":{},"codex":{}}"#)
+        let page = try await client.writeSettings([
+            "workers.sandbox": .bool(true),
+            "ui.terminal_font_size": SettingWrite(key: "ui.terminal_font_size", text: "13"),
+            "agent.command": SettingWrite(key: "agent.command", text: "/opt/claude\n --x \n\n"),
+            "notify.silence_after": SettingWrite(key: "notify.silence_after", text: "45m"),
+        ])
+        #expect(page.int("ui.terminal_font_size") == 13)
+        let sent = try #require(seen.first)
+        #expect(sent.method == "PATCH")
+        #expect(sent.contentType == "application/json")
+        let data = try #require(sent.raw)
+        let object = try JSONDecoder().decode([String: SettingValue].self, from: data)
+        #expect(object == ["workers.sandbox": .bool(true), "ui.terminal_font_size": .int(13),
+                           "agent.command": .list(["/opt/claude", "--x"]), "notify.silence_after": .string("45m")])
+    }
+
+    @Test func anInvalidPortReachesThePanelAsNullAndReportsItsRefusal() async throws {
+        answer(400, #"{"error":"invalid port"}"#)
+        do {
+            _ = try await client.writeSettings(["server.port": SettingWrite(key: "server.port", text: "port")])
+            Issue.record("accepted an invalid port")
+        } catch {
+            #expect(error.text == "invalid port")
+        }
+        let data = try #require(seen.first?.raw)
+        #expect(String(decoding: data, as: UTF8.self) == #"{"server.port":null}"#)
+    }
+
     @Test func aNewCardNeverConfirmsAnExistingWorkersTransfer() async throws {
         answer(200, #"{"operationId":"other","revision":"r","state":"preview","source":"a1111111","executor":"codex","target":"","summary":"task","warning":"","canInterrupt":false}"#)
         await #expect(throws: Refusal.self) {

@@ -6,7 +6,7 @@ package final class PanelTasks {
     private var last = 0
     var count: Int { tasks.count }
 
-    /// Also invalidates callbacks running on a separate writer queue.
+    /// Rejects callbacks scheduled outside the originating task after a stop.
     package private(set) var generation = 0
 
     package init() {}
