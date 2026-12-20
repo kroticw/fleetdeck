@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -457,5 +458,71 @@ func TestDocsListSaysWhenEachDocumentWasCreated(t *testing.T) {
 	// modification time set above; either way it is neither empty nor future.
 	if created.After(time.Now().Add(time.Minute)) || created.Before(old.Add(-time.Second)) {
 		t.Fatalf("created %v is outside [%v, now]", created, old)
+	}
+}
+
+func BenchmarkDocsRevision(b *testing.B) {
+	for _, n := range []int{100, 1000} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			root := b.TempDir()
+			for i := 0; i < n; i++ {
+				dir := filepath.Join(root, "notes", strconv.Itoa(i%10))
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					b.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, strconv.Itoa(i)+".md"), []byte("# Note\n"), 0600); err != nil {
+					b.Fatal(err)
+				}
+			}
+			roots := []string{root}
+			want := DocsRevision(roots)
+			if want == "" || want == DocsRevision([]string{b.TempDir()}) {
+				b.Fatal("empty revision")
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				if got := DocsRevision(roots); got != want {
+					b.Fatal("unstable revision")
+				}
+			}
+		})
+	}
+}
+
+func TestDocsRevisionTracksNestedMovesAndIgnoresExternalLinks(t *testing.T) {
+	root := t.TempDir()
+	roots := []string{root}
+	nested := filepath.Join(root, "subdir")
+	if err := os.Mkdir(nested, 0700); err != nil {
+		t.Fatal(err)
+	}
+	before := DocsRevision(roots)
+	src := filepath.Join(nested, "nested.md")
+	if err := os.WriteFile(src, []byte("# Change"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	added := DocsRevision(roots)
+	if added == before {
+		t.Fatal("nested file was not seen")
+	}
+	outside := filepath.Join(t.TempDir(), "moved.md")
+	moved := filepath.Join(root, "moved.md")
+	if err := os.Rename(src, moved); err != nil {
+		t.Fatal(err)
+	}
+	if DocsRevision(roots) == added {
+		t.Fatal("rename did not change revision")
+	}
+	if err := os.Rename(moved, outside); err != nil {
+		t.Fatal(err)
+	}
+	if DocsRevision(roots) != before {
+		t.Fatal("removed document still present")
+	}
+	if err := os.Symlink(outside, src); err != nil {
+		t.Fatal(err)
+	}
+	if DocsRevision(roots) != before {
+		t.Fatal("external link changed revision")
 	}
 }
