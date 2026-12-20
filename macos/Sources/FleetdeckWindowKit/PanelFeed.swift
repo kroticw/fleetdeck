@@ -6,15 +6,37 @@ import FleetdeckGoExports
 // stream (/ws?fleet=…&cards=heads) and the way a panel calls the window, as a
 // page's binding call through fleetdeckSurfaceMessage.
 
-/// The snapshot stream, reconnected with a backoff of 1 to 5 seconds.
+/// Each panel holds one subscription. Terminal sockets are never pooled.
 @MainActor
 final class SnapshotFeed {
+    private static let pool = SnapshotPool(connect: { url, apply, lost in
+        let stream = SnapshotStream()
+        stream.start(url, apply: apply, lost: lost)
+        return { stream.stop() }
+    })
+    private var unsubscribe: SnapshotPool.Stop?
+
+    func start(_ url: URL, apply: @escaping @MainActor (Snapshot) -> Void, lost: @escaping @MainActor () -> Void) {
+        stop()
+        unsubscribe = Self.pool.subscribe(url, apply: apply, lost: lost)
+    }
+
+    func stop() {
+        unsubscribe?()
+        unsubscribe = nil
+    }
+
+    isolated deinit { unsubscribe?() }
+}
+
+/// The snapshot stream, reconnected with a backoff of 1 to 5 seconds.
+@MainActor
+private final class SnapshotStream {
     private var task: Task<Void, Never>?
     private var socket: URLSessionWebSocketTask?
 
     /// Follows url: apply gets every snapshot, lost every connection that ended.
     func start(_ url: URL, apply: @escaping @MainActor (Snapshot) -> Void, lost: @escaping @MainActor () -> Void) {
-        stop()
         task = Task { [weak self] in
             var backoff = 1
             while !Task.isCancelled {
@@ -31,11 +53,13 @@ final class SnapshotFeed {
                         @unknown default: continue
                         }
                         let snap = try await Task.detached { try Snapshot.decode(data) }.value
+                        guard !Task.isCancelled else { return }
                         apply(snap)
                         backoff = 1
                     }
                 } catch {
                     socket.cancel(with: .goingAway, reason: nil)
+                    guard !Task.isCancelled else { return }
                     lost()
                 }
                 try? await Task.sleep(for: .seconds(backoff))
