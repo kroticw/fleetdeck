@@ -123,6 +123,9 @@ func (p *panel) refresh(ctx context.Context) {
 	}
 	p.cycleMu.Lock()
 	defer p.cycleMu.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
 
 	next := p.collect(ctx)
 	if ctx.Err() != nil {
@@ -153,12 +156,23 @@ func (p *panel) snapshot() state.Snapshot {
 	return p.snap
 }
 
-// poll runs refresh once and then on every tick until ctx is done.
+// One buffered signal covers writes and watch events from every fleet.
+// Producers never wait for a slow collect or notification.
+type refreshSignal chan struct{}
+
+func (s refreshSignal) request() {
+	select {
+	case s <- struct{}{}:
+	default:
+	}
+}
+
+// poll runs refresh once, then on ticks and changes until ctx is done.
 //
 // The first run is before the ticker rather than on its first tick: otherwise the
 // panel serves an empty snapshot with a zero At for a whole poll interval after
 // startup, and the browser cannot tell that from a fleet with nothing running.
-func poll(ctx context.Context, interval time.Duration, refresh func(context.Context)) {
+func poll(ctx context.Context, interval time.Duration, changes refreshSignal, refresh func(context.Context)) {
 	refresh(ctx)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -167,8 +181,22 @@ func poll(ctx context.Context, interval time.Duration, refresh func(context.Cont
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			refresh(ctx)
+			// A tick and a write buffered during the same collect need
+			// only one pass. A later signal will remain for the next one.
+			select {
+			case <-changes:
+			default:
+			}
+		case <-changes:
+			select {
+			case <-ticker.C:
+			default:
+			}
 		}
+		if ctx.Err() != nil {
+			return
+		}
+		refresh(ctx)
 	}
 }
 
@@ -660,7 +688,8 @@ func serve(parent context.Context, o runOpts) error {
 		}
 		collector.watchBoard(ctx, root, refresh)
 	}
-	live := &liveFleets{ctx: ctx, collector: collector, watch: watch, refresh: p.refresh}
+	changes := make(refreshSignal, 1)
+	live := &liveFleets{ctx: ctx, collector: collector, watch: watch, refresh: p.refresh, changes: changes}
 	o.transfers = orchestrator.NewTransfers(filepath.Join(filepath.Dir(o.configPath), "transfers"))
 	d := deps(p, dc, collector, cfg, o)
 	d.External = externalCodex(o, collector, false)
@@ -686,7 +715,7 @@ func serve(parent context.Context, o runOpts) error {
 		boardQueues = nil
 	}()
 	d.QueuedCommits, d.CommitState, d.RetryCommits = true, boardQueues.state, boardQueues.retry
-	d.Updates, d.Changed = updates, soon(ctx, p.refresh)
+	d.Updates, d.Changed = updates, changes.request
 	d.CreateFleet = fleetMaker(o.configPath, live.add)
 	d.Domains = collector.domains
 	// Stopped with the claude sessions are started with; nil on a stand given
@@ -712,7 +741,7 @@ func serve(parent context.Context, o runOpts) error {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		poll(ctx, cfg.DaemonPollInterval, p.refresh)
+		poll(ctx, cfg.DaemonPollInterval, changes, p.refresh)
 	}()
 	// Every fleet's board is watched, not only the first: a card moved on any
 	// of them raises its banner at once rather than at the next poll.
@@ -1012,6 +1041,7 @@ type liveFleets struct {
 	collector *Collector
 	watch     func(ctx context.Context, boardDir string, onChange func())
 	refresh   func(context.Context)
+	changes   refreshSignal
 
 	mu sync.Mutex
 	wg sync.WaitGroup
@@ -1037,7 +1067,11 @@ func (l *liveFleets) start(f fleet.Fleet) {
 	l.wg.Add(1)
 	go func() {
 		defer l.wg.Done()
-		l.watch(ctx, f.BoardPath, func() { l.refresh(ctx) })
+		l.watch(ctx, f.BoardPath, func() {
+			if ctx.Err() == nil {
+				l.changes.request()
+			}
+		})
 	}()
 }
 

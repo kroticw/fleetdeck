@@ -13,11 +13,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/kroticw/fleetdeck/internal/board"
 	"github.com/kroticw/fleetdeck/internal/config"
 	"github.com/kroticw/fleetdeck/internal/daemon"
+	"github.com/kroticw/fleetdeck/internal/fleet"
 	"github.com/kroticw/fleetdeck/internal/server"
 	"github.com/kroticw/fleetdeck/internal/state"
 )
@@ -177,7 +179,7 @@ func TestPollCollectsBeforeTheFirstTick(t *testing.T) {
 		defer close(done)
 		// An interval far longer than this test will ever wait: anything that
 		// runs must have run before the first tick.
-		poll(ctx, time.Hour, func(context.Context) {
+		poll(ctx, time.Hour, nil, func(context.Context) {
 			calls.Add(1)
 			cancel()
 		})
@@ -201,7 +203,7 @@ func TestPollKeepsTicking(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		poll(ctx, time.Millisecond, func(context.Context) {
+		poll(ctx, time.Millisecond, nil, func(context.Context) {
 			if calls.Add(1) >= 3 {
 				cancel()
 			}
@@ -747,4 +749,86 @@ func TestDepsWiresARandomTerminalToken(t *testing.T) {
 	if a == b {
 		t.Errorf("two panels got the same token %q", a)
 	}
+}
+
+func TestMixedRefreshSignalsShareOneFollowUpAndKeepTheLastChange(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var version atomic.Int32
+		changes := make(refreshSignal, 1)
+		var seen []int32
+		resume := make(chan struct{})
+		refresh := func(context.Context) {
+			seen = append(seen, version.Load())
+			if len(seen) == 2 {
+				<-resume
+			}
+		}
+		go poll(ctx, time.Second, changes, refresh)
+		synctest.Wait()
+		// The initial collect completes before the poll ticker starts.
+		// Hold the next one while both the ticker and writes become ready.
+		version.Store(1)
+		changes.request()
+		synctest.Wait()
+		callbacks := make(chan func(), 2)
+		live := liveFleets{
+			ctx: ctx, changes: changes,
+			refresh: func(context.Context) { t.Error("watch bypassed the poll loop") },
+			watch: func(ctx context.Context, _ string, fn func()) {
+				callbacks <- fn
+				<-ctx.Done()
+			},
+		}
+		live.watchBoard(fleet.Fleet{Name: "a"})
+		a := <-callbacks
+		live.watchBoard(fleet.Fleet{Name: "b"})
+		b := <-callbacks
+		for i := 2; i <= 20; i++ {
+			version.Store(int32(i))
+			changes.request()
+			a()
+			b()
+		}
+		time.Sleep(2 * time.Second)
+		live.cancels["a"]()
+		version.Store(21)
+		b()
+		close(resume)
+		synctest.Wait()
+		if len(seen) != 3 || seen[0] != 0 || seen[1] != 1 || seen[2] != 21 {
+			t.Fatalf("collected revisions %v, want [0 1 21]", seen)
+		}
+		a()
+		synctest.Wait()
+		if len(seen) != 3 {
+			t.Fatal("a late event from a stopped watch triggered another refresh")
+		}
+		version.Store(22)
+		b()
+		synctest.Wait()
+		if len(seen) != 4 || seen[3] != 22 {
+			t.Errorf("latest change missing: %v", seen)
+		}
+		cancel()
+		live.wait()
+	})
+}
+
+func TestNoQueuedRefreshAfterShutdown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		signals := make(refreshSignal, 1)
+		calls := 0
+		go poll(ctx, time.Second, signals, func(context.Context) { calls++; <-ctx.Done() })
+		synctest.Wait()
+		signals.request()
+		cancel()
+		synctest.Wait()
+		if calls != 1 {
+			t.Fatalf("shutdown ran %d refreshes", calls)
+		}
+	})
 }
