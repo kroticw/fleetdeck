@@ -235,7 +235,7 @@ func TestBoardEditsReachThePanel(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		watchBoard(ctx, dir, func() {
+		new(Collector).watchBoard(ctx, dir, func() {
 			select {
 			case changed <- struct{}{}:
 			default:
@@ -264,7 +264,7 @@ func TestAnUnwatchableBoardDoesNotStopThePanel(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		watchBoard(context.Background(), filepath.Join(t.TempDir(), "not-there"), func() {})
+		new(Collector).watchBoard(context.Background(), filepath.Join(t.TempDir(), "not-there"), func() {})
 		reported++
 	}()
 
@@ -284,7 +284,7 @@ func TestAnUnconfiguredBoardIsNotWatched(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		watchBoard(context.Background(), "", func() { t.Error("nothing to watch, nothing to call") })
+		new(Collector).watchBoard(context.Background(), "", func() { t.Error("nothing to watch, nothing to call") })
 	}()
 
 	select {

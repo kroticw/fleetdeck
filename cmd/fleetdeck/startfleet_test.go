@@ -20,19 +20,16 @@ import (
 	"github.com/kroticw/fleetdeck/internal/workspace"
 )
 
-// watchCount counts the board watches a panel starts, by board, and runs each
-// one for real: a test that only counted would not see a watch that never
-// wakes the panel.
+// watchCount observes starts of the panel’s own board watches.
 type watchCount struct {
 	mu sync.Mutex
 	n  map[string]int
 }
 
-func (w *watchCount) watch(ctx context.Context, boardDir string, onChange func()) {
+func (w *watchCount) started(boardDir string) {
 	w.mu.Lock()
 	w.n[filepath.Clean(boardDir)]++
 	w.mu.Unlock()
-	watchBoard(ctx, boardDir, onChange)
 }
 
 func (w *watchCount) of(boardDir string) int {
@@ -75,7 +72,7 @@ func panelOnOneFleetWatched(t *testing.T) startPanel {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, runOpts{configPath: cfgPath, standSocket: filepath.Join(home, "no-daemon.sock"), watch: watches.watch})
+		done <- serve(ctx, runOpts{configPath: cfgPath, standSocket: filepath.Join(home, "no-daemon.sock"), watchStarted: watches.started})
 	}()
 	t.Cleanup(func() {
 		cancel()

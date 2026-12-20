@@ -27,6 +27,23 @@ const coalesceWindow = 300 * time.Millisecond
 // fatal error, since it only means some events were dropped, not that
 // watching has stopped working.
 func Watch(ctx context.Context, dir string, onChange func()) error {
+	return watch(ctx, dir, onChange, nil)
+}
+
+// Watch invalidates a changed card immediately, before coalescing refreshes.
+// Losing the watch or overflowing its queue invalidates the entire board.
+func (c *ScanCache) Watch(ctx context.Context, root string, onChange func()) error {
+	defer c.Forget(root)
+	dir := CardsDir(root)
+	return watch(ctx, dir, onChange, func(path string) {
+		if path == dir {
+			path = ""
+		}
+		c.invalidate(root, path)
+	})
+}
+
+func watch(ctx context.Context, dir string, onChange func(), invalidate func(string)) error {
 	w, err := fsnotify.NewWatcher()
 	if err != nil {
 		return fmt.Errorf("create watcher: %w", err)
@@ -51,6 +68,9 @@ func Watch(ctx context.Context, dir string, onChange func()) error {
 			if !ok {
 				return nil
 			}
+			if invalidate != nil {
+				invalidate(ev.Name)
+			}
 			if ev.Name == dir && (ev.Op.Has(fsnotify.Remove) || ev.Op.Has(fsnotify.Rename)) {
 				return fmt.Errorf("watched directory %s was removed or renamed", dir)
 			}
@@ -64,6 +84,9 @@ func Watch(ctx context.Context, dir string, onChange func()) error {
 				return nil
 			}
 			if isRecoverable(err) {
+				if invalidate != nil {
+					invalidate("")
+				}
 				if timer == nil {
 					timer = time.AfterFunc(coalesceWindow, onChange)
 				} else {

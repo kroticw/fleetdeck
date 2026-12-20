@@ -145,6 +145,7 @@ type Collector struct {
 
 	// codexState is the Codex runtimes' state directory; empty lists none.
 	codexState  string
+	cardScan    board.ScanCache
 	doneHistory board.DoneHistory
 
 	// stalls judges every collected session's waiting verdict and stall,
@@ -243,6 +244,7 @@ func (c *Collector) RemoveFleet(name string) bool {
 	defer c.cfgMu.Unlock()
 	for i := range c.cfg.Fleets {
 		if c.cfg.Fleets[i].Name == name {
+			c.cardScan.Forget(c.cfg.Fleets[i].BoardPath)
 			c.cfg.Fleets = slices.Delete(slices.Clone(c.cfg.Fleets), i, i+1)
 			return true
 		}
@@ -605,7 +607,7 @@ func (c *Collector) Collect(ctx context.Context) state.Snapshot {
 	for _, f := range cfg.FleetList() {
 		fb := state.FleetBoard{Fleet: f}
 		if f.BoardPath != "" {
-			scanned, err := board.Scan(f.BoardPath)
+			scanned, err := c.cardScan.Scan(f.BoardPath)
 			if err != nil {
 				fb.BoardError = err.Error()
 			} else {
