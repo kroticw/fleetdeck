@@ -62,7 +62,7 @@ final class ReviewSheetModel {
     @ObservationIgnored let caller: SurfaceCaller
     @ObservationIgnored private var fontWriter: TerminalFontWriter?
     @ObservationIgnored private var themeChoice: String
-    @ObservationIgnored private var tasks: [Task<Void, Never>] = []
+    @ObservationIgnored private let tasks = PanelTasks()
     @ObservationIgnored private var loadToken = 0
     @ObservationIgnored private var attachedShort = ""
     @ObservationIgnored private weak var opened: LiveTerminal?
@@ -112,8 +112,7 @@ final class ReviewSheetModel {
     func stop() {
         feed.stop()
         fontWriter?.cancel()
-        tasks.forEach { $0.cancel() }
-        tasks = []
+        tasks.cancelAll()
         stopTerminal()
     }
 
@@ -135,7 +134,7 @@ final class ReviewSheetModel {
         loadToken += 1
         let token = loadToken
         let card = self.card
-        tasks.append(Task { [weak self] in
+        tasks.run { [weak self] in
             let result: Result<Review, Refusal>
             do throws(Refusal) { result = .success(try await client.review(card: card)) } catch { result = .failure(error) }
             guard let self, !Task.isCancelled, token == loadToken else { return }
@@ -143,7 +142,7 @@ final class ReviewSheetModel {
             case .success(let review): loaded(review)
             case .failure(let refusal): state.loadFailed(refusal, strings: strings)
             }
-        })
+        }
     }
 
     func loaded(_ review: Review) {
@@ -233,13 +232,13 @@ final class ReviewSheetModel {
     private func write(_ keeping: ReviewUnsent?, _ call: @escaping (PanelClient, String, Int) async throws(Refusal) -> Void) {
         guard let client, let rev = review?.rev else { return }
         let card = self.card
-        tasks.append(Task { [weak self] in
+        tasks.run { [weak self] in
             var failure: Refusal?
             do throws(Refusal) { try await call(client, card, rev) } catch { failure = error }
             guard let self, !Task.isCancelled else { return }
             if let failure { state.writeFailed(failure, keeping: keeping, strings: strings) } else { state.wrote() }
             reload()
-        })
+        }
     }
 
     // --- picking lines -------------------------------------------------------------------------
@@ -272,25 +271,25 @@ final class ReviewSheetModel {
     func send() {
         guard let client, let rev = review?.rev, state.beginSend() else { return }
         let card = self.card
-        tasks.append(Task { [weak self] in
+        tasks.run { [weak self] in
             let result: Result<ReviewRoundAnswer, Refusal>
             do throws(Refusal) { result = .success(try await client.send(card: card, rev: rev)) } catch { result = .failure(error) }
             guard let self, !Task.isCancelled else { return }
             state.sent(result, strings: strings)
             reload()
-        })
+        }
     }
 
     func notify(_ n: Int) {
         guard let client, let rev = review?.rev, state.beginNotify(n) else { return }
         let card = self.card
-        tasks.append(Task { [weak self] in
+        tasks.run { [weak self] in
             let result: Result<ReviewRoundAnswer, Refusal>
             do throws(Refusal) { result = .success(try await client.notify(card: card, rev: rev, round: n)) } catch { result = .failure(error) }
             guard let self, !Task.isCancelled else { return }
             state.notified(n, result, strings: strings)
             reload()
-        })
+        }
     }
 
     func expand(_ gap: ReviewGap, _ offer: ReviewExpandOffer) {
@@ -298,7 +297,7 @@ final class ReviewSheetModel {
         let key = "\(gap.path):\(gap.from)"
         guard expanding.insert(key).inserted else { return }
         let card = self.card
-        tasks.append(Task { [weak self] in
+        tasks.run { [weak self] in
             let result: Result<ReviewLines, Refusal>
             do throws(Refusal) {
                 result = .success(try await client.reviewLines(card: card, commit: head, path: gap.path, from: offer.from, to: offer.to))
@@ -312,7 +311,7 @@ final class ReviewSheetModel {
             case .failure(let refusal): state.expandFailed(refusal, strings: strings)
             }
             relayout()
-        })
+        }
     }
 
     func isExpanding(_ gap: ReviewGap) -> Bool { expanding.contains("\(gap.path):\(gap.from)") }
@@ -339,7 +338,7 @@ final class ReviewSheetModel {
         guard let endpoints else { return }
         attachedShort = author
         let made = LiveTerminal(endpoints: endpoints, short: author, reconnect: false, fontKey: dockFontKey,
-                                strings: strings, palette: palette())
+                                strings: strings, palette: TerminalPalette(themeChoice: themeChoice, snapshot: snapshot))
         made.openCard = { [weak self] path in self?.call("fleetdeckOpen", ["kind": "card", "path": path]) }
         made.onFontStep = { [weak self] value in self?.fontWriter?.write(value) }
         if let snapshot {
@@ -370,13 +369,13 @@ final class ReviewSheetModel {
         guard !resuming, let client, let short = author else { return }
         resuming = true
         resumeError = ""
-        tasks.append(Task { [weak self] in
+        tasks.run { [weak self] in
             var failed = ""
             do throws(Refusal) { try await client.resume(short: short) } catch { failed = error.text }
             guard let self, !Task.isCancelled else { return }
             resuming = false
             resumeError = failed
-        })
+        }
     }
 
     func setTheme(_ choice: String) {
@@ -384,14 +383,8 @@ final class ReviewSheetModel {
         recolour()
     }
 
-    private func palette() -> TerminalPalette {
-        let system = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let dark = themeChoice == "dark" || (themeChoice != "light" && system)
-        return TerminalPalette(dark: dark, accent: snapshot?.accent, terminalBackground: snapshot?.terminalBackground)
-    }
-
     private func recolour() {
-        let next = palette()
+        let next = TerminalPalette(themeChoice: themeChoice, snapshot: snapshot)
         if terminal?.palette != next { terminal?.palette = next }
     }
 

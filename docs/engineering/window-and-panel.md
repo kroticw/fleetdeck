@@ -12,6 +12,10 @@ The window shares one snapshot WebSocket per complete URL, including the port, f
 
 The board still processes every snapshot for the header, commit notifications, document list and stand reports. It skips rebuilding columns when the cards, session badges, stopped and orphaned paths and board error are unchanged and there are no local moves, refusals or creations to settle. Search, folds and timers can request a redraw independently.
 
+## Pending panel actions
+
+The board, card, review and settings models retain handles only until an action finishes. Closing a panel cancels pending actions. An accepted card creation survives a reload of the same board. Its reply can update the form only while the original endpoint is still open.
+
 ## The AppKit layer is Swift
 
 Since 2026-12-03 everything the window draws or asks of AppKit and WebKit is Swift, in `macos/Sources/FleetdeckWindowKit`, linked into `fleetdeck-window` as a static library through cgo (`swift_darwin.go`, built by `make swift-layer`). The C files over the Objective-C runtime and webview_go are gone. The window's logic stays Go: each Swift file implements the C interface of the `*_darwin.h` header the C file used to, under the same function names (`@_cdecl`), so the Go code and its tests did not change. Swift calls back into Go through the `//export` functions declared in `macos/Sources/FleetdeckGoExports`. The rules this page records still hold; where a note below names a C file, the Swift file of the same part now holds that code. The checklist the move was verified against is [native-shell-parity.md](native-shell-parity.md).

@@ -110,11 +110,6 @@ public enum SettingWrite: Equatable, Sendable {
     }
 }
 
-/// A write's body: the keys and values, as the page sends them.
-public func settingsBody(_ values: [String: SettingWrite]) -> Data {
-    (try? JSONSerialization.data(withJSONObject: values.mapValues(\.json), options: [.sortedKeys])) ?? Data("{}".utf8)
-}
-
 public struct ClaudeChoices: Decodable, Equatable, Sendable {
     public var version: String
     public var versionError: String

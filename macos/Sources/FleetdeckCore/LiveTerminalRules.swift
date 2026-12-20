@@ -209,6 +209,11 @@ public struct TerminalPalette: Equatable, Sendable {
         "graphite": ("#18191c", "#ecedef"),
     ]
 
+    package init(themeChoice: String, systemDark: Bool, snapshot: Snapshot?) {
+        let dark = themeChoice == "dark" || (themeChoice != "light" && systemDark)
+        self.init(dark: dark, accent: snapshot?.accent, terminalBackground: snapshot?.terminalBackground)
+    }
+
     public init(dark: Bool, accent: String? = nil, terminalBackground: String? = nil) {
         let groundDark = dark || terminalBackground == "dark"
         background = groundDark ? "#0c0d11" : "#fbfbfc"

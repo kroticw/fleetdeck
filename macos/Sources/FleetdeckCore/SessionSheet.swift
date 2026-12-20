@@ -246,18 +246,34 @@ public struct RequestAnswer: Encodable, Equatable, Sendable {
     }
 }
 
-/// The options chosen for one request's questions: the answer goes once every
-/// question has one.
+/// Local drafts belong to one request token. Changing a selection never
+/// sends the reply. Only the explicit Send action uses the complete answer.
 public struct RequestChoices: Equatable, Sendable {
-    public private(set) var chosen: [String: String] = [:]
+    private var token: String?
+    private var values: [String: String] = [:]
 
     public init() {}
 
-    /// Chooses option for question id; the answer when that completes the request.
-    public mutating func choose(_ option: String, for id: String, in request: CodexRequest) -> RequestAnswer? {
-        chosen[id] = option
-        guard request.questions.allSatisfy({ chosen[$0.id] != nil }) else { return nil }
-        return RequestAnswer(token: request.token, answers: chosen.mapValues { [$0] })
+    public subscript(_ id: String, in request: CodexRequest) -> String {
+        get { token == request.token ? values[id] ?? "" : "" }
+        set {
+            if token != request.token {
+                token = request.token
+                values.removeAll()
+            }
+            values[id] = newValue
+        }
+    }
+
+    public func answer(for request: CodexRequest) -> RequestAnswer? {
+        guard !request.questions.isEmpty else { return nil }
+        var answers: [String: [String]] = [:]
+        for question in request.questions {
+            let text = self[question.id, in: request]
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            answers[question.id] = [text]
+        }
+        return RequestAnswer(token: request.token, answers: answers)
     }
 }
 

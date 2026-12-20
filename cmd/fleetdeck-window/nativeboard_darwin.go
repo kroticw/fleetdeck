@@ -106,6 +106,32 @@ func probeNativeBoardForTest(f *frame) boardProbe {
 		out.leftBy[step.name] = int(C.fd_native_board_live()) - before
 	}
 
+	// Reload before the queued submission has had a turn on the main actor.
+	for _, outcome := range []string{"success", "failure"} {
+		surface := newNativeBoard(f.boardLayer(), 1, glassModeGlass, false, "")
+		surface.load(page)
+		run(surface, "isolate")
+		run(surface, "snapshot:{}")
+		run(surface, "form")
+		out.states["submitted "+outcome] = run(surface, "submitFixture:"+outcome)
+		surface.load(page)
+		const saved = "snapshot:{\"cards\":[{\"path\":\"/saved.md\",\"stage\":\"new\",\"title\":\"Draft\"}]}"
+		if outcome == "success" {
+			run(surface, saved)
+		} else {
+			run(surface, "snapshot:{}")
+		}
+		for range 50 {
+			C.fd_test_turn_run_loop(0.02)
+			state := run(surface, "")
+			out.states["reloaded "+outcome] = state
+			if !strings.Contains(state, "\"ghosts\":[\"Draft\"]") {
+				break
+			}
+		}
+		surface.close()
+	}
+
 	before := int(C.fd_native_board_live())
 	b := newNativeBoard(f.boardLayer(), 1, glassModeGlass, true, "")
 	out.states["made"] = run(b, "isolate")

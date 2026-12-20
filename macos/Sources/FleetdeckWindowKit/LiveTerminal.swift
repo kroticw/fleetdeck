@@ -3,6 +3,13 @@ import Carbon.HIToolbox
 import FleetdeckCore
 import SwiftTerm
 
+extension TerminalPalette {
+    @MainActor init(themeChoice: String, snapshot: Snapshot?) {
+        let system = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        self.init(themeChoice: themeChoice, systemDark: system, snapshot: snapshot)
+    }
+}
+
 private final class SessionTerminalView: TerminalView {
     var pasteImage: (() -> Bool)?
 

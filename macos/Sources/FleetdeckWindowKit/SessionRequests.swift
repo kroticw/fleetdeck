@@ -137,7 +137,7 @@ struct RequestsView: View {
 private struct RequestRow: View {
     let model: RequestModel
     let request: CodexRequest
-    @State private var drafts: [String: String] = [:]
+    @State private var drafts = RequestChoices()
 
     private func buttons<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         ViewThatFits(in: .horizontal) {
@@ -166,19 +166,19 @@ private struct RequestRow: View {
                     if let asked = q.question { Text(asked).font(.callout) }
                     buttons {
                         if q.options.isEmpty {
-                            TextField(t["request_question"], text: Binding(get: { drafts[q.id] ?? "" }, set: { drafts[q.id] = $0 }))
+                            TextField(t["request_question"], text: Binding(get: { drafts[q.id, in: request] }, set: { drafts[q.id, in: request] = $0 }))
                         }
                         ForEach(q.options, id: \.self) { option in
-                            let chosen = drafts[q.id] == option
-                            Button(option) { drafts[q.id] = option }
+                            let chosen = drafts[q.id, in: request] == option
+                            Button(option) { drafts[q.id, in: request] = option }
                                 .buttonStyle(chosen ? AnyButtonStyle(.borderedProminent) : AnyButtonStyle(.bordered))
                         }
                     }
                     .disabled(model.answering)
                 }
                 Button(t["request_send"]) {
-                    model.answer(RequestAnswer(token: request.token, answers: drafts.mapValues { [$0] }))
-                }.disabled(model.answering || questions.contains { (drafts[$0.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+                    if let answer = drafts.answer(for: request) { model.answer(answer) }
+                }.disabled(model.answering || drafts.answer(for: request) == nil)
             case .inTerminal(let lines):
                 ForEach(lines, id: \.self) { Text($0).font(.callout).foregroundStyle(.secondary) }
             }
