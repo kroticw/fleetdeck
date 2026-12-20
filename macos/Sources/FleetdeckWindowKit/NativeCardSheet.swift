@@ -84,7 +84,7 @@ final class CardSheetModel {
     /// The card head the body was read for: another one reads it again.
     @ObservationIgnored private var bodyFor: Card?
     @ObservationIgnored private var readerToken = 0
-    @ObservationIgnored private var tasks: [Task<Void, Never>] = []
+    @ObservationIgnored private let tasks = PanelTasks()
     @ObservationIgnored private var loadingImages: Set<String> = []
     @ObservationIgnored private var attachedShort = ""
     /// The terminal opened, once, when first placed with room.
@@ -163,8 +163,9 @@ final class CardSheetModel {
     func stop() {
         feed.stop()
         fontWriter?.cancel()
-        tasks.forEach { $0.cancel() }
-        tasks = []
+        tasks.cancelAll()
+        listing = false
+        relist = false
         stopTerminal()
     }
 
@@ -214,7 +215,7 @@ final class CardSheetModel {
         }
         listing = true
         relist = false
-        tasks.append(Task { [weak self] in
+        tasks.run { [weak self] in
             var list: [Doc]?
             do { list = try await client.listDocs() } catch { list = nil }
             guard let self, !Task.isCancelled else { return }
@@ -223,7 +224,7 @@ final class CardSheetModel {
             // document link would be called broken.
             setDocs(list)
             if relist { listDocs() }
-        })
+        }
     }
 
     func setDocs(_ list: [Doc]?) {
@@ -243,12 +244,12 @@ final class CardSheetModel {
     private func readDocument(_ path: String, again: Bool = false) {
         guard let client, again || bodies[path] == nil else { return }
         if !again { bodies[path] = .loading }
-        tasks.append(Task { [weak self] in
+        tasks.run { [weak self] in
             let state: BodyState
             do throws(Refusal) { state = .text(try await client.document(path: path)) } catch { state = .failed(error.text) }
             guard let self, !Task.isCancelled else { return }
             bodies[path] = state
-        })
+        }
     }
 
     private func readCardBody(_ card: Card) {
@@ -257,12 +258,12 @@ final class CardSheetModel {
         // A body already shown stays until the new one arrives.
         if bodyFor?.path != card.path { cardBody = .loading }
         bodyFor = card
-        tasks.append(Task { [weak self] in
+        tasks.run { [weak self] in
             let state: BodyState
             do throws(Refusal) { state = .text(try await client.cardBody(path: path)) } catch { state = .failed(error.text) }
             guard let self, !Task.isCancelled, current == path else { return }
             cardBody = state
-        })
+        }
     }
 
     // --- moving ------------------------------------------------------------------------
@@ -332,7 +333,7 @@ final class CardSheetModel {
         executorIssue = ""
         pending["executor"] = value
         let t = strings
-        tasks.append(Task { [weak self] in
+        tasks.run { [weak self] in
             do throws(Refusal) {
                 try await client.assignExecutor(path: path, executor: value, strings: t)
             } catch {
@@ -340,7 +341,7 @@ final class CardSheetModel {
                 pending["executor"] = nil
                 executorIssue = error.text
             }
-        })
+        }
     }
 
     func write(_ field: String, _ value: String) {
@@ -353,7 +354,7 @@ final class CardSheetModel {
         pending[field] = value
         focusField = field
         let lang = strings.russian ? "ru" : "en"
-        tasks.append(Task { [weak self] in
+        tasks.run { [weak self] in
             let result: Result<CardWrite, Refusal>
             do throws(Refusal) {
                 result = .success(try await client.setCardField(path: path, field: field, value: value, expect: nil, lang: lang))
@@ -367,7 +368,7 @@ final class CardSheetModel {
             if outcome?.written == false { pending[field] = nil }
             outcomes[field] = outcome
             focusField = field
-        })
+        }
     }
 
     /// The repo is written on Enter or when the field is left; an unchanged one writes nothing.
@@ -402,11 +403,11 @@ final class CardSheetModel {
         for url in Self.imageURLs(blocks) where images[url] == nil && !loadingImages.contains(url) {
             guard let target = URL(string: url) else { continue }
             loadingImages.insert(url)
-            tasks.append(Task { [weak self] in
+            tasks.run { [weak self] in
                 let data = try? await URLSession.shared.data(from: target).0
                 guard let self, !Task.isCancelled, let data, let image = NSImage(data: data) else { return }
                 images[url] = image
-            })
+            }
         }
     }
 
@@ -535,13 +536,13 @@ final class CardSheetModel {
         guard !resuming, let client, let short = author?.short else { return }
         resuming = true
         resumeError = ""
-        tasks.append(Task { [weak self] in
+        tasks.run { [weak self] in
             var failed = ""
             do throws(Refusal) { try await client.resume(short: short) } catch { failed = error.text }
             guard let self, !Task.isCancelled else { return }
             resuming = false
             resumeError = failed
-        })
+        }
     }
 
     func setTheme(_ choice: String) {

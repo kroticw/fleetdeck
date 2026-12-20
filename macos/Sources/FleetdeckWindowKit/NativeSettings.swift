@@ -30,7 +30,7 @@ final class SettingsModel {
 
     @ObservationIgnored private(set) var endpoints: PanelEndpoints?
     @ObservationIgnored private var client: PanelClient?
-    @ObservationIgnored private var tasks: [Task<Void, Never>] = []
+    @ObservationIgnored private let tasks = PanelTasks()
 
     init() { liveSettings += 1 }
     deinit { liveSettings -= 1 }
@@ -56,7 +56,7 @@ final class SettingsModel {
             return
         }
         loadError = ""
-        tasks.append(Task { [weak self] in
+        tasks.run { [weak self] in
             let result: Result<SettingsPage, Refusal>
             do throws(Refusal) { result = .success(try await client.settings()) } catch { result = .failure(error) }
             guard let self, !Task.isCancelled else { return }
@@ -64,12 +64,11 @@ final class SettingsModel {
             case .success(let p): page = p
             case .failure(let refusal): if page == nil { loadError = refusal.text }
             }
-        })
+        }
     }
 
     func stop() {
-        tasks.forEach { $0.cancel() }
-        tasks = []
+        tasks.cancelAll()
     }
 
     /// A page as the panel answered it, for a test with no panel.
@@ -87,7 +86,7 @@ final class SettingsModel {
     /// refusal said over it and nothing applied.
     func write(_ values: [String: SettingWrite]) {
         guard let client, page != nil else { return }
-        tasks.append(Task { [weak self] in
+        tasks.run { [weak self] in
             let result: Result<SettingsPage, Refusal>
             do throws(Refusal) { result = .success(try await client.writeSettings(values)) } catch { result = .failure(error) }
             guard let self, !Task.isCancelled else { return }
@@ -98,7 +97,7 @@ final class SettingsModel {
             case .failure(let refusal):
                 error = refusal.text
             }
-        })
+        }
     }
 
     func write(_ key: String, _ value: SettingWrite) { write([key: value]) }

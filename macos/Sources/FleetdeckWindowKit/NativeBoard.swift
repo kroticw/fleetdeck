@@ -92,7 +92,7 @@ final class BoardModel {
     @ObservationIgnored private let queue = CardQueue()
     @ObservationIgnored private var answer: CheckedContinuation<Bool, Never>?
     @ObservationIgnored private var redrawTimer: Timer?
-    @ObservationIgnored private var tasks: [Task<Void, Never>] = []
+    @ObservationIgnored private let tasks = PanelTasks()
     @ObservationIgnored private var knownCall = 0
     @ObservationIgnored private var capsulesSent = Data()
     @ObservationIgnored private var docsRevision: String?
@@ -156,10 +156,13 @@ final class BoardModel {
 
     func stop() {
         feed.stop()
+        endpoints = nil
+        client = nil
         redrawTimer?.invalidate()
         redrawTimer = nil
-        tasks.forEach { $0.cancel() }
-        tasks = []
+        tasks.cancelAll()
+        listing = false
+        asking = nil
         answer?.resume(returning: false)
         answer = nil
     }
@@ -252,11 +255,11 @@ final class BoardModel {
     func setTheme(_ choice: String) {
         guard let endpoints, ["light", "dark", ""].contains(choice) else { return }
         let url = endpoints.settings
-        tasks.append(Task {
+        tasks.run {
             if let failure = await SessionsModel.send(url, method: "PATCH", body: ["ui.theme": choice], timeout: 30) {
                 NSLog("fleetdeck: saving the theme failed: %@", failure)
             }
-        })
+        }
     }
 
     /// What a stand asked to have open (StandOpen), asked of the window once
@@ -348,8 +351,14 @@ final class BoardModel {
         let calls = MoveCalls(client: client, lang: lang)
         let canStart = snapshot?.canStartWork ?? false
         let ask: @Sendable (MoveQuestion) async -> Bool = { [weak self] q in await self?.ask(q) ?? false }
-        let begin: @Sendable (MoveKind) -> Void = { [weak self] kind in Task { @MainActor in self?.began(m, kind) } }
-        tasks.append(Task { [weak self] in
+        let generation = tasks.generation
+        let begin: @Sendable (MoveKind) -> Void = { [weak self] kind in
+            Task { @MainActor in
+                guard let self, self.tasks.generation == generation else { return }
+                self.began(m, kind)
+            }
+        }
+        tasks.run { [weak self] in
             let outcome = await moveCard(m, canStartWork: canStart, strings: t, calls: calls, ask: ask, begin: begin)
             guard let self, !Task.isCancelled else { return }
             state.finish(m, outcome)
@@ -359,7 +368,7 @@ final class BoardModel {
             } else if let report = outcome.report {
                 told = BoardTold(title: t["move_after_title"], text: report)
             }
-        })
+        }
     }
 
     /// Nothing is left to ask: the card is drawn in its new column.
@@ -369,7 +378,8 @@ final class BoardModel {
     }
 
     func ask(_ question: MoveQuestion) async -> Bool {
-        await withCheckedContinuation { c in
+        guard !Task.isCancelled else { return false }
+        return await withCheckedContinuation { c in
             answer?.resume(returning: false)
             answer = c
             asking = question
@@ -388,12 +398,12 @@ final class BoardModel {
     func retryCommits() {
         guard let client, !note.retrying else { return }
         note.retryStarted()
-        tasks.append(Task { [weak self] in
+        tasks.run { [weak self] in
             var refused: Refusal?
             do throws(Refusal) { try await client.retryCommits() } catch { refused = error }
             guard let self, !Task.isCancelled else { return }
             note.retryAnswered(refused)
-        })
+        }
     }
 
     func closeNote() { note.close() }
@@ -405,21 +415,33 @@ final class BoardModel {
     }
 
     func submitCard() {
-        let t = strings
-        guard let client, let sent = form.submit(t) else { return }
-        let ghost = state.creating(title: sent.title, zone: sent.zone)
-        redraw()
-        let queue = self.queue
-        tasks.append(Task { [weak self] in
-            await queue.enqueue { [weak self] in
-                let result: Result<CreatedCard, Refusal>
-                do throws(Refusal) { result = .success(try await client.createCard(sent)) } catch { result = .failure(error) }
-                await self?.cardAnswered(ghost, sent, result, t)
-            }
-        })
+        guard let client else { return }
+        submit { sent in
+            do throws(Refusal) { return .success(try await client.createCard(sent)) }
+            catch { return .failure(error) }
+        }
     }
 
-    func cardAnswered(_ ghost: Int, _ sent: NewCardSubmission, _ result: Result<CreatedCard, Refusal>, _ t: Strings) {
+    func submit(_ write: @escaping @Sendable (NewCardSubmission) async -> Result<CreatedCard, Refusal>) {
+        let t = strings
+        guard let sent = form.submit(t) else { return }
+        let ghost = state.creating(title: sent.title, zone: sent.zone)
+        redraw()
+        // Submission has already cleared the form. Reloading the same
+        // board must not cancel the write or discard its eventual reply.
+        let queue = self.queue
+        let target = endpoints
+        Task {
+            await queue.enqueue { [weak self] in
+                let result = await write(sent)
+                await self?.cardAnswered(ghost, sent, result, t, target: target)
+            }
+        }
+    }
+
+    func cardAnswered(_ ghost: Int, _ sent: NewCardSubmission, _ result: Result<CreatedCard, Refusal>, _ t: Strings,
+                      target: PanelEndpoints?) {
+        guard let target, target == endpoints else { return }
         switch result {
         case .success(let made):
             state.created(ghost, path: made.path)
@@ -482,7 +504,7 @@ final class BoardModel {
         domainRepos = d
         guard !d.dir.isEmpty, let client else { return }
         let dir = d.dir
-        tasks.append(Task { [weak self] in
+        tasks.run { [weak self] in
             let result: Result<[String], Refusal>
             do throws(Refusal) { result = .success(try await client.repos(in: dir)) } catch { result = .failure(error) }
             guard let self, !Task.isCancelled, domainRepos?.name == name else { return }
@@ -490,7 +512,7 @@ final class BoardModel {
             case .success(let repos): domainRepos?.inDir = repos
             case .failure(let refusal): domainRepos?.error = refusal.text
             }
-        })
+        }
     }
 
     func closeDomain() {
@@ -512,7 +534,7 @@ final class BoardModel {
 
     func domainDirPicked(_ dir: String) {
         guard let client else { return }
-        tasks.append(Task { [weak self] in
+        tasks.run { [weak self] in
             let result: Result<[String], Refusal>
             do throws(Refusal) { result = .success(try await client.repos(in: dir)) } catch { result = .failure(error) }
             guard let self, !Task.isCancelled, newDomain != nil else { return }
@@ -520,7 +542,7 @@ final class BoardModel {
             case .success(let found): newDomain?.picked(dir: dir, found: found, domains: snapshot?.domains ?? [])
             case .failure(let refusal): newDomain?.error = refusal.text
             }
-        })
+        }
     }
 
     func createDomain() {
@@ -528,7 +550,7 @@ final class BoardModel {
         newDomain?.creating = true
         newDomain?.error = ""
         let sent = made.submission
-        tasks.append(Task { [weak self] in
+        tasks.run { [weak self] in
             var refused: Refusal?
             do throws(Refusal) { try await client.createDomain(sent) } catch { refused = error }
             guard let self, !Task.isCancelled, newDomain != nil else { return }
@@ -540,7 +562,7 @@ final class BoardModel {
             newDomain = nil
             // A domain made with nothing in it goes on to having something put in.
             if sent.repos.isEmpty { openDomain(sent.name, known: sent) }
-        })
+        }
     }
 
     /// One write of the repositories window: the error cleared, then said if
@@ -550,12 +572,12 @@ final class BoardModel {
                              then: @escaping (DomainRepos) -> DomainRepos?) {
         guard let client, let name = domainRepos?.name else { return }
         domainRepos?.error = ""
-        tasks.append(Task { [weak self] in
+        tasks.run { [weak self] in
             var refused: Refusal?
             do throws(Refusal) { try await call(client, name) } catch { refused = error }
             guard let self, !Task.isCancelled, let now = domainRepos, now.name == name else { return }
             if let refused { domainRepos?.error = refused.text } else { domainRepos = then(now) }
-        })
+        }
     }
 
     func addDomainRepo(_ repo: String) {
@@ -648,13 +670,13 @@ final class BoardModel {
         guard let client else { return }
         listing = true
         let t = strings
-        tasks.append(Task { [weak self] in
+        tasks.run { [weak self] in
             var list: [Doc] = []
             var said = ""
             do throws(Refusal) { list = try await client.listDocs() } catch { said = "\(t["docs_list_failed"]): \(error.text)" }
             guard let self, !Task.isCancelled else { return }
             setDocs(list, error: said)
-        })
+        }
     }
 
     func setDocs(_ list: [Doc], error: String = "") {
@@ -682,12 +704,12 @@ final class BoardModel {
         find.open = false
         docToken += 1
         let mine = docToken
-        tasks.append(Task { [weak self] in
+        tasks.run { [weak self] in
             let state: BodyState
             do throws(Refusal) { state = .text(try await client.document(path: path)) } catch { state = .failed(error.text) }
             guard let self, !Task.isCancelled, docToken == mine else { return }
             docBody = state
-        })
+        }
     }
 
     /// The open document drawn, in the reading type. The documentation tab has
@@ -1081,7 +1103,7 @@ final class NativeBoard {
             "error": error, "asking": model.asking.map { $0.title(model.strings) } ?? "",
             "note": model.note.shown(model.strings)?.text ?? "",
             "form": ["open": model.form.isOpen, "executorOffered": model.form.executorOffered, "repos": model.form.repos,
-                     "error": model.form.error, "executor": model.form.executor],
+                     "error": model.form.error, "executor": model.form.executor, "title": model.form.title],
             "docs": model.docGroupsShown.map { g in ["card": g.card?.id ?? "", "items": g.items.map(\.path)] as [String: Any] },
             "docsError": model.docsError, "layerHidden": host.isHidden,
             "drawnTop": Double(model.drawnTop - hostTop),
@@ -1219,6 +1241,12 @@ public func testNativeBoardRun(_ pointer: UnsafeMutableRawPointer, _ command: Un
                 if parts.count == 2 { model.began(MoveRequest(path: parts[0], from: "", to: parts[1]), .move) }
             case "form":
                 model.toggleForm()
+            case "submitFixture":
+                model.form.title = "Draft"
+                model.submit { _ in
+                    if rest == "failure" { return .failure(Refusal("fixture refused")) }
+                    return .success(CreatedCard(path: "/saved.md", committed: true))
+                }
             case "domain":
                 // domain:<name> -- a domain's window as the sessions list opens it, "" a new one.
                 if let data = try? JSONSerialization.data(withJSONObject: ["type": "domain", "name": rest]) {

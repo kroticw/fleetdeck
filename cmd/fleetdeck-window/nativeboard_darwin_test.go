@@ -42,6 +42,8 @@ type boardState struct {
 	Columns     []boardColumnState `json:"columns"`
 	Error       string             `json:"error"`
 	Form        struct {
+		Title           string   `json:"title"`
+		Error           string   `json:"error"`
 		Open            bool     `json:"open"`
 		ExecutorOffered bool     `json:"executorOffered"`
 		Repos           []string `json:"repos"`
@@ -214,6 +216,24 @@ func TestAMoveBegunIsDrawnInItsNewColumn(t *testing.T) {
 	}
 	if got, ok := s.column("active").tile("/b/new/T-1.md"); !ok || got.Status != "card_saving" {
 		t.Errorf("in active: %+v (drawn %v), want it saving", got, ok)
+	}
+}
+
+func TestBoardSubmissionsSurviveReload(t *testing.T) {
+	for _, outcome := range []string{"success", "failure"} {
+		if before := boardStep(t, "submitted "+outcome); len(before.column("new").Ghosts) != 1 {
+			t.Fatalf("%s: no creation in progress", outcome)
+		}
+		after := boardStep(t, "reloaded "+outcome)
+		if got := after.column("new").Ghosts; len(got) != 0 {
+			t.Errorf("%s: stale creation after reload: %v", outcome, got)
+		}
+		if outcome == "success" && after.Form.Open {
+			t.Error("reopened a successful submission")
+		}
+		if outcome == "failure" && (!after.Form.Open || after.Form.Title != "Draft" || after.Form.Error != "fixture refused") {
+			t.Errorf("lost failed draft: %+v", after.Form)
+		}
 	}
 }
 
