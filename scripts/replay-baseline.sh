@@ -35,7 +35,7 @@ FLEETDECK_REPLAY_DIR="$out" swift test --package-path macos --configuration rele
     tail -30 "$out/swift.log" >&2
     exit 1
 }
-go test -p 1 -run '^$' -bench '^Benchmark(BoardScan|DoneHistory|FleetView|RolloutTail)$' \
+go test -p 1 -run '^$' -bench '^Benchmark(BoardScan|CachedBoardScan|DoneHistory|FleetView|RolloutTail)$' \
     -benchmem -count=5 ./internal/board ./internal/server ./internal/codex | tee "$out/go.log"
 
 # Both test runners can exit successfully for an empty filter.
@@ -53,7 +53,7 @@ for size in 80x24 120x40 180x60; do
         grep -F "replay $size.$operation n=100 " "$out/swift.log" | cut -d' ' -f1-6
     done
 done
-for name in BoardScan/{regular,large,missing} DoneHistory/{regular,large}/cold={true,false} \
+for name in BoardScan/{regular,large,missing} CachedBoardScan/{regular,large} DoneHistory/{regular,large}/cold={true,false} \
             DoneHistory/unversioned FleetView/{regular,large}/{full,heads,unknown} \
             RolloutTail/{cached,changed,no-count,ten-changed}; do
     awk -v key="Benchmark$name" '
