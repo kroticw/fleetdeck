@@ -554,3 +554,100 @@ func TestRewritePreservesAReclosureSeenOnlyOnDisk(t *testing.T) {
 		}
 	}
 }
+
+func TestRewriteKeepsPollOrderAfterOutOfOrderAcknowledgements(t *testing.T) {
+	root, dir := doneRepo(t)
+	for _, id := range []string{"a", "b"} {
+		saveDoneStage(t, root, id+".md", id, "active", "")
+	}
+	var history DoneHistory
+	doneScan(t, root, &history)
+	for _, id := range []string{"a", "b"} {
+		writeCard(t, dir, id+".md", "---\nid: "+id+"\nstage: done\n---\n")
+		doneScan(t, root, &history)
+	}
+	for _, id := range []string{"b", "a"} {
+		if err := CommitCard(root, filepath.Join(dir, id+".md"), "test: flush "+id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	note := writeCard(t, root, "notes.md", "# Notes\n")
+	if err := CommitCard(root, note, "test: add notes"); err != nil {
+		t.Fatal(err)
+	}
+	before := doneScan(t, root, &history)
+	if before[0].DoneOrder >= before[1].DoneOrder {
+		t.Fatal("fixture lost poll order")
+	}
+	writeCard(t, dir, "c.md", "---\nid: c\nstage: done\n---\n")
+	if _, err := run(root, "add", "--", "cards/c.md"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(root, "commit", "--amend", "--no-edit"); err != nil {
+		t.Fatal(err)
+	}
+	after := doneScan(t, root, &history)
+	if after[0].DoneOrder >= after[1].DoneOrder || after[1].DoneOrder >= after[2].DoneOrder {
+		t.Fatalf("want A < B < C, got %d %d %d", after[0].DoneOrder, after[1].DoneOrder, after[2].DoneOrder)
+	}
+
+	// Rebuild the same Git order B, A, C with D in B's commit. The
+	// preceding replay must not turn a late acknowledgement into a
+	// second, local closure of B.
+	if _, err := run(root, "checkout", "-b", "tie", "HEAD~2"); err != nil {
+		t.Fatal(err)
+	}
+	writeCard(t, dir, "d.md", "---\nid: d\nstage: done\n---\n")
+	if _, err := run(root, "add", "--", "cards/d.md"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(root, "commit", "--amend", "--no-edit"); err != nil {
+		t.Fatal(err)
+	}
+	saveDoneStage(t, root, "a.md", "a", "done", "")
+	saveDoneStage(t, root, "c.md", "c", "done", "")
+	got := doneScan(t, root, &history)
+	if got[0].DoneOrder >= got[1].DoneOrder || got[1].DoneOrder != got[3].DoneOrder || got[1].DoneOrder >= got[2].DoneOrder {
+		t.Fatalf("want A < B = D < C, got %d %d %d %d", got[0].DoneOrder, got[1].DoneOrder, got[3].DoneOrder, got[2].DoneOrder)
+	}
+}
+
+func TestRewriteInsertsNewCommitBetweenConfirmedMoves(t *testing.T) {
+	for _, separate := range []bool{false, true} {
+		t.Run(map[bool]string{true: "separate polls", false: "one poll"}[separate], func(t *testing.T) {
+			root, dir := doneRepo(t)
+			for _, id := range []string{"a", "b"} {
+				saveDoneStage(t, root, id+".md", id, "active", "")
+			}
+			var history DoneHistory
+			doneScan(t, root, &history)
+			for _, id := range []string{"a", "b"} {
+				writeCard(t, dir, id+".md", "---\nid: "+id+"\nstage: done\n---\n")
+				if separate {
+					doneScan(t, root, &history)
+				}
+			}
+			doneScan(t, root, &history)
+			for _, id := range []string{"a", "b"} {
+				if err := CommitCard(root, filepath.Join(dir, id+".md"), "test: acknowledge "+id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			doneScan(t, root, &history)
+			if _, err := run(root, "checkout", "-b", "insert", "HEAD^"); err != nil {
+				t.Fatal(err)
+			}
+			saveDoneStage(t, root, "c.md", "c", "done", "")
+			saveDoneStage(t, root, "b.md", "b", "done", "")
+			for range 2 {
+				got := doneScan(t, root, &history)
+				if got[0].DoneOrder >= got[2].DoneOrder || got[2].DoneOrder >= got[1].DoneOrder {
+					t.Fatalf("want A < C < B, got %d %d %d", got[0].DoneOrder, got[2].DoneOrder, got[1].DoneOrder)
+				}
+				if _, err := run(root, "commit", "--amend", "--message", "test: rewrite last commit"); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
