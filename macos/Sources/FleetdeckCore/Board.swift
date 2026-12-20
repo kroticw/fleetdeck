@@ -322,6 +322,17 @@ public struct BoardState: Sendable {
 
     public init() {}
 
+    /// Only the inputs to boardView and local moves affect column contents.
+    /// Search, folds and timers also request redraws directly.
+    package func needsColumnUpdate(from old: Snapshot?, to next: Snapshot) -> Bool {
+        guard let old, pending.isEmpty, failed.isEmpty, ghosts.isEmpty else { return true }
+        if old.cards != next.cards || old.boardError != next.boardError ||
+            old.orphanCards != next.orphanCards || old.stoppedCards != next.stoppedCards {
+            return true
+        }
+        return old.sessions != next.sessions && liveStates(old) != liveStates(next)
+    }
+
     /// Nothing is left to ask: from here the card is drawn in its new column,
     /// marked as being written. A refusal still said on it is over.
     public mutating func begin(path: String, to: String, kind: MoveKind, now: Date = Date()) {

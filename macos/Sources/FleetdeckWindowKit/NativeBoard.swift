@@ -165,9 +165,10 @@ final class BoardModel {
     }
 
     func apply(_ snap: Snapshot) {
+        let updateColumns = state.needsColumnUpdate(from: snapshot, to: snap)
         if snap != snapshot { snapshot = snap }
         note.update(snap)
-        redraw()
+        if updateColumns { redraw() }
         publishCapsules()
         if let revision = snap.docsRevision, revision != docsRevision {
             let moved = docsRevision != nil
