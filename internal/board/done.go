@@ -205,12 +205,101 @@ func (b *doneBoard) refresh(root string) {
 			fresh := doneBoard{order: make(map[string]int), committed: make(map[string]int)}
 			fresh.replay(root, tip)
 			if fresh.head == tip {
+				if sameDoneOrder(b.committed, fresh.committed) {
+					// Only the cursor changed. Keep the timeline on which
+					// live moves and their later acknowledgements were seen.
+					b.head = tip
+					return
+				}
+				fresh.restoreLocalOrder(b)
 				*b = fresh
 			}
 			return
 		}
 	}
 	b.replay(root, tip)
+}
+
+// Replaying Git alone removes gaps left by local moves. Compare the
+// ordering and ties of the committed cards, not their absolute ranks.
+func sameDoneOrder(old, next map[string]int) bool {
+	if len(old) != len(next) {
+		return false
+	}
+	keys := slices.SortedFunc(maps.Keys(old), func(a, b string) int {
+		return cmp.Compare(old[a], old[b])
+	})
+	for i, key := range keys {
+		if _, ok := next[key]; !ok {
+			return false
+		}
+		if i > 0 {
+			prev := keys[i-1]
+			if cmp.Compare(old[prev], old[key]) != cmp.Compare(next[prev], next[key]) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// The two histories have different rank scales. Insert local completions
+// after the last committed group already seen at the time of their poll.
+// Never promote an undated card, or split a tie in the rebuilt Git order.
+func (b *doneBoard) restoreLocalOrder(old *doneBoard) {
+	keys := slices.SortedFunc(maps.Keys(old.order), func(a, c string) int {
+		if d := cmp.Compare(old.order[a], old.order[c]); d != 0 {
+			return d
+		}
+		// Within a poll Git ranks precede unacknowledged moves.
+		return cmp.Compare(b.committed[c], b.committed[a])
+	})
+	type group struct{ git, poll int }
+	live := make(map[string]group)
+	after := 0
+	for _, key := range keys {
+		observed, committed := old.order[key], old.committed[key]
+		current := b.committed[key]
+		switch {
+		case observed == 0 && current == 0:
+			b.order[key] = 0
+		case observed > committed && (committed != 0 || current == 0):
+			// A move seen after the last committed closure includes
+			// reopening a previously finished card without committing it.
+			live[key] = group{after, observed}
+		default:
+			after = max(after, current)
+		}
+	}
+	if len(live) == 0 {
+		return
+	}
+	// Both maps must use the new scale: the next rewrite needs to tell
+	// a live reclosure from its earlier committed rank.
+	groups := make(map[group]int)
+	for _, r := range b.committed {
+		groups[group{git: r}] = 0
+	}
+	for _, g := range live {
+		groups[g] = 0
+	}
+	sorted := slices.SortedFunc(maps.Keys(groups), func(a, b group) int {
+		if d := cmp.Compare(a.git, b.git); d != 0 {
+			return d
+		}
+		return cmp.Compare(a.poll, b.poll)
+	})
+	for i, g := range sorted {
+		groups[g] = i + 1
+	}
+	for k, r := range b.committed {
+		rank := groups[group{git: r}]
+		b.committed[k], b.order[k] = rank, rank
+	}
+	for k, g := range live {
+		b.order[k] = groups[g]
+	}
+	b.last = len(groups)
 }
 
 // A merge may contain old as a second parent. The oldest new commit
