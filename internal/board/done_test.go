@@ -2,8 +2,11 @@ package board
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestDoneOrderFollowsTransitionsNotFileEdits(t *testing.T) {
@@ -283,5 +286,163 @@ func TestLateCommitKeepsObservedCompletionOrder(t *testing.T) {
 		if cards[0].DoneOrder >= cards[1].DoneOrder || cards[1].DoneOrder >= cards[2].DoneOrder {
 			t.Fatalf("late commit changed observed order: %d %d %d", cards[0].DoneOrder, cards[1].DoneOrder, cards[2].DoneOrder)
 		}
+	}
+}
+
+// Count actual processes so a rev-parse on every unchanged poll is a regression too.
+func TestDoneHistorySkipsGitOnlyForAProvenUnchangedHead(t *testing.T) {
+	isolateReplayGit(t)
+	root, dir := doneRepo(t)
+	saveDoneStage(t, root, "a.md", "first", "done", "")
+	saveDoneStage(t, root, "b.md", "second", "done", "")
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	trace := filepath.Join(bin, "calls")
+	t.Setenv("FD_REAL_GIT", gitPath)
+	t.Setenv("FD_TRACE", trace)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\necho \"$1\" >> \"$FD_TRACE\"\nexec \"$FD_REAL_GIT\" \"$@\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) {
+		t.Helper()
+		if _, err := run(root, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var h DoneHistory
+	check := func(label string, launch bool) []Card {
+		t.Helper()
+		if err := os.WriteFile(trace, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		got := doneScan(t, root, &h)
+		elapsed := time.Since(start)
+		calls, err := os.ReadFile(trace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("%s %v git=%v", label, elapsed, strings.Fields(string(calls)))
+		if label == "first" && len(strings.Fields(string(calls))) > 2 {
+			t.Errorf("unexpected extra Git process on startup: %s", calls)
+		}
+		if (len(calls) > 0) != launch {
+			t.Errorf("%s: git invocations %q", label, calls)
+		}
+		return got
+	}
+	check("first", true)
+	check("unchanged", false)
+	writeCard(t, dir, "a.md", "---\nid: first\nstage: active\n---\n")
+	if got := check("uncommitted", false); got[0].DoneOrder != 0 {
+		t.Fatal("lost live movement")
+	}
+	saveDoneStage(t, root, "a.md", "first", "active", "new")
+	saveDoneStage(t, root, "a.md", "first", "done", "")
+	if got := check("two transitions", true); got[0].DoneOrder <= got[1].DoneOrder {
+		t.Fatal("missed reclosure")
+	}
+	git("checkout", "--detach", "HEAD")
+	check("detached", false)
+	git("checkout", "main")
+	git("pack-refs", "--all")
+	check("packed", true)
+	other := filepath.Join(t.TempDir(), "linked")
+	git("worktree", "add", "--detach", other, "HEAD")
+	root = other
+	check("linked", true)
+	check("linked again", true)
+}
+
+func TestDoneHistoryRebuildsWhenSwitchingToAnOlderTip(t *testing.T) {
+	root, _ := doneRepo(t)
+	saveDoneStage(t, root, "a.md", "first", "done", "")
+	saveDoneStage(t, root, "b.md", "second", "done", "")
+	if _, err := run(root, "branch", "earlier"); err != nil {
+		t.Fatal(err)
+	}
+	saveDoneStage(t, root, "a.md", "first", "active", "")
+	saveDoneStage(t, root, "a.md", "first", "done", "")
+	var h DoneHistory
+	later := doneScan(t, root, &h)
+	if later[0].DoneOrder <= later[1].DoneOrder {
+		t.Fatal("fixture order")
+	}
+	if _, err := run(root, "checkout", "earlier"); err != nil {
+		t.Fatal(err)
+	}
+	earlier := doneScan(t, root, &h)
+	if earlier[0].DoneOrder >= earlier[1].DoneOrder {
+		t.Fatal("carried order across a history rewrite")
+	}
+}
+
+func TestDoneHistoryFollowsOnlyFirstParentsAcrossAMerge(t *testing.T) {
+	root, _ := doneRepo(t)
+	git := func(args ...string) {
+		t.Helper()
+		if _, err := run(root, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saveDoneStage(t, root, "a.md", "first", "active", "")
+	saveDoneStage(t, root, "b.md", "second", "active", "")
+	git("branch", "side")
+	saveDoneStage(t, root, "a.md", "first", "done", "")
+	saveDoneStage(t, root, "b.md", "second", "done", "")
+	git("checkout", "side")
+	saveDoneStage(t, root, "b.md", "second", "done", "")
+	saveDoneStage(t, root, "a.md", "first", "done", "")
+	var h DoneHistory
+	side := doneScan(t, root, &h)
+	if side[0].DoneOrder <= side[1].DoneOrder {
+		t.Fatal("fixture order")
+	}
+	git("checkout", "main")
+	git("merge", "--no-ff", "--no-edit", "side")
+	merged := doneScan(t, root, &h)
+	if merged[0].DoneOrder >= merged[1].DoneOrder {
+		t.Fatal("kept the second parent's completion order")
+	}
+}
+
+func TestDoneHistoryKeepsLiveRanksAfterAGitFailure(t *testing.T) {
+	root, dir := doneRepo(t)
+	for _, name := range []string{"a", "b", "c"} {
+		saveDoneStage(t, root, name+".md", name, "active", "")
+	}
+	var h DoneHistory
+	doneScan(t, root, &h)
+	for _, name := range []string{"a", "b"} {
+		writeCard(t, dir, name+".md", "---\nid: "+name+"\nstage: done\n---\n")
+		doneScan(t, root, &h)
+	}
+	old := h.boards[root].head
+	saveDoneStage(t, root, "c.md", "c", "active", "unrelated edit")
+	saveDoneStage(t, root, "c.md", "c", "active", "second edit")
+	t.Run("failure", func(t *testing.T) {
+		gitPath, err := exec.LookPath("git")
+		if err != nil {
+			t.Fatal(err)
+		}
+		bin := t.TempDir()
+		t.Setenv("FD_REAL_GIT", gitPath)
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		script := "#!/bin/sh\nif [ \"$1 $2 $3\" = \"rev-list --first-parent --parents\" ]; then exit 128; fi\nexec \"$FD_REAL_GIT\" \"$@\"\n"
+		if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		got := doneScan(t, root, &h)
+		if got[0].DoneOrder >= got[1].DoneOrder || h.boards[root].head != old {
+			t.Fatal("failed ancestry check reset the live order or advanced the cursor")
+		}
+	})
+	got := doneScan(t, root, &h)
+	if got[0].DoneOrder >= got[1].DoneOrder || h.boards[root].head == old {
+		t.Fatal("failed to recover on the following scan")
 	}
 }

@@ -4,9 +4,12 @@ import (
 	"bufio"
 	"cmp"
 	"context"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -123,13 +126,121 @@ func (b *doneBoard) commitRank(c Card) int {
 	return b.last + 1
 }
 
-// Read the committed versions in order, not the text of their diffs. A code
-// example in the body or different YAML quoting is not a stage transition.
-// With rename detection off, a new path supplies the same permanent card ID.
+// A loose ref is only a fast equality check against a commit Git has
+// already resolved and read successfully. Let Git handle other layouts.
+func unchangedHead(root, expected string) bool {
+	for _, key := range []string{"GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_REPLACE_REF_BASE", "GIT_NAMESPACE"} {
+		if _, set := os.LookupEnv(key); set {
+			return false
+		}
+	}
+	dir := filepath.Join(root, ".git")
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return false
+	}
+	repo, err := os.OpenRoot(dir)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = repo.Close() }()
+	for _, special := range []string{"commondir", "reftable", "refs/replace", "info/grafts"} {
+		if _, err := repo.Lstat(special); !os.IsNotExist(err) {
+			return false
+		}
+	}
+	head := readLooseRef(repo, "HEAD")
+	if strings.HasPrefix(head, "ref: refs/heads/") {
+		ref := strings.TrimPrefix(head, "ref: ")
+		if !filepath.IsLocal(ref) || filepath.Clean(ref) != ref {
+			return false
+		}
+		head = readLooseRef(repo, ref)
+	}
+	return head != "" && head == expected
+}
+
+func readLooseRef(repo *os.Root, name string) string {
+	info, err := repo.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 1024 {
+		return ""
+	}
+	data, err := repo.ReadFile(name)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSuffix(string(data), "\n")
+}
+
 func (b *doneBoard) refresh(root string) {
+	if b.head == "" {
+		// The initial log already identifies the last card commit.
+		b.replay(root, "")
+		return
+	}
+	if unchangedHead(root, b.head) {
+		return
+	}
+	// Pin the revision passed to log. A commit made during the read must
+	// still be visible to the following poll, even for a docs-only change.
+	raw, err := run(root, "rev-list", "--first-parent", "--max-count=2", "HEAD")
+	revisions := strings.Fields(raw)
+	if err != nil || len(revisions) == 0 {
+		return
+	}
+	tip := revisions[0]
+	if tip == b.head || (len(tip) != 40 && len(tip) != 64) {
+		return
+	}
+	if _, err := hex.DecodeString(tip); err != nil {
+		return
+	}
+	if len(revisions) < 2 || revisions[1] != b.head {
+		continues, err := firstParentRange(root, b.head, tip)
+		if err != nil {
+			return
+		}
+		if !continues {
+			// A rewind can have no changes in old..new. Replace the old
+			// order only when a full replay of the new history succeeds.
+			fresh := doneBoard{order: make(map[string]int), committed: make(map[string]int)}
+			fresh.replay(root, tip)
+			if fresh.head == tip {
+				*b = fresh
+			}
+			return
+		}
+	}
+	b.replay(root, tip)
+}
+
+// A merge may contain old as a second parent. The oldest new commit
+// must have old as its first parent for the incremental replay to apply.
+func firstParentRange(root, old, tip string) (bool, error) {
+	raw, err := run(root, "rev-list", "--first-parent", "--parents", old+".."+tip)
+	if err != nil {
+		// A pruned commit also requires a fresh replay. Other failures
+		// should leave the previous cursor and live order intact for retry.
+		_, check := run(root, "rev-parse", "--verify", "--quiet", old+"^{commit}")
+		var exit *exec.ExitError
+		if errors.As(check, &exit) && exit.ExitCode() == 1 {
+			return false, nil
+		}
+		return false, err
+	}
+	lines := strings.Split(strings.TrimSpace(raw), "\n")
+	last := strings.Fields(lines[len(lines)-1])
+	return len(last) > 1 && last[1] == old, nil
+}
+
+// Read committed versions in order. Examples in the body and changes to
+// YAML quoting are not stage transitions. The permanent ID survives a rename.
+func (b *doneBoard) replay(root, tip string) {
 	args := []string{"log", "--first-parent", "--reverse", "--no-renames", "--no-abbrev", "--raw", "--relative", "--format=rev:%H", "-z", "--diff-filter=AM"}
+	initial := tip == ""
 	if b.head != "" {
-		args = append(args, b.head+"..HEAD")
+		args = append(args, b.head+".."+tip)
+	} else if !initial {
+		args = append(args, tip)
 	}
 	out, err := run(root, append(args, "--", "cards/")...)
 	if err != nil {
@@ -138,13 +249,14 @@ func (b *doneBoard) refresh(root string) {
 	fields := strings.Split(out, "\x00")
 	var versions []doneVersion
 	rank := b.last
-	head := b.head
 	var input strings.Builder
 	for i := 0; i+1 < len(fields); {
 		// There is no transition order within one commit. Preserve the tie
 		// for the numeric fallback instead of using Git's path ordering.
 		if strings.HasPrefix(fields[i], "rev:") {
-			head = strings.TrimPrefix(fields[i], "rev:")
+			if initial {
+				tip = strings.TrimPrefix(fields[i], "rev:")
+			}
 			rank++
 			i++
 			continue
@@ -159,7 +271,7 @@ func (b *doneBoard) refresh(root string) {
 		versions = append(versions, doneVersion{path, rank})
 	}
 	if len(versions) == 0 {
-		b.head = head
+		b.head = tip
 		return
 	}
 	// Stream blobs from one process, retaining only the current header.
@@ -194,7 +306,7 @@ func (b *doneBoard) refresh(root string) {
 			b.order[key] = current
 		}
 	}
-	b.committed, b.head, b.last = order, head, rank
+	b.committed, b.head, b.last = order, tip, rank
 }
 
 type doneVersion struct {
