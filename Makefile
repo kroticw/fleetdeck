@@ -127,7 +127,7 @@ build: swift-layer
 
 # swift-layer builds the window's AppKit layer (macos/, product FleetdeckWindowKit)
 # as one universal static library and puts it where cmd/fleetdeck-window's cgo
-# looks for it (swift_darwin.go). Universal, because dist cross-builds each
+# looks for it (swift_darwin.go). Universal, because dist-app cross-builds each
 # architecture and the linker takes the matching slice. Every build of the window,
 # its tests included, needs it first.
 # How, and why one architecture at a time with the objects merged: the script.
@@ -179,8 +179,8 @@ verify-ldflags:
 	go test -tags ldflagscheck -ldflags "$(LDFLAGS)" -count=1 -run TestLdflagsSymbolPathActuallyLands -v ./internal/version/...
 
 # dist builds the release archives: one gzipped tarball per architecture, each holding
-# every command, each binary stamped with $(VERSION) through the same LDFLAGS the
-# ordinary build uses.
+# the CLI commands stamped with $(VERSION) through the ordinary build's LDFLAGS.
+# Only dist-app packages the window and needs the Swift layer.
 #
 # The output directory is emptied first. The publish step uploads dist/*.tar.gz by
 # glob, and an archive from an earlier version — a re-tag, a retry, a developer who
@@ -201,7 +201,7 @@ verify-ldflags:
 # The recipe empties DISTDIR wholesale, so it refuses to run against a directory that
 # is plainly not its own: DISTDIR is overridable, and `make dist DISTDIR=.` must not be
 # a way to delete a working tree.
-dist: swift-layer
+dist:
 	@case "$(DISTDIR)" in \
 		""|.|./|..|../|/|/*/..*) \
 			echo "dist: refusing to empty '$(DISTDIR)': DISTDIR must be a directory this target owns" >&2; \
