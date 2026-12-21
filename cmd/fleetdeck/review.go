@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/kroticw/fleetdeck/internal/board"
 	"github.com/kroticw/fleetdeck/internal/codexruntime"
@@ -28,6 +29,9 @@ func reviewWorkdir(jobStore string, stateDir ...string) func(ctx context.Context
 				return "", fmt.Errorf("the card's worktree field %q must be an absolute path", c.Worktree)
 			}
 			return c.Worktree, nil
+		}
+		if strings.HasPrefix(c.Session, "junie:") {
+			return "", errors.New(noWorktree)
 		}
 		if !isClaude(c.Session) {
 			if len(stateDir) == 0 {

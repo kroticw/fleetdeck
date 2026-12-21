@@ -144,3 +144,14 @@ func TestCodexAppointmentUsesBoardInsteadOfWorkerCard(t *testing.T) {
 		t.Fatalf("appointment %+v %+v %v", res, got, err)
 	}
 }
+
+func TestJunieCannotLeadFleet(t *testing.T) {
+	_, err := (&Appointer{}).Appoint(t.Context(), Request{New: true, Executor: "junie"})
+	if !errors.Is(err, ErrBadRequest) {
+		t.Fatal(err)
+	}
+	_, err = NewTransfers(t.TempDir()).Do(t.Context(), "fleet", "", TransferRequest{Kind: "orchestrator", Executor: "junie"}, TransferOps{})
+	if !errors.Is(err, ErrBadRequest) {
+		t.Fatal(err)
+	}
+}

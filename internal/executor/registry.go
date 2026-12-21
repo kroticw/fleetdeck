@@ -29,7 +29,7 @@ type Registry struct{ adapters map[ID]Adapter }
 func NewRegistry(adapters ...Adapter) (*Registry, error) {
 	r := &Registry{adapters: make(map[ID]Adapter, len(adapters))}
 	for _, a := range adapters {
-		if a.ID != Claude && a.ID != Codex {
+		if a.ID != Claude && a.ID != Codex && a.ID != Junie {
 			return nil, fmt.Errorf("%w: %q", ErrUnknownExecutor, a.ID)
 		}
 		if _, exists := r.adapters[a.ID]; exists {
@@ -41,7 +41,7 @@ func NewRegistry(adapters ...Adapter) (*Registry, error) {
 }
 
 func (r *Registry) ForID(id ID) (Adapter, error) {
-	if id != Claude && id != Codex {
+	if id != Claude && id != Codex && id != Junie {
 		return Adapter{}, ErrUnknownExecutor
 	}
 	if r != nil {

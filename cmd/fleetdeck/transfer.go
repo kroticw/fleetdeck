@@ -276,7 +276,7 @@ func transferOps(o runOpts, c *Collector, dc *daemon.Client, f fleet.Fleet, w *o
 				}
 			} else if a.History != nil {
 				entries, e := a.History(ctx, k)
-				if e != nil && source.NativeID != "" && source.Lifecycle == "stopped" && codexAllowed(o, c.Config()) {
+				if a.ID == executor.Codex && e != nil && source.NativeID != "" && source.Lifecycle == "stopped" && codexAllowed(o, c.Config()) {
 					if home, he := codexHome(cfg.Codex, userenv.Environ()); he == nil {
 						h, he := codexruntime.ExternalHistory(ctx, filepath.Join(home, "app-server-control", "app-server-control.sock"), source.NativeID, "")
 						if he == nil {
@@ -506,7 +506,7 @@ func transferOps(o runOpts, c *Collector, dc *daemon.Client, f fleet.Fleet, w *o
 			return nil
 		},
 		Reconcile: func(_ context.Context, id, key string) (executor.DeliveryState, error) {
-			if isClaude(key) {
+			if isClaude(key) || strings.HasPrefix(key, "junie:") {
 				return executor.DeliveryUnknown, nil
 			}
 			store, err := codexruntime.OpenStore(o.runtimeDir())

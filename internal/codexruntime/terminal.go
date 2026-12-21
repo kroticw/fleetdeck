@@ -55,7 +55,7 @@ func startTerminal(ctx context.Context, argv, env []string, cwd string, cols, ro
 	cmd.Dir, cmd.Env = cwd, TerminalEnvironment(env)
 	master, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
 	if err != nil {
-		return nil, fmt.Errorf("start Codex terminal: %w", err)
+		return nil, fmt.Errorf("start terminal: %w", err)
 	}
 	// Rewrap a nonblocking, close-on-exec descriptor so Go's poller can
 	// unblock a quiet Read on Close. Plain Dup would leak it to later children.

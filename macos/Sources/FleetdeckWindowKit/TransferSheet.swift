@@ -29,7 +29,7 @@ struct TransferSheet: View {
 
     private var multiline: Bool { target == "claude" && draft.contains(where: { $0.isNewline }) }
     private var oversized: Bool { draft.utf8.count > 48000 }
-    private var recipient: String { (result?.executor ?? target) == "codex" ? "Codex" : "Claude Code" }
+    private var recipient: String { t["executor_\(result?.executor ?? target)"] }
 
     var body: some View {
         DialogPanel(title: t[card == nil ? "switch_lead" : "switch_worker"], opaque: false, close: t["transfer_close"], onClose: close) {
@@ -66,8 +66,8 @@ struct TransferSheet: View {
                     HStack {
                         Text(t["new_card_executor"]).font(Design.ui(13, .semibold))
                         Spacer()
-                        ForEach(["claude", "codex"], id: \.self) { value in
-                            Button(value == "codex" ? "Codex" : "Claude Code") { target = value; existing = ""; issue = "" }
+                        ForEach(card != nil && snapshot.junieEnabled ? ["claude", "codex", "junie"] : ["claude", "codex"], id: \.self) { value in
+                            Button(t["executor_\(value)"]) { target = value; existing = ""; issue = "" }
                                 .buttonStyle(CapsuleButtonStyle(height: Design.button, primary: target == value))
                                 .disabled(busy || (value == "codex" && !snapshot.codexEnabled))
                         }
@@ -179,7 +179,7 @@ struct TransferSheet: View {
             } else if result == nil {
                 Button(t["transfer_preview_button"]) { Task { await run("") } }
                     .buttonStyle(CapsuleButtonStyle(height: Design.button, primary: true))
-                    .disabled(target.isEmpty || (card != nil && (card?.session ?? "").isEmpty && target == (fromCodex ? "codex" : "claude")))
+                    .disabled(target.isEmpty || (card != nil && (card?.session ?? "").isEmpty && target == card?.workerExecutor))
             } else if let row = result, row.state == "preview" {
                 if row.worktreeBlocked == true { Button(t["transfer_reconcile"]) { Task { await run("wait") } } }
                 Button(t["transfer_confirm"]) { Task { await run("confirm") } }

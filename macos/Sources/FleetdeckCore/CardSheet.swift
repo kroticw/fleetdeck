@@ -233,13 +233,14 @@ extension Card {
 
     public var workerExecutor: String {
         if let executor, !executor.isEmpty { return executor }
+        if session?.hasPrefix("junie:") == true { return "junie" }
         return session?.hasPrefix("codex:") == true ? "codex" : "claude"
     }
 
     /// A menu choice may update a preference, but can never reassign a live worker directly.
-    public func executorChange(to target: String, codexEnabled: Bool) -> ExecutorChange? {
+    public func executorChange(to target: String, codexEnabled: Bool, junieEnabled: Bool = false) -> ExecutorChange? {
         guard parseError == nil, !(path ?? "").isEmpty, !(id ?? "").isEmpty,
-              target != workerExecutor, target == "claude" || (target == "codex" && codexEnabled) else { return nil }
+              target != workerExecutor, target == "claude" || (target == "codex" && codexEnabled) || (target == "junie" && junieEnabled) else { return nil }
         if (session ?? "").isEmpty { return stage == "new" ? .assign : nil }
         return CardSheet.jumpStages.contains(stage ?? "") ? .transfer : nil
     }

@@ -38,6 +38,7 @@ import (
 	"github.com/kroticw/fleetdeck/internal/domains"
 	"github.com/kroticw/fleetdeck/internal/fleet"
 	"github.com/kroticw/fleetdeck/internal/jobs"
+	"github.com/kroticw/fleetdeck/internal/junie"
 	"github.com/kroticw/fleetdeck/internal/notify"
 	"github.com/kroticw/fleetdeck/internal/server"
 	"github.com/kroticw/fleetdeck/internal/state"
@@ -508,6 +509,7 @@ func run(configPath, standSocket string, owner int) error {
 
 // runOpts is what the command line hands the panel.
 type runOpts struct {
+	junie                   *junie.Manager
 	configPath, standSocket string
 	shareSessions           bool
 	primary                 *sharedPanel
@@ -668,6 +670,10 @@ func serve(parent context.Context, o runOpts) error {
 	uf := usage.NewFetcher(usage.KeychainToken, usage.Endpoint, usageTTL)
 	collector := NewCollector(cfg, dc, uf, projectsDir(claudeDir))
 	collector.codexState = o.runtimeDir()
+	if o.standSocket == "" && !o.shareSessions {
+		o.junie = junie.New(ctx, filepath.Join(filepath.Dir(codexStateDir(o.configPath)), "junie"), junie.Executable())
+		collector.junie = o.junie
+	}
 	// Domains live beside the configuration file, in a file the panel owns.
 	if collector.domains, err = domains.Open(domainsPath(o.configPath), homeDir); err != nil {
 		return err

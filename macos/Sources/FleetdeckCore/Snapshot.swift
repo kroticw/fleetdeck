@@ -14,6 +14,7 @@ public struct Snapshot: Decodable, Sendable, Equatable {
     /// The board's commit queue; absent when everything is committed.
     public var boardCommits: CommitState?
     public var canStartWork: Bool
+    public var junieEnabled: Bool
     public var codexEnabled: Bool
     public var defaultExecutor: String?
     /// Moves when a document under the documentation roots appears, goes or changes.
@@ -53,7 +54,7 @@ public struct Snapshot: Decodable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case sessions, cards, starting, domains, orchestratorSession, fleet, fleets
-        case orphanCards, stoppedCards, boardError, boardCommits, canStartWork, codexEnabled, defaultExecutor
+        case orphanCards, stoppedCards, boardError, boardCommits, canStartWork, junieEnabled, codexEnabled, defaultExecutor
         case docsRevision, limits, limitsSource, limitsLabels, codexLimits, providers, usageError, usageErrorKind, build, at
         case daemonError, jobsError, language, theme, glass
         case terminalFontSize, accent, terminalBackground
@@ -70,6 +71,7 @@ public struct Snapshot: Decodable, Sendable, Equatable {
         boardError = try c.decodeIfPresent(String.self, forKey: .boardError)
         boardCommits = try c.decodeIfPresent(CommitState.self, forKey: .boardCommits)
         canStartWork = try c.decodeIfPresent(Bool.self, forKey: .canStartWork) ?? false
+        junieEnabled = try c.decodeIfPresent(Bool.self, forKey: .junieEnabled) ?? false
         codexEnabled = try c.decodeIfPresent(Bool.self, forKey: .codexEnabled) ?? false
         defaultExecutor = try c.decodeIfPresent(String.self, forKey: .defaultExecutor)
         docsRevision = try c.decodeIfPresent(String.self, forKey: .docsRevision)

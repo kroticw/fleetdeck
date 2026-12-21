@@ -104,6 +104,9 @@ func executors(o runOpts, cfg config.Config, claude orchestrator.Claude) *execut
 		}
 		adapters = append(adapters, a)
 	}
+	if o.junie != nil {
+		adapters = append(adapters, o.junie.Adapter())
+	}
 	r, err := executor.NewRegistry(adapters...)
 	if err != nil {
 		// Two fixed, distinct IDs: this cannot fail.
@@ -112,13 +115,14 @@ func executors(o runOpts, cfg config.Config, claude orchestrator.Claude) *execut
 	return r
 }
 
-// isClaude reports whether a session ID is Claude's: every ID that is not a
-// Codex key, as it always was.
-func isClaude(id string) bool { return !strings.HasPrefix(id, "codex:") }
+// Claude retains its legacy unprefixed session keys.
+func isClaude(id string) bool {
+	return !strings.HasPrefix(id, "codex:") && !strings.HasPrefix(id, "junie:")
+}
 
 // startsAny reports whether some executor here can start a session.
 func startsAny(r *executor.Registry) bool {
-	for _, id := range []executor.ID{executor.Claude, executor.Codex} {
+	for _, id := range []executor.ID{executor.Claude, executor.Codex, executor.Junie} {
 		if a, err := r.ForID(id); err == nil && a.Start != nil && a.Send != nil {
 			return true
 		}

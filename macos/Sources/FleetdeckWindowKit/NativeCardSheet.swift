@@ -325,7 +325,7 @@ final class CardSheetModel {
 
     func assignExecutor(_ value: String) {
         guard let client, let snapshot, pending["executor"] == nil,
-              card?.executorChange(to: value, codexEnabled: snapshot.codexEnabled) == .assign else { return }
+              card?.executorChange(to: value, codexEnabled: snapshot.codexEnabled, junieEnabled: snapshot.junieEnabled) == .assign else { return }
         let path = current
         nextToken += 1
         let token = nextToken
@@ -963,19 +963,19 @@ private struct CardPane: View {
 
     private func executorField(_ t: Strings) -> some View {
         field(t["new_card_executor"]) {
-            choice("executor", ["claude", "codex"], .executor)
-                .disabled(model.pending["executor"] != nil || !["claude", "codex"].contains { canChoose($0) })
+            choice("executor", ["claude", "codex", "junie"], .executor)
+                .disabled(model.pending["executor"] != nil || !["claude", "codex", "junie"].contains { canChoose($0) })
                 .accessibilityLabel(t["new_card_executor"])
         }
     }
 
     private func canChoose(_ target: String) -> Bool {
-        model.card?.executorChange(to: target, codexEnabled: model.snapshot?.codexEnabled == true) != nil
+        model.card?.executorChange(to: target, codexEnabled: model.snapshot?.codexEnabled == true, junieEnabled: model.snapshot?.junieEnabled == true) != nil
     }
 
     private func chooseExecutor(_ target: String) {
         guard let card = model.card, let snapshot = model.snapshot,
-              let action = card.executorChange(to: target, codexEnabled: snapshot.codexEnabled) else { return }
+              let action = card.executorChange(to: target, codexEnabled: snapshot.codexEnabled, junieEnabled: snapshot.junieEnabled) else { return }
         switch action {
         case .assign: model.assignExecutor(target)
         case .transfer: transfer = WorkerTransfer(card: card, snapshot: snapshot, target: target)
@@ -1001,7 +1001,7 @@ private struct CardPane: View {
         let shown = model.shown(field)
         func title(_ value: String) -> String {
             guard id == .executor else { return value }
-            return value == "codex" ? "Codex" : "Claude Code"
+            return value == "junie" ? "Junie Lite" : (value == "codex" ? "Codex" : "Claude Code")
         }
         return Menu {
             ForEach(CardSheet.choices(values, current: shown), id: \.value) { choice in

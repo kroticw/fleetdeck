@@ -20,6 +20,7 @@ import (
 	"github.com/kroticw/fleetdeck/internal/domains"
 	"github.com/kroticw/fleetdeck/internal/fleet"
 	"github.com/kroticw/fleetdeck/internal/jobs"
+	"github.com/kroticw/fleetdeck/internal/junie"
 	"github.com/kroticw/fleetdeck/internal/orchestrator"
 	"github.com/kroticw/fleetdeck/internal/server"
 	"github.com/kroticw/fleetdeck/internal/state"
@@ -122,6 +123,7 @@ type reported struct {
 // the others are unaffected. This is where spec section 7's degrade-in-parts rule
 // becomes code.
 type Collector struct {
+	junie *junie.Manager
 	cfg   config.Config
 	cfgMu sync.RWMutex // guards cfg; everything else in Collector has its own mutex already
 
@@ -652,6 +654,16 @@ func (c *Collector) Collect(ctx context.Context) state.Snapshot {
 	snap.LimitsLabels = cfg.UsageLabels
 	if c.domains != nil {
 		snap.Domains = c.domains.List()
+	}
+	if c.junie != nil {
+		snap.JunieEnabled = true
+		sessions, err := c.junie.Adapter().List(ctx)
+		if err != nil {
+			snap.BoardError = err.Error()
+		}
+		for _, s := range sessions {
+			entries = append(entries, sessionRow(s))
+		}
 	}
 	if cfg.Codex.Enabled && c.codexState != "" {
 		home, _ := codexHome(cfg.Codex, userenv.Environ())

@@ -15,17 +15,19 @@ const (
 	Claude ID = "claude"
 	// Codex selects the Codex integration.
 	Codex ID = "codex"
+	// Junie runs worker sessions with Junie Lite.
+	Junie ID = "junie"
 )
 
 var (
 	// ErrUnknownExecutor means a selection names an unsupported agent.
 	ErrUnknownExecutor = errors.New("unknown executor")
-	// ErrInvalidKey means a session reference is neither a legacy Claude ID nor a Codex key.
+	// ErrInvalidKey means a session reference is neither a legacy Claude ID nor a namespaced key.
 	ErrInvalidKey = errors.New("invalid session key")
 )
 
 // Key identifies a session across all executors. Claude short IDs retain their
-// existing spelling; Codex sessions use codex:<Fleetdeck runtime UUID>.
+// existing spelling; other sessions use <executor>:<Fleetdeck runtime UUID>.
 type Key string
 
 // ParseID preserves the legacy default only when no executor was specified.
@@ -33,8 +35,8 @@ func ParseID(raw string) (ID, error) {
 	switch ID(raw) {
 	case "", Claude:
 		return Claude, nil
-	case Codex:
-		return Codex, nil
+	case Codex, Junie:
+		return ID(raw), nil
 	default:
 		return "", ErrUnknownExecutor
 	}
@@ -42,11 +44,11 @@ func ParseID(raw string) (ID, error) {
 
 // ParseKey resolves a reference without guessing its executor from a model or role.
 func ParseKey(raw string) (ID, Key, error) {
-	if suffix, found := strings.CutPrefix(raw, "codex:"); found {
+	if prefix, suffix, found := strings.Cut(raw, ":"); found && (prefix == "codex" || prefix == "junie") {
 		if !validUUID(suffix) {
 			return "", "", ErrInvalidKey
 		}
-		return Codex, Key("codex:" + strings.ToLower(suffix)), nil
+		return ID(prefix), Key(strings.ToLower(raw)), nil
 	}
 	if len(raw) >= 6 && len(raw) <= 12 && hexadecimal(raw) {
 		return Claude, Key(raw), nil

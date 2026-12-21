@@ -226,7 +226,7 @@ func (t *Transfers) Do(ctx context.Context, fleet, id string, in TransferRequest
 		if (in.Kind != "card" && in.Kind != "orchestrator") || in.Executor == "" || in.ConfirmedDirectory != "" || in.StoppedSession != "" || in.Action != "" || in.Summary != "" || in.Revision != "" {
 			return TransferView{}, ErrBadRequest
 		}
-		if _, err := executor.ParseID(in.Executor); err != nil {
+		if provider, err := executor.ParseID(in.Executor); err != nil || (in.Kind == "orchestrator" && provider == executor.Junie) {
 			return TransferView{}, ErrBadRequest
 		}
 		for _, old := range t.records {

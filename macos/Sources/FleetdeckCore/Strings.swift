@@ -516,6 +516,7 @@ public struct Strings: Sendable {
         "zone_planned": ("Planned", "Плановая"),
         "zone_niceToHave": ("Nice to have", "Необязательная"),
         "executor_claude": ("Claude Code", "Claude Code"),
+        "executor_junie": ("Junie Lite", "Junie Lite"),
         "executor_codex": ("Codex", "Codex"),
         "fleet_menu": ("fleet", "флот"),
         "fleet_menu_all": ("All fleets", "Все флоты"),

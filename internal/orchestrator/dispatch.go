@@ -143,7 +143,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, w Work) (Result, error) {
 	// The refusal carries the task itself: the card names the session and the
 	// session runs, so what is left for a hand to do is send this line into it.
 	task := Task(lang, w.Card)
-	if adapter.ID == executor.Codex {
+	if adapter.ID == executor.Codex || adapter.ID == executor.Junie {
 		task = CodexTask(lang, w.Card)
 	}
 	return d.task(ctx, res, adapter, short, task)

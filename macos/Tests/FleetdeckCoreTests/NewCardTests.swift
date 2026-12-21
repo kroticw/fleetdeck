@@ -232,6 +232,15 @@ private func opened(_ snap: Snapshot = blankSnap()) -> NewCardForm {
         #expect(form.note == nil)
     }
 
+    @Test func junieLiteIsAnIndependentWorkerChoice() {
+        var form = opened(blankSnap(#"{"junieEnabled":true}"#))
+        #expect(form.executorOffered)
+        #expect(form.executors == ["claude", "junie"])
+        form.executor = "junie"
+        form.title = "Task"
+        #expect(form.submit(english)?.executor == "junie")
+    }
+
     @Test func withoutCodexThereIsNoExecutorChoiceAndNoneIsSent() {
         var form = opened()
         #expect(!form.executorOffered)

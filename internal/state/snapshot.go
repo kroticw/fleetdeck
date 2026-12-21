@@ -314,6 +314,7 @@ type Snapshot struct {
 	// which are Claude's: two providers' limits are never one gauge.
 	CodexLimits *CodexLimits `json:"codexLimits,omitempty"`
 
+	JunieEnabled    bool   `json:"junieEnabled,omitempty"`
 	CodexEnabled    bool   `json:"codexEnabled,omitempty"`
 	DefaultExecutor string `json:"defaultExecutor,omitempty"`
 	// Theme and TerminalFontSize are the panel's look (config ui): the

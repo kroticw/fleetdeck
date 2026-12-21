@@ -26,7 +26,8 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 # диапазон намеренно шире наблюдений, чтобы валидатор не падал на смене формата.
 CLAUDE_SESSION_RE = re.compile(r"[0-9a-fA-F]{6,12}")
 CODEX_SESSION_RE = re.compile(r"codex:[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
-SESSION_RE = re.compile(r"(?:[0-9a-fA-F]{6,12}|codex:[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})")
+JUNIE_SESSION_RE = re.compile(CODEX_SESSION_RE.pattern.replace("codex:", "junie:"))
+SESSION_RE = re.compile(r"(?:[0-9a-fA-F]{6,12}|(?:codex|junie):[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})")
 # Идентификатор карточки: постоянный префикс и сквозной номер по всей доске.
 # Ведущие нули — чтобы карточки сортировались по номеру, а не лексикографически.
 # Знаков не меньше трёх, но и не ровно три: на доске бывает до тридцати карточек
@@ -140,11 +141,11 @@ def validate_card(name: str, text: str) -> list[str]:
         errors.append(f"{name}: worktree must be an absolute path, got {worktree!r}")
 
     executor = fields.get("executor", "claude")
-    if executor not in ("claude", "codex"):
+    if executor not in ("claude", "codex", "junie"):
         errors.append(f"{name}: неизвестный executor: {executor!r}")
     session = fields.get("session")
     if session:
-        pattern = CODEX_SESSION_RE if executor == "codex" else CLAUDE_SESSION_RE
+        pattern = {"codex": CODEX_SESSION_RE, "junie": JUNIE_SESSION_RE}.get(executor, CLAUDE_SESSION_RE)
         if not pattern.fullmatch(session):
             errors.append(f"{name}: session не похож на short id или ключ исполнителя {executor}: {session!r}")
     if not session and stage in STARTED_STAGES:
