@@ -207,3 +207,91 @@ func TestOnlyBoundJunieCanBeStoppedFromCard(t *testing.T) {
 		t.Fatal(stopped)
 	}
 }
+
+func TestTextHelpersGetEmptyPrivateDirectories(t *testing.T) {
+	home := t.TempDir()
+	plain := filepath.Join(home, "notes")
+	if err := os.Mkdir(plain, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plain, "note"), []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	for i, src := range []string{home, plain} {
+		path, base, err := Workspace(t.Context(), home, src, "", root, []string{"one", "two"}[i])
+		if err != nil || base != "" || filepath.Dir(path) != root {
+			t.Fatal(path, base, err)
+		}
+		if files, e := os.ReadDir(path); e != nil || len(files) != 0 {
+			t.Fatal(files, e)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(plain, ".git"), []byte("broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Workspace(t.Context(), home, plain, "", root, "three"); err == nil {
+		t.Fatal("ignored damaged checkout")
+	}
+}
+
+func TestDefaultPermissionsAndRetry(t *testing.T) {
+	m, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := board.Card{ID: "task", Stage: "active", Session: "abcdef"}
+	if err = m.Initialize("fleet", c.ID, []string{"junie"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = m.Initialize("fleet", c.ID, []string{"codex"}); err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	svc := Services{Card: func() (board.Card, error) { return c, nil },
+		Checkout: func(context.Context, board.Card, string) (string, string, error) {
+			count++
+			if count == 1 {
+				return "", "", errors.New("no folder")
+			}
+			return "private", "", nil
+		},
+		Start: func(_ context.Context, provider, dir, task string) (string, error) {
+			if provider != "junie" || task != "count" || dir != "private" {
+				t.Fatal(provider, task)
+			}
+			return "child", nil
+		}}
+	if _, err = m.Do(t.Context(), "fleet", svc, Request{Owner: c.Session, Action: "delegate", Provider: "junie", Text: "count"}); err == nil {
+		t.Fatal("expected start failure")
+	}
+	view := m.View("fleet", c.ID)
+	if len(view.Jobs) != 1 {
+		t.Fatal(view)
+	}
+	retry := Request{Owner: c.Session, Action: "retry", ID: view.Jobs[0].ID, Text: "substituted", Provider: "codex"}
+	r, err := m.Do(t.Context(), "fleet", svc, retry)
+	if err != nil || len(r.Jobs) != 1 || r.Jobs[0].Session != "child" {
+		t.Fatal(r, err)
+	}
+	if _, err = m.Do(t.Context(), "fleet", svc, retry); err == nil || count != 2 {
+		t.Fatal("duplicate retry")
+	}
+}
+
+func TestFinalAnswerVariants(t *testing.T) {
+	for _, sample := range []struct{ raw, state, text string }{
+		{"FLEETDECK_RESULT: 5", "completed", "5"},
+		{"FLEETDECK_RESULT: {\"Тыг\":1,\"тыгыдык\":2,\"туц\":2}", "completed", "{\"Тыг\":1,\"тыгыдык\":2,\"туц\":2}"},
+		{"FLEETDECK_RESULT\nfirst\nsecond", "completed", "first\nsecond"},
+		{"FLEETDECK_FAILED: unavailable", "failed", "unavailable"},
+		{"FLEETDECK_RESULTED wrong", "", ""},
+		{"FLEETDECK_RESULT:", "", ""},
+		{"still working", "", ""},
+	} {
+		state, text := finalAnswer(sample.raw)
+		if state != sample.state || text != sample.text {
+			t.Errorf("%q returned %q %q", sample.raw, state, text)
+		}
+	}
+}

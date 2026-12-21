@@ -19,15 +19,16 @@ import (
 )
 
 type Job struct {
-	ID       string `json:"id"`
-	Owner    string `json:"owner"`
-	Provider string `json:"provider"`
-	Task     string `json:"task"`
-	State    string `json:"state"`
-	Session  string `json:"session"`
-	Worktree string `json:"worktree"`
-	Base     string `json:"base"`
-	Result   string `json:"result"`
+	ID        string `json:"id"`
+	Owner     string `json:"owner"`
+	Provider  string `json:"provider"`
+	Task      string `json:"task"`
+	State     string `json:"state"`
+	Session   string `json:"session"`
+	Worktree  string `json:"worktree"`
+	Base      string `json:"base"`
+	Result    string `json:"result"`
+	RetriedBy string `json:"retriedBy,omitempty"`
 }
 type Reply struct {
 	Allowed []string `json:"allowed,omitempty"`
@@ -201,6 +202,12 @@ func (m *Manager) Do(ctx context.Context, fleet string, s Services, q Request) (
 			continue
 		}
 		switch q.Action {
+		case "retry":
+			if j.Owner != c.Session || j.Session != "" || j.State != "failed" || j.RetriedBy != "" {
+				return Reply{}, executor.ErrConflict
+			}
+			q.Text, q.Provider = j.Task, j.Provider
+			return m.delegate(ctx, key, c, s, q)
 		case "stop":
 			if j.Session == "" || s.Stop == nil {
 				return Reply{}, executor.ErrUnavailable
@@ -251,9 +258,7 @@ func (m *Manager) Do(ctx context.Context, fleet string, s Services, q Request) (
 					if e != nil {
 						return Reply{}, e
 					}
-					text = strings.TrimSpace(text)
-					label, body, ok := strings.Cut(strings.ReplaceAll(text, "\n", " "), " ")
-					if ok && (label == "FLEETDECK_RESULT" || label == "FLEETDECK_FAILED") && strings.TrimSpace(body) != "" {
+					if final, body := finalAnswer(text); final != "" {
 						err = m.update(key, j.ID, func(job *Job) error {
 							if job.State == "completed" || job.State == "failed" {
 								j = *job
@@ -262,10 +267,7 @@ func (m *Manager) Do(ctx context.Context, fleet string, s Services, q Request) (
 							if job.State != "running" {
 								return executor.ErrConflict
 							}
-							job.State, job.Result = "completed", strings.TrimSpace(text[len(label):])
-							if label == "FLEETDECK_FAILED" {
-								job.State = "failed"
-							}
+							job.State, job.Result = final, body
 							j = *job
 							return nil
 						})
@@ -294,6 +296,13 @@ func (m *Manager) delegate(ctx context.Context, key string, c board.Card, s Serv
 					return errors.New("helpers cannot delegate")
 				}
 			}
+		}
+		if q.Action == "retry" {
+			index := slices.IndexFunc(r.Jobs, func(old Job) bool { return old.ID == q.ID })
+			if index < 0 || r.Jobs[index].RetriedBy != "" {
+				return executor.ErrConflict
+			}
+			r.Jobs[index].RetriedBy = j.ID
 		}
 		r.Jobs = append(r.Jobs, j)
 		return nil
@@ -351,4 +360,38 @@ func (m *Manager) delegate(ctx context.Context, key string, c board.Card, s Serv
 		}
 	}
 	return Reply{Jobs: []Job{j}}, nil
+}
+
+// Initialize snapshots the defaults once, at creation. Reopening or changing
+// settings never grants a previously created card new permissions.
+func (m *Manager) Initialize(fleet, id string, allowed []string) error {
+	if id == "" {
+		return board.ErrStale
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := teamKey(fleet, id)
+	if _, exists := m.rows[key]; exists {
+		return nil
+	}
+	return m.save(key, Reply{Allowed: slices.Clone(allowed)})
+}
+
+func finalAnswer(text string) (string, string) {
+	text = strings.TrimSpace(text)
+	i := strings.IndexAny(text, ": \t\r\n")
+	if i < 0 {
+		return "", ""
+	}
+	body := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text[i:]), ":"))
+	if body == "" {
+		return "", ""
+	}
+	switch text[:i] {
+	case "FLEETDECK_RESULT":
+		return "completed", body
+	case "FLEETDECK_FAILED":
+		return "failed", body
+	}
+	return "", ""
 }
