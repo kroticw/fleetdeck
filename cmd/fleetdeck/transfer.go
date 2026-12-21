@@ -181,7 +181,7 @@ func transferOps(o runOpts, c *Collector, dc *daemon.Client, f fleet.Fleet, w *o
 				return d, orchestrator.ErrBadRequest
 			}
 			s, err := findSession(ctx, a, string(k))
-			if err != nil || s.Lifecycle != "live" || s.Activity != "idle" || s.Role == "worker" || s.NeedsHuman == executor.Yes {
+			if err != nil || s.Lifecycle != "live" || s.Activity != "idle" || s.Role == "worker" || s.Role == "helper" || s.NeedsHuman == executor.Yes {
 				return d, executor.ErrUnavailable
 			}
 			if err = w.Vet(string(k)); err != nil {

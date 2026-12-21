@@ -12,6 +12,7 @@ import (
 
 	"github.com/kroticw/fleetdeck/internal/board"
 	"github.com/kroticw/fleetdeck/internal/state"
+	"github.com/kroticw/fleetdeck/internal/team"
 )
 
 const (
@@ -132,6 +133,15 @@ func (d Deps) fleetView(r *http.Request) (state.Snapshot, error) {
 		start, boardDir = f.StartWork, f.BoardDir
 	}
 	view.CanStartWork = start != nil
+	if d.TeamView != nil && r.URL.Query().Get("teams") == "1" {
+		view.Teams = map[string]team.Reply{}
+		for _, card := range view.Cards {
+			row := d.TeamView(boardDir, card.ID)
+			if len(row.Allowed)+len(row.Jobs) > 0 {
+				view.Teams[card.ID] = row
+			}
+		}
+	}
 	view.Starting = d.startsIn(view)
 	if r.URL.Query().Get(cardsParam) == cardsHeads {
 		view.Cards = cardHeads(view.Cards)

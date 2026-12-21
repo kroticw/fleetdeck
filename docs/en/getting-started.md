@@ -235,6 +235,16 @@ For a previous session that is stopped, missing or unreachable, review the draft
 
 If the author’s session is unavailable, “Write to the orchestrator” closes the card and expands the orchestrator column. If the pinned session has stopped, click “Bring it back” to resume it. Type in the terminal. The button itself sends nothing.
 
+## Working with helpers
+
+In **Helpers → Allow on this card**, choose which executors the assigned session can call. Start with a new card and enable helpers before dispatch. The list starts empty. Calling another provider uses that provider’s own account and limits. Removing permission prevents new calls and leaves existing work untouched.
+
+The assigned session owns the card, checks each result and integrates selected changes. Each helper gets its own Git branch and worktree at the owner’s current commit. Commit any changes a helper needs before calling it. Helpers can request the current task, log and linked document paths. A worktree isolates checkouts while sharing the repository and the local user’s permissions.
+
+Each row shows the subtask and its outcome. Select the executor to see its terminal and answer questions. The folder opens the worktree. **Stop** ends that helper without removing its changes or stopping other participants. The panel keeps permissions and results in `participants/participants.json` beside the configuration. Worktrees remain under `participants/trees`. Inspect a session marked **Check session** before retrying.
+
+New managed Codex workers use `team_delegate` and `team_result`. Their helpers only receive `team_context`. Claude Code and Junie use the `fleetdeck team` command supplied with the dispatch message. It waits for the response and prints the job identifier for reconnecting with `wait`. A sandbox may require confirmation for a local panel connection. Helpers should begin their final answer with `FLEETDECK_RESULT` or `FLEETDECK_FAILED` and a space. If the session is idle with no reported result, ask it to return the answer in that format. An existing session may need a new dispatch to acquire new tools.
+
 ## Reviewing a session's branch
 
 A card with a session has a review button in its head, an icon whose tooltip says **review**. It opens the diff of the branch the session works on, beside the session itself, so you can read the code and talk to the agent at once. Leave a comment on any line of the diff; comments stay drafts until you press **send to the session**. Sending freezes the round at the branch's current commit and tells the session, in one line, where the comments are and where to answer. The agent answers each comment in the board's `reviews/T-NNN/replies.md`, and the answers appear under the comments. A round that did not reach the session can be sent again from the review.

@@ -363,8 +363,8 @@ func registerThread(ctx context.Context, native *nativeControl, state *runtimeSt
 	if params == nil {
 		params = map[string]any{}
 	}
-	if record.Role == executor.Orchestrator {
-		params["dynamicTools"] = FleetTools()
+	if tools := toolsFor(record.Role); len(tools) > 0 {
+		params["dynamicTools"] = tools
 	}
 	params["cwd"] = record.CWD
 	params["serviceName"] = "fleetdeck"

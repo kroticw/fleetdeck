@@ -155,7 +155,8 @@ final class CardSheetModel {
         guard let endpoints else { return }
         client = PanelClient(endpoints: endpoints)
         fontWriter = TerminalFontWriter(endpoints: endpoints)
-        feed.start(endpoints.snapshot, apply: { [weak self] in self?.apply($0) }, lost: {})
+        let url = kind == .card ? endpoints.snapshot.appending(queryItems: [URLQueryItem(name: "teams", value: "1")]) : endpoints.snapshot
+        feed.start(url, apply: { [weak self] in self?.apply($0) }, lost: {})
         listDocs()
         if kind == .reader { readDocument(current) }
     }
@@ -322,6 +323,24 @@ final class CardSheetModel {
     }
 
     // --- the fields ----------------------------------------------------------------------
+
+    private(set) var updatingTeam = false
+    private(set) var teamError = ""
+
+    func changeTeam(_ action: String, provider: String = "", job: String = "") {
+        guard let client, let card, let id = card.id, !updatingTeam else { return }
+        let request = ["action": action, "provider": provider, "id": job, "card": id, "owner": card.session ?? ""]
+        updatingTeam = true
+        teamError = ""
+        tasks.run { [weak self] in
+            defer { self?.updatingTeam = false }
+            do throws(Refusal) {
+                try await client.updateTeam(request)
+            } catch {
+                if self?.card?.id == id { self?.teamError = error.text }
+            }
+        }
+    }
 
     func assignExecutor(_ value: String) {
         guard let client, let snapshot, pending["executor"] == nil,
@@ -895,6 +914,9 @@ private struct CardPane: View {
                         fields(t).padding(.top, Design.gap).padding(.bottom, 14)
                     }
                     MetaRow(model: model, card: card).padding(.bottom, 14)
+                    if model.snapshot?.junieEnabled == true, card.parseError == nil, card.id != nil {
+                        TeamSection(model: model, card: card).padding(.bottom, 14)
+                    }
                     DocumentsList(model: model, card: card)
                     outcomes(t)
                     cardText(t)
@@ -1054,6 +1076,77 @@ private struct CardPane: View {
     }
 }
 
+private struct TeamSection: View {
+    let model: CardSheetModel
+    let card: Card
+    private var t: Strings { model.strings }
+    private var team: CardTeam? { model.snapshot?.teams[card.id ?? ""] }
+    private var jobs: [Participant] { team?.jobs ?? [] }
+    private var allowed: [String] { team?.allowed ?? [] }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(t["team_title"]).font(Design.ui(13, .semibold))
+                Spacer()
+                if card.stage != "done" {
+                    Menu {
+                        ForEach(["claude", "codex", "junie"], id: \.self) { provider in
+                            let enabled = allowed.contains(provider)
+                            Button {
+                                model.changeTeam(enabled ? "deny" : "allow", provider: provider)
+                            } label: {
+                                Label(t["executor_\(provider)"], systemImage: enabled ? "checkmark.circle.fill" : "circle")
+                            }
+                            .disabled(!enabled && provider == "codex" && model.snapshot?.codexEnabled != true)
+                        }
+                    } label: {
+                        Label(t["team_permissions"], systemImage: "person.badge.plus")
+                    }
+                    .fixedSize().disabled(model.updatingTeam)
+                }
+            }
+            if card.stage != "done" {
+                Text(allowed.isEmpty ? t["team_off"] : allowed.map { t["executor_\($0)"] }.joined(separator: " · "))
+                    .font(Design.ui(Design.fsSm)).foregroundStyle(Design.textMuted)
+            }
+            if !model.teamError.isEmpty {
+                Text(model.teamError).foregroundStyle(Design.danger).textSelection(.enabled)
+            }
+            ForEach(jobs) { job in
+                participant(job)
+            }
+        }
+    }
+
+    private func participant(_ job: Participant) -> some View {
+        let live = LiveState.of(job.session, in: model.snapshot)
+        let status = job.state == "running" && live == .waiting ? "waiting" : job.state
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Button { model.openSession(job.session) } label: {
+                    Label(t["executor_\(job.provider)"], systemImage: "terminal")
+                }
+                .disabled(job.session.isEmpty)
+                Badge(text: t["team_\(status)"], dot: status == "running" || status == "waiting")
+                Spacer()
+                if !job.worktree.isEmpty {
+                    Button { model.reveal(job.worktree) } label: { Image(systemName: "folder") }
+                        .help(job.worktree)
+                }
+                if !job.session.isEmpty && ["running", "unknown"].contains(job.state) {
+                    Button(t["team_stop"]) { model.changeTeam("stop", job: job.id) }.disabled(model.updatingTeam)
+                }
+            }
+            Text(job.task).font(Design.ui(Design.fsSm)).textSelection(.enabled)
+            if !job.result.isEmpty {
+                Text(job.result).font(Design.ui(Design.fsSm)).foregroundStyle(Design.textMuted).textSelection(.enabled)
+            }
+        }
+        .padding(10).background(Design.field, in: RoundedRectangle(cornerRadius: Design.radiusLg))
+    }
+}
+
 /// The row under the fields (.card-meta): the card's number, its session's
 /// chip, and how that session is.
 private struct MetaRow: View {
@@ -1089,6 +1182,11 @@ private struct MetaRow: View {
                 } else {
                     Text(session).font(Design.mono(Design.fsXs)).frame(height: 24)
                 }
+            }
+            if card.workerExecutor == "junie", !session.isEmpty, !standing.orphan, !standing.stopped,
+               card.stage != "done", model.snapshot?.junieEnabled == true {
+                Button(t["team_stop"]) { model.changeTeam("stopWorker") }
+                    .buttonStyle(ChipButtonStyle()).disabled(model.updatingTeam)
             }
             if standing.orphan { Badge(text: t["session_dead"], dot: true) }
             if standing.stopped { Badge(text: t["session_stopped"], dot: true) }

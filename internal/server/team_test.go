@@ -1,0 +1,75 @@
+package server
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/kroticw/fleetdeck/internal/board"
+	"github.com/kroticw/fleetdeck/internal/state"
+	"github.com/kroticw/fleetdeck/internal/team"
+)
+
+func TestCardSheetHasTeamWithoutBodies(t *testing.T) {
+	d := Deps{BoardDir: "test", Snapshot: func() state.Snapshot { return state.Snapshot{Cards: []board.Card{{ID: "id", Body: "private-body"}}} },
+		TeamView: func(dir, id string) team.Reply { return team.Reply{Jobs: []team.Job{{Result: dir + "-" + id}}} }}
+	for _, q := range []struct {
+		query string
+		want  bool
+	}{{"cards=heads&teams=1", true}, {"cards=heads", false}} {
+		r := do(d, http.MethodGet, "/api/snapshot?"+q.query, "")
+		if strings.Contains(r.Body.String(), "test-id") != q.want || strings.Contains(r.Body.String(), "private-body") {
+			t.Fatalf("%s: %s", q.query, r.Body.String())
+		}
+	}
+}
+
+func TestCodexTeamCommandsRequireTheirNativeThread(t *testing.T) {
+	d := Deps{BoardDir: "test", Team: func(context.Context, team.Request) (team.Reply, error) {
+		t.Fatal("accepted HTTP delegation")
+		return team.Reply{}, nil
+	}}
+	if resp := do(d, http.MethodPost, "/api/team", `{"action":"delegate","card":"id","owner":"codex:fake","provider":"junie","text":"task"}`); resp.Code != http.StatusForbidden {
+		t.Fatal(resp.Code)
+	}
+}
+
+func TestNewPanelRestoresOnlySelectedBoardTeam(t *testing.T) {
+	dir := t.TempDir()
+	card := board.Card{ID: "sample", Stage: "active", Session: "abcdef", Body: "check [[evidence]]"}
+	m, err := team.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := team.Services{Card: func() (board.Card, error) { return card, nil },
+		Checkout: func(context.Context, board.Card, string) (string, string, error) { return "tree", "head", nil },
+		Start:    func(context.Context, string, string, string) (string, error) { return "child", nil },
+		Status:   func(context.Context, string) (string, error) { return "idle", nil },
+		Answer:   func(context.Context, string) (string, error) { return "FLEETDECK_RESULT verified", nil }}
+	request := team.Request{Owner: card.Session, Card: card.ID, Provider: "junie", Action: "allow"}
+	if _, err = m.Do(t.Context(), "one", svc, request); err != nil {
+		t.Fatal(err)
+	}
+	request.Action, request.Text = "delegate", "test"
+	out, err := m.Do(t.Context(), "one", svc, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.ID, request.Action = out.Jobs[0].ID, "wait"
+	if _, err = m.Do(t.Context(), "one", svc, request); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := team.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := Deps{Snapshot: func() state.Snapshot { return state.Snapshot{Cards: []board.Card{card}} }, TeamView: reloaded.View}
+	for _, boardName := range []string{"one", "two"} {
+		d.BoardDir = boardName
+		r := do(d, http.MethodGet, "/api/snapshot?cards=heads&teams=1", "")
+		if strings.Contains(r.Body.String(), "verified") != (boardName == "one") {
+			t.Fatal(r.Body.String())
+		}
+	}
+}

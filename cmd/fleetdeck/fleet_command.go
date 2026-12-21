@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/kroticw/fleetdeck/internal/board"
@@ -94,11 +95,14 @@ func serveFleetTools(ctx context.Context, o runOpts, c *Collector, d server.Deps
 		case <-ticker.C:
 		}
 		cfg := c.Config()
+		if o.teams != nil && d.Snapshot != nil && d.Fleet != nil {
+			serveTeamCalls(ctx, o, d)
+		}
 		if !codexAllowed(o, cfg) {
 			continue
 		}
 		for _, f := range cfg.FleetList() {
-			if isClaude(f.Orchestrator) || f.BoardPath == "" {
+			if !strings.HasPrefix(f.Orchestrator, "codex:") || f.BoardPath == "" {
 				continue
 			}
 			handleFleetTool(ctx, o, c, d, f)

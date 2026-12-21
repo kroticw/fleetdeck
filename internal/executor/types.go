@@ -111,6 +111,7 @@ type Limit struct {
 type Role string
 
 const (
+	Helper       Role = "helper"
 	Worker       Role = "worker"
 	Orchestrator Role = "orchestrator"
 	Standalone   Role = "standalone"

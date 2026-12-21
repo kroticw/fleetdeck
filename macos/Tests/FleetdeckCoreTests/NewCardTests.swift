@@ -232,6 +232,12 @@ private func opened(_ snap: Snapshot = blankSnap()) -> NewCardForm {
         #expect(form.note == nil)
     }
 
+    @Test func participantResultsSurviveSnapshotReload() {
+        let snap = blankSnap(#"{"teams":{"card":{"allowed":["junie"],"jobs":[{"id":"j","owner":"a","provider":"junie","task":"review","state":"completed","result":"checked","worktree":"/tree","session":"s","base":"base"}]}}}"#)
+        #expect(snap.teams["card"]?.allowed == ["junie"])
+        #expect(snap.teams["card"]?.jobs?.first?.result == "checked")
+    }
+
     @Test func junieLiteIsAnIndependentWorkerChoice() {
         var form = opened(blankSnap(#"{"junieEnabled":true}"#))
         #expect(form.executorOffered)

@@ -10,7 +10,7 @@ Manage Claude Code, Codex and Junie Lite sessions, their shared Markdown board a
 
 Run more than two or three background sessions and you start losing them. One stops to ask something and nobody notices for an hour. Reading what another is doing means squinting at a terminal full of spinners.
 
-Choose Claude Code, Codex or Junie Lite for each new card. Claude Code and Codex can also coordinate the fleet. To switch during a task, review the context that will go to the next session. Fleetdeck keeps the worktree and review in place. [Getting started](docs/en/getting-started.md) covers the workflow.
+Choose Claude Code, Codex or Junie Lite for each new card. Claude Code and Codex can also coordinate the fleet. To switch during a task, review the context that will go to the next session. Fleetdeck keeps the worktree and review in place. The assigned worker can delegate subtasks to approved helpers in separate Git worktrees. [Getting started](docs/en/getting-started.md) covers the workflow.
 
 One panel serves several fleets, switched the way an IDE switches projects.
 

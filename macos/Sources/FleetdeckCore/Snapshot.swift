@@ -1,5 +1,14 @@
 import Foundation
 
+public struct CardTeam: Decodable, Sendable, Equatable {
+    public var allowed: [String]?
+    public var jobs: [Participant]?
+}
+
+public struct Participant: Decodable, Sendable, Equatable, Identifiable {
+    public var id, owner, provider, task, state, session, worktree, base, result: String
+}
+
 /// The panel's snapshot (internal/state.Snapshot, pushed on /ws) as the client
 /// shows it. Fields it does not model are ignored, and any field may be absent:
 /// Go omits the empty ones and marshals a slice it never filled as null.
@@ -14,6 +23,7 @@ public struct Snapshot: Decodable, Sendable, Equatable {
     /// The board's commit queue; absent when everything is committed.
     public var boardCommits: CommitState?
     public var canStartWork: Bool
+    public var teams: [String: CardTeam]
     public var junieEnabled: Bool
     public var codexEnabled: Bool
     public var defaultExecutor: String?
@@ -54,7 +64,7 @@ public struct Snapshot: Decodable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case sessions, cards, starting, domains, orchestratorSession, fleet, fleets
-        case orphanCards, stoppedCards, boardError, boardCommits, canStartWork, junieEnabled, codexEnabled, defaultExecutor
+        case orphanCards, stoppedCards, boardError, boardCommits, canStartWork, teams, junieEnabled, codexEnabled, defaultExecutor
         case docsRevision, limits, limitsSource, limitsLabels, codexLimits, providers, usageError, usageErrorKind, build, at
         case daemonError, jobsError, language, theme, glass
         case terminalFontSize, accent, terminalBackground
@@ -71,6 +81,7 @@ public struct Snapshot: Decodable, Sendable, Equatable {
         boardError = try c.decodeIfPresent(String.self, forKey: .boardError)
         boardCommits = try c.decodeIfPresent(CommitState.self, forKey: .boardCommits)
         canStartWork = try c.decodeIfPresent(Bool.self, forKey: .canStartWork) ?? false
+        teams = try c.decodeIfPresent([String: CardTeam].self, forKey: .teams) ?? [:]
         junieEnabled = try c.decodeIfPresent(Bool.self, forKey: .junieEnabled) ?? false
         codexEnabled = try c.decodeIfPresent(Bool.self, forKey: .codexEnabled) ?? false
         defaultExecutor = try c.decodeIfPresent(String.self, forKey: .defaultExecutor)

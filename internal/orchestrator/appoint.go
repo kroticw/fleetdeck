@@ -367,7 +367,7 @@ func (a *Appointer) appointVia(ctx context.Context, req Request, id executor.ID)
 		}
 		available := false
 		for _, s := range sessions {
-			if string(s.Key) == req.Session && s.Lifecycle == "live" && s.Role != "worker" && s.Activity == "idle" && s.NeedsHuman != executor.Yes {
+			if string(s.Key) == req.Session && s.Lifecycle == "live" && s.Role != "worker" && s.Role != "helper" && s.Activity == "idle" && s.NeedsHuman != executor.Yes {
 				available = true
 			}
 		}

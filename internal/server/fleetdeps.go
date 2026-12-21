@@ -25,6 +25,7 @@ var ErrOrchestratorTaken = errors.New("the session is another fleet's orchestrat
 // its orchestrator wizard. Each field means what the Deps field of the same
 // name means, for that fleet.
 type FleetDeps struct {
+	Team                   TeamFunc
 	Transfer               TransferFunc
 	Previous               func(string) []string
 	BoardDir               string
@@ -66,6 +67,7 @@ func (d Deps) forFleet(w http.ResponseWriter, r *http.Request) (Deps, bool) {
 		fail(w, http.StatusNotFound, err.Error())
 		return d, false
 	}
+	d.Team = f.Team
 	d.Transfer, d.Previous = f.Transfer, f.Previous
 	d.BoardDir = f.BoardDir
 	d.DocsRoots = f.DocsRoots

@@ -52,6 +52,9 @@ func newFleets(o runOpts, dc *daemon.Client, collector *Collector) func(name str
 		defer mu.Unlock()
 		if dispatchers[f.Name] == nil {
 			dispatchers[f.Name] = fleetDispatcher(o, fleetConfig(collector.Config(), f), dc, func() config.Workers { return collector.Config().Workers })
+			if o.teams != nil {
+				dispatchers[f.Name].TeamBrief = func(id, key string) string { return o.teamBrief(f.Name, id, key) }
+			}
 		}
 		return dispatchers[f.Name]
 	}
@@ -128,6 +131,9 @@ func newFleets(o runOpts, dc *daemon.Client, collector *Collector) func(name str
 		}
 		// Left nil without a board, as deps leaves the first fleet's: the route
 		// then says this fleet has no board instead of writing somewhere else.
+		if o.teams != nil && f.BoardPath != "" {
+			fd.Team = teamServices(o, collector, f, dispatcherOf(f))
+		}
 		if o.transfers != nil && f.BoardPath != "" {
 			fd.Transfer = func(ctx context.Context, id string, r orchestrator.TransferRequest) (orchestrator.TransferView, error) {
 				if o.shareSessions {

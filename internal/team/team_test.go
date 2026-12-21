@@ -1,0 +1,209 @@
+package team
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/kroticw/fleetdeck/internal/board"
+)
+
+func TestConcurrentHelpersAndRestart(t *testing.T) {
+	root := t.TempDir()
+	var mu sync.Mutex
+	dirs := map[string]bool{}
+	card := board.Card{ID: "test", Session: "abcdef", Stage: "active", Repo: "repo", Body: "before"}
+	svc := Services{
+		Card: func() (board.Card, error) { return card, nil },
+		Checkout: func(_ context.Context, _ board.Card, id string) (string, string, error) {
+			return filepath.Join(root, id), "base", nil
+		},
+		Start: func(_ context.Context, provider, dir, task string) (string, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if dirs[dir] || task == "" {
+				return "", errors.New("shared directory or empty prompt")
+			}
+			dirs[dir] = true
+			return provider + "-worker", nil
+		},
+		Stop: func(context.Context, string) error { return nil },
+	}
+	m, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(r Request) (Reply, error) { return m.Do(t.Context(), "fleet", svc, r) }
+	q := Request{Action: "delegate", Owner: card.Session, Provider: "junie", Text: "review"}
+	if _, err = run(q); err == nil {
+		t.Fatal("implicit permission")
+	}
+	for _, p := range []string{"junie", "codex"} {
+		if _, err = run(Request{Action: "allow", Owner: card.Session, Provider: p}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var wg sync.WaitGroup
+	for _, p := range []string{"junie", "codex"} {
+		wg.Go(func() {
+			r := q
+			r.Provider = p
+			if _, e := run(r); e != nil {
+				t.Error(e)
+			}
+		})
+	}
+	wg.Wait()
+	view, err := run(Request{Action: "show", Owner: card.Session})
+	if err != nil || len(view.Jobs) != 2 || len(dirs) != 2 {
+		t.Fatalf("%+v; %v", view, err)
+	}
+	one, two := view.Jobs[0], view.Jobs[1]
+	nested := q
+	nested.Owner = one.Session
+	if _, err = run(nested); err == nil {
+		t.Error("nested delegation accepted")
+	}
+	card.Body = "latest log [[artifact]]"
+	got, err := run(Request{Action: "context", ID: one.ID})
+	if err != nil || got.Text != card.Body {
+		t.Fatalf("%+v %v", got, err)
+	}
+	svc.Status = func(context.Context, string) (string, error) { return "idle", nil }
+	svc.Answer = func(context.Context, string) (string, error) { return "FLEETDECK_RESULT report", nil }
+	if _, err = run(Request{Action: "wait", Owner: card.Session, ID: one.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = run(Request{Action: "stop", Owner: card.Session, ID: two.ID}); err != nil {
+		t.Fatal(err)
+	}
+	m, err = Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err = run(Request{Action: "show", Owner: card.Session})
+	if err != nil || view.Jobs[0].Result != "report" || view.Jobs[1].State != "stopped" {
+		t.Fatalf("%+v %v", view, err)
+	}
+	card.Session = "123456"
+	if _, err = run(q); err == nil {
+		t.Error("former owner still delegates")
+	}
+}
+
+func TestWorktreeDoesNotCopyLocalEdits(t *testing.T) {
+	dir := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		c := exec.Command("git", args...)
+		c.Dir = dir
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v", out, err)
+		}
+	}
+	git("init", "--initial-branch=test")
+	file := filepath.Join(dir, "data")
+	if err := os.WriteFile(file, []byte("base"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "data")
+	git("-c", "user.name=Tester", "-c", "user.email=test@example.org", "commit", "--signoff", "--message", "test: fixture")
+	if err := os.WriteFile(file, []byte("local"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	path, base, err := Checkout(t.Context(), dir, t.TempDir(), "abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(path, "data"))
+	if err != nil || string(b) != "base" || base == "" {
+		t.Fatalf("%s %v", b, err)
+	}
+}
+
+func TestFailureAndReopenDoNotLaunchAgain(t *testing.T) {
+	dir := t.TempDir()
+	m, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := board.Card{ID: "id", Session: "abcdef", Stage: "active"}
+	count := 0
+	svc := Services{
+		Card:     func() (board.Card, error) { return c, nil },
+		Checkout: func(context.Context, board.Card, string) (string, string, error) { return "checkout", "base", nil },
+		Start:    func(context.Context, string, string, string) (string, error) { count++; return "junie-child", nil },
+		Status:   func(context.Context, string) (string, error) { return "idle", nil },
+		Answer:   func(context.Context, string) (string, error) { return "FLEETDECK_FAILED cannot read the fixture", nil },
+	}
+	q := Request{Owner: c.Session, Provider: "junie", Action: "allow"}
+	if _, err = m.Do(t.Context(), "test", svc, q); err != nil {
+		t.Fatal(err)
+	}
+	q.Action, q.Text = "delegate", "inspect"
+	r, err := m.Do(t.Context(), "test", svc, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.ID, q.Action = r.Jobs[0].ID, "wait"
+	got, err := m.Do(t.Context(), "test", svc, q)
+	if err != nil || got.Jobs[0].Result != "cannot read the fixture" || got.Jobs[0].State != "failed" || count != 1 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	q.Action = "deny"
+	if _, err = m.Do(t.Context(), "test", svc, q); err != nil {
+		t.Fatal(err)
+	}
+	q.Action = "delegate"
+	if _, err = m.Do(t.Context(), "test", svc, q); err == nil || count != 1 {
+		t.Fatal("denial did not take effect")
+	}
+}
+
+func TestRejectHelperEvenIfItIsWrittenAsOwner(t *testing.T) {
+	m, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := board.Card{ID: "example", Stage: "active", Session: "123456"}
+	err = m.save(teamKey("fleet", c.ID), Reply{Allowed: []string{"junie"}, Jobs: []Job{{Session: c.Session}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := Services{Card: func() (board.Card, error) { return c, nil }, Checkout: func(context.Context, board.Card, string) (string, string, error) {
+		t.Fatal("helper acquired a worktree")
+		return "", "", nil
+	}, Start: func(context.Context, string, string, string) (string, error) { return "", nil }}
+	if _, err = m.Do(t.Context(), "fleet", svc, Request{Action: "delegate", Owner: c.Session, Provider: "junie", Text: "loop"}); err == nil {
+		t.Fatal("accepted cycle")
+	}
+}
+
+func TestOnlyBoundJunieCanBeStoppedFromCard(t *testing.T) {
+	m, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := board.Card{ID: "task", Stage: "active", Session: "junie:01a1a6d4-90a4-70f3-9130-a59ec873d0ba", Executor: "junie"}
+	var stopped []string
+	svc := Services{Card: func() (board.Card, error) { return c, nil }, Stop: func(_ context.Context, key string) error { stopped = append(stopped, key); return nil }}
+	q := Request{Owner: "stale", Action: "stopWorker"}
+	if _, err = m.Do(t.Context(), "fleet", svc, q); err == nil {
+		t.Fatal("stopped a stale assignment")
+	}
+	q.Owner = c.Session
+	if _, err = m.Do(t.Context(), "fleet", svc, q); err != nil {
+		t.Fatal(err)
+	}
+	if len(stopped) != 1 || stopped[0] != q.Owner {
+		t.Fatal(stopped)
+	}
+}

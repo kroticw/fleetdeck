@@ -84,7 +84,7 @@ func (m *Manager) Adapter() executor.Adapter {
 }
 
 func (m *Manager) start(ctx context.Context, r executor.StartRequest) (executor.Session, error) {
-	if r.Role != executor.Worker {
+	if r.Role != executor.Worker && r.Role != executor.Helper {
 		return executor.Session{}, executor.ErrUnsupported
 	}
 	var b [16]byte
@@ -94,7 +94,7 @@ func (m *Manager) start(ctx context.Context, r executor.StartRequest) (executor.
 	b[6] = b[6]&15 | 64
 	b[8] = b[8]&63 | 128
 	k := executor.Key(fmt.Sprintf("junie:%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:]))
-	return m.launch(ctx, executor.Session{Key: k, Executor: executor.Junie, Role: "worker", CWD: r.CWD, Name: r.Name})
+	return m.launch(ctx, executor.Session{Key: k, Executor: executor.Junie, Role: string(r.Role), CWD: r.CWD, Name: r.Name})
 }
 
 func (m *Manager) resume(ctx context.Context, k executor.Key) (executor.Session, error) {

@@ -176,3 +176,41 @@ func TestFleetToolIsBoundToOneLeadAndClaimedOnce(t *testing.T) {
 		t.Fatal("missing tool response")
 	}
 }
+
+func TestTeamToolRoleBoundary(t *testing.T) {
+	for _, tt := range []struct {
+		role    executor.Role
+		tool    string
+		allowed bool
+	}{
+		{executor.Worker, "team_delegate", true}, {executor.Worker, "team_result", true}, {executor.Worker, "fleet_dispatch", false},
+		{executor.Helper, "team_context", true}, {executor.Helper, "team_delegate", false}, {executor.Orchestrator, "team_delegate", false},
+	} {
+		answers := make(chan nativeMessage, 2)
+		c := requestNative(t, []map[string]any{{"id": 0, "method": "item/tool/call", "params": map[string]any{"threadId": nativeThread, "turnId": "turn", "callId": "unique", "tool": tt.tool, "arguments": map[string]string{}}}}, answers)
+		r := runtimeRecord()
+		r.Role, r.ThreadID = tt.role, nativeThread
+		if r.Role != executor.Worker {
+			r.Card = ""
+		}
+		if r.Role == executor.Helper {
+			r.Board = ""
+		}
+		store := testStore(t)
+		owner, err := store.Acquire(r.Key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 100 {
+			if len(c.pending()) > 0 {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		call, err := claimFleet(c, &runtimeState{record: r, owner: owner})
+		_ = owner.Close()
+		if (err == nil && call.Tool == tt.tool) != tt.allowed {
+			t.Fatalf("%s %s: %v", tt.role, tt.tool, err)
+		}
+	}
+}

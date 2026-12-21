@@ -1,0 +1,68 @@
+package server
+
+import (
+	"context"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/kroticw/fleetdeck/internal/board"
+	"github.com/kroticw/fleetdeck/internal/team"
+)
+
+type TeamFunc func(context.Context, team.Request) (team.Reply, error)
+
+func (d Deps) handleTeam(w http.ResponseWriter, r *http.Request) {
+	d, ok := d.forFleet(w, r)
+	if !ok {
+		return
+	}
+	if d.Team == nil || d.BoardDir == "" {
+		unavailable(w, "card participants")
+		return
+	}
+	var q team.Request
+	if !decodeBodyLimit(w, r, &q, 64<<10) {
+		return
+	}
+	if (q.Action == "delegate" || q.Action == "wait") && strings.HasPrefix(q.Owner, "codex:") {
+		fail(w, http.StatusForbidden, "use the assigned Codex thread tools")
+		return
+	}
+	if q.Card == "" || filepath.Base(q.Card) != q.Card {
+		fail(w, http.StatusBadRequest, "invalid card ID")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
+	reply, err := d.Team(ctx, q)
+	if err != nil {
+		fail(w, http.StatusConflict, err.Error())
+		return
+	}
+	if q.Action != "context" && q.Action != "wait" && q.Action != "show" {
+		d.changed()
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, reply)
+}
+
+// LinkedContext only returns paths the panel's document reader accepts.
+// A helper can request a fresh list without receiving the owner's transcript.
+func LinkedContext(c board.Card, roots []string) string {
+	var paths []string
+	if len(c.Links) > 0 {
+		walkDocs(roots, func(_, path, rel string) {
+			stem := strings.TrimSuffix(rel, filepath.Ext(rel))
+			if slices.Contains(c.Links, stem) || slices.Contains(c.Links, filepath.Base(stem)) || slices.Contains(c.Links, rel) {
+				paths = append(paths, path)
+			}
+		})
+	}
+	if len(paths) == 0 {
+		return c.Body
+	}
+	return c.Body + "\n\nLinked files:\n" + strings.Join(paths, "\n")
+}

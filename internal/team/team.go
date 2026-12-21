@@ -1,0 +1,354 @@
+// Package team keeps card permissions and participant results separate from
+// the single board assignment. External operations never hold the store lock.
+package team
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/kroticw/fleetdeck/internal/board"
+	"github.com/kroticw/fleetdeck/internal/executor"
+)
+
+type Job struct {
+	ID       string `json:"id"`
+	Owner    string `json:"owner"`
+	Provider string `json:"provider"`
+	Task     string `json:"task"`
+	State    string `json:"state"`
+	Session  string `json:"session"`
+	Worktree string `json:"worktree"`
+	Base     string `json:"base"`
+	Result   string `json:"result"`
+}
+type Reply struct {
+	Allowed []string `json:"allowed,omitempty"`
+	Jobs    []Job    `json:"jobs,omitempty"`
+	Text    string   `json:"text,omitempty"`
+}
+type Request struct {
+	Action   string `json:"action"`
+	Card     string `json:"card"`
+	Owner    string `json:"owner"`
+	Provider string `json:"provider"`
+	ID       string `json:"id"`
+	Text     string `json:"text"`
+}
+type Services struct {
+	Card     func() (board.Card, error)
+	Checkout func(context.Context, board.Card, string) (string, string, error)
+	Start    func(ctx context.Context, provider, dir, task string) (string, error)
+	Send     func(ctx context.Context, session, id, task string) error
+	Stop     func(context.Context, string) error
+	Context  func(board.Card) string
+	Status   func(context.Context, string) (string, error)
+	Answer   func(context.Context, string) (string, error)
+}
+type Manager struct {
+	mu   sync.Mutex
+	path string
+	rows map[string]Reply
+}
+
+func Open(dir string) (*Manager, error) {
+	m := &Manager{path: filepath.Join(dir, "participants.json"), rows: map[string]Reply{}}
+	b, err := os.ReadFile(m.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return m, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err = json.Unmarshal(b, &m.rows); err != nil || m.rows == nil {
+		return nil, errors.New("invalid participant journal")
+	}
+	for key, r := range m.rows {
+		for i, j := range r.Jobs {
+			if j.State == "starting" || j.State == "stopping" {
+				r.Jobs[i].State = "unknown"
+				r.Jobs[i].Result = "Panel closed during a pending action. Inspect the session before retrying."
+			}
+		}
+		m.rows[key] = r
+	}
+	return m, nil
+}
+func (m *Manager) save(key string, r Reply) error {
+	old, exists := m.rows[key]
+	m.rows[key] = r
+	err := m.write()
+	if err != nil {
+		if exists {
+			m.rows[key] = old
+		} else {
+			delete(m.rows, key)
+		}
+	}
+	return err
+}
+func (m *Manager) write() error {
+	dir := filepath.Dir(m.path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".participants-")
+	if err != nil {
+		return err
+	}
+	err = json.NewEncoder(f).Encode(m.rows)
+	if err == nil {
+		err = f.Sync()
+	}
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), m.path)
+}
+func teamKey(fleet, id string) string { return fleet + "\x00" + id }
+func (m *Manager) View(fleet, id string) Reply {
+	return m.view(teamKey(fleet, id))
+}
+func (m *Manager) view(key string) Reply {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.rows[key]
+}
+func (m *Manager) change(key string, fn func(*Reply) error) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r := m.rows[key]
+	r.Jobs = slices.Clone(r.Jobs)
+	r.Allowed = slices.Clone(r.Allowed)
+	if err := fn(&r); err != nil {
+		return err
+	}
+	return m.save(key, r)
+}
+func (m *Manager) update(key, id string, fn func(*Job) error) error {
+	return m.change(key, func(r *Reply) error {
+		for i := range r.Jobs {
+			if r.Jobs[i].ID == id {
+				return fn(&r.Jobs[i])
+			}
+		}
+		return executor.ErrConflict
+	})
+}
+func (m *Manager) Do(ctx context.Context, fleet string, s Services, q Request) (Reply, error) {
+	c, err := s.Card()
+	if err != nil {
+		return Reply{}, err
+	}
+	if c.ParseError != "" || c.ID == "" {
+		return Reply{}, board.ErrStale
+	}
+	key := teamKey(fleet, c.ID)
+	view := m.View(fleet, c.ID)
+	if q.Action == "context" {
+		for _, j := range view.Jobs {
+			if j.ID == q.ID && j.Owner == c.Session && j.State == "running" && c.Stage != "done" {
+				text := c.Body
+				if s.Context != nil {
+					text = s.Context(c)
+				}
+				return Reply{Text: text}, nil
+			}
+		}
+		return Reply{}, executor.ErrConflict
+	}
+	if q.Owner != c.Session {
+		return Reply{}, board.ErrStale
+	}
+	if q.Action == "stopWorker" {
+		provider, _, err := executor.ParseKey(c.Session)
+		if err != nil || provider != executor.Junie || c.Executor != "junie" || c.Stage == "done" || s.Stop == nil {
+			return Reply{}, executor.ErrConflict
+		}
+		return Reply{}, s.Stop(ctx, c.Session)
+	}
+	if q.Action == "show" {
+		return view, nil
+	}
+	if q.Action == "allow" || q.Action == "deny" || q.Action == "delegate" {
+		if _, e := executor.ParseID(q.Provider); e != nil || q.Provider == "" || c.Stage == "done" {
+			return Reply{}, executor.ErrUnknownExecutor
+		}
+		if q.Action != "delegate" {
+			err = m.change(key, func(r *Reply) error {
+				r.Allowed = slices.DeleteFunc(r.Allowed, func(p string) bool { return p == q.Provider })
+				if q.Action == "allow" {
+					r.Allowed = append(r.Allowed, q.Provider)
+				}
+				return nil
+			})
+			return m.View(fleet, c.ID), err
+		}
+		return m.delegate(ctx, key, c, s, q)
+	}
+	for _, j := range view.Jobs {
+		if j.ID != q.ID {
+			continue
+		}
+		switch q.Action {
+		case "stop":
+			if j.Session == "" || s.Stop == nil {
+				return Reply{}, executor.ErrUnavailable
+			}
+			err = m.update(key, j.ID, func(j *Job) error {
+				if j.State != "running" && j.State != "unknown" {
+					return executor.ErrConflict
+				}
+				j.State = "stopping"
+				return nil
+			})
+			if err != nil {
+				return Reply{}, err
+			}
+			e := s.Stop(ctx, j.Session)
+			err = m.update(key, j.ID, func(j *Job) error {
+				if e != nil {
+					j.State, j.Result = "unknown", e.Error()
+				} else {
+					j.State = "stopped"
+				}
+				return nil
+			})
+			return Reply{}, errors.Join(err, e)
+		case "wait":
+			if j.Owner != q.Owner {
+				return Reply{}, board.ErrStale
+			}
+			if j.State == "running" && s.Status != nil {
+				state, e := s.Status(ctx, j.Session)
+				if e != nil {
+					return Reply{}, e
+				}
+				if state == "stopped" || state == "dead" || state == "error" {
+					err = m.update(key, j.ID, func(job *Job) error {
+						if job.State != "running" {
+							return executor.ErrConflict
+						}
+						job.State, job.Result = "stopped", "Participant stopped before reporting a result"
+						if state == "error" {
+							job.State, job.Result = "failed", "Participant reported an error"
+						}
+						j = *job
+						return nil
+					})
+				} else if state == "idle" && s.Answer != nil {
+					text, e := s.Answer(ctx, j.Session)
+					if e != nil {
+						return Reply{}, e
+					}
+					text = strings.TrimSpace(text)
+					label, body, ok := strings.Cut(strings.ReplaceAll(text, "\n", " "), " ")
+					if ok && (label == "FLEETDECK_RESULT" || label == "FLEETDECK_FAILED") && strings.TrimSpace(body) != "" {
+						err = m.update(key, j.ID, func(job *Job) error {
+							if job.State == "completed" || job.State == "failed" {
+								j = *job
+								return nil
+							}
+							if job.State != "running" {
+								return executor.ErrConflict
+							}
+							job.State, job.Result = "completed", strings.TrimSpace(text[len(label):])
+							if label == "FLEETDECK_FAILED" {
+								job.State = "failed"
+							}
+							j = *job
+							return nil
+						})
+					}
+				} else if state == "waiting" {
+					j.State = state
+				}
+			}
+			return Reply{Jobs: []Job{j}}, err
+		}
+	}
+	return Reply{}, executor.ErrConflict
+}
+func (m *Manager) delegate(ctx context.Context, key string, c board.Card, s Services, q Request) (Reply, error) {
+	if c.Session == "" || c.Stage != "active" || strings.TrimSpace(q.Text) == "" || len(q.Text) > 8192 || s.Start == nil || s.Checkout == nil {
+		return Reply{}, executor.ErrConflict
+	}
+	j := Job{ID: rand.Text(), Owner: c.Session, Provider: q.Provider, Task: q.Text, State: "starting"}
+	err := m.change(key, func(r *Reply) error {
+		if !slices.Contains(r.Allowed, q.Provider) {
+			return fmt.Errorf("%w: operator has not enabled %s for this card", executor.ErrUnavailable, q.Provider)
+		}
+		for _, rows := range m.rows {
+			for _, old := range rows.Jobs {
+				if old.Session == c.Session {
+					return errors.New("helpers cannot delegate")
+				}
+			}
+		}
+		r.Jobs = append(r.Jobs, j)
+		return nil
+	})
+	if err != nil {
+		return Reply{}, err
+	}
+	save := func() error {
+		return m.update(key, j.ID, func(row *Job) error {
+			if row.State != "starting" {
+				return executor.ErrConflict
+			}
+			*row = j
+			return nil
+		})
+	}
+	j.Worktree, j.Base, err = s.Checkout(ctx, c, j.ID)
+	if err == nil {
+		current, e := s.Card()
+		if e != nil || current.ID != c.ID || current.Session != c.Session || current.Stage != "active" || current.Worktree != c.Worktree || !slices.Contains(m.view(key).Allowed, q.Provider) {
+			err = board.ErrStale
+		}
+	}
+	if err == nil {
+		err = save()
+	}
+	if err == nil {
+		j.Session, err = s.Start(ctx, q.Provider, j.Worktree, q.Text)
+	}
+	if err != nil {
+		j.State, j.Result = "failed", err.Error()
+		if j.Session != "" {
+			j.State = "unknown"
+		}
+		return Reply{}, errors.Join(err, save())
+	}
+	j.State = "running"
+	if err = save(); err != nil {
+		return Reply{}, err
+	}
+	if s.Send != nil {
+		if err = s.Send(ctx, j.Session, j.ID, q.Text); err != nil {
+			if errors.Is(err, executor.ErrDeliveryUnknown) && q.Provider == "junie" {
+				// Junie queues the first prompt behind project trust. Observe it and
+				// never retry: the operator may accept onboarding after Send times out.
+				return Reply{Jobs: []Job{j}}, nil
+			}
+			e := m.update(key, j.ID, func(row *Job) error {
+				if row.State == "running" {
+					row.State, row.Result = "unknown", err.Error()
+				}
+				return nil
+			})
+			return Reply{Jobs: []Job{j}}, errors.Join(err, e)
+		}
+	}
+	return Reply{Jobs: []Job{j}}, nil
+}

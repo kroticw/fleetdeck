@@ -42,6 +42,7 @@ type Work struct {
 // Every reach outside is a function, as the Appointer's are, and for the same
 // reason: which runtime is behind them is the fleet's business.
 type Dispatcher struct {
+	TeamBrief func(card, session string) string
 	// Executors start and task the sessions; a card's executor field picks
 	// one. An executor that cannot start or send refuses its cards rather
 	// than another executor starting them.
@@ -145,6 +146,9 @@ func (d *Dispatcher) Dispatch(ctx context.Context, w Work) (Result, error) {
 	task := Task(lang, w.Card)
 	if adapter.ID == executor.Codex || adapter.ID == executor.Junie {
 		task = CodexTask(lang, w.Card)
+	}
+	if d.TeamBrief != nil {
+		task += d.TeamBrief(card.ID, short)
 	}
 	return d.task(ctx, res, adapter, short, task)
 }

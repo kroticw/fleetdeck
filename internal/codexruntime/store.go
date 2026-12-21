@@ -200,6 +200,7 @@ func validRecord(r Record, key executor.Key) error {
 		return fmt.Errorf("%w: identity", ErrInvalidRecord)
 	case !filepath.IsAbs(r.CWD):
 		return fmt.Errorf("%w: working directory %q is not absolute", ErrInvalidRecord, r.CWD)
+	case r.Role == executor.Helper && r.Card == "" && r.Board == "":
 	case r.Role == executor.Orchestrator && r.Card == "" && filepath.IsAbs(r.Board):
 	case r.Role == executor.Standalone && r.Card == "" && r.Board == "" && r.ThreadID != "":
 		if _, _, err := executor.ParseKey("codex:" + r.ThreadID); err != nil {

@@ -19,6 +19,7 @@ import (
 	"github.com/kroticw/fleetdeck/internal/daemon"
 	"github.com/kroticw/fleetdeck/internal/domains"
 	"github.com/kroticw/fleetdeck/internal/fleet"
+	"github.com/kroticw/fleetdeck/internal/team"
 	"github.com/kroticw/fleetdeck/internal/transcript"
 	"github.com/kroticw/fleetdeck/internal/usage"
 )
@@ -180,9 +181,10 @@ func (v SessionView) Resumable() bool {
 // becomes code: a Snapshot with DaemonError set can still carry a full Cards
 // list, and one with BoardError set can still carry a full Sessions list.
 type Snapshot struct {
-	Sessions []SessionView `json:"sessions"`
-	Cards    []board.Card  `json:"cards"`
-	Limits   *usage.Limits `json:"limits,omitempty"`
+	Teams    map[string]team.Reply `json:"teams,omitempty"`
+	Sessions []SessionView         `json:"sessions"`
+	Cards    []board.Card          `json:"cards"`
+	Limits   *usage.Limits         `json:"limits,omitempty"`
 	// LimitsSource names which of the two places Limits came from: "local"
 	// (a session's statusline already wrote the rate-limit windows to disk,
 	// see internal/usage/localfile.go) or "network" (usage.Fetcher asked the
