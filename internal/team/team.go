@@ -123,19 +123,24 @@ func (m *Manager) write() error {
 }
 func teamKey(fleet, id string) string { return fleet + "\x00" + id }
 func (m *Manager) IsHelper(key string) bool {
-	if key == "" {
-		return false
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, r := range m.rows {
-		for _, j := range r.Jobs {
-			if j.Session == key {
-				return true
+	_, _, _, ok := m.Assignment(key)
+	return ok
+}
+
+func (m *Manager) Assignment(key string) (string, string, Job, bool) {
+	if key != "" {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		for scope, row := range m.rows {
+			for _, j := range row.Jobs {
+				if j.Session == key {
+					root, id, _ := strings.Cut(scope, "\x00")
+					return root, id, j, true
+				}
 			}
 		}
 	}
-	return false
+	return "", "", Job{}, false
 }
 func (m *Manager) View(fleet, id string) Reply {
 	return m.view(teamKey(fleet, id))
@@ -279,18 +284,25 @@ func (m *Manager) Do(ctx context.Context, fleet string, s Services, q Request) (
 			if j.Session == "" || s.Stop == nil {
 				return Reply{}, executor.ErrUnavailable
 			}
+			var saved Job
 			err = m.update(key, j.ID, func(j *Job) error {
-				if j.State != "running" && j.State != "unknown" {
+				if j.State != "running" && j.State != "unknown" && j.State != "completed" && j.State != "failed" {
 					return executor.ErrConflict
 				}
+				saved = *j
 				j.State = "stopping"
 				return nil
 			})
 			if err != nil {
 				return Reply{}, err
 			}
-			e := s.Stop(ctx, j.Session)
+			e := s.Stop(ctx, saved.Session)
 			err = m.update(key, j.ID, func(j *Job) error {
+				// A completed result outlives a terminal opened to inspect its history.
+				if saved.State == "completed" || saved.State == "failed" {
+					*j = saved
+					return nil
+				}
 				if e != nil {
 					j.State, j.Result = "unknown", e.Error()
 				} else {
@@ -329,12 +341,10 @@ func (m *Manager) Do(ctx context.Context, fleet string, s Services, q Request) (
 					var final, body string
 					if s.Answer != nil {
 						text, readErr := s.Answer(ctx, j.Session)
-						if readErr != nil && !closed {
+						if readErr != nil {
 							return Reply{}, readErr
 						}
-						if readErr == nil {
-							final, body = FinalAnswer(text)
-						}
+						final, body = FinalAnswer(text)
 					}
 					if final == "" && closed {
 						final, body = "stopped", "Participant stopped before reporting a result"

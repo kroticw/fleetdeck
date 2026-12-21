@@ -425,6 +425,17 @@ func (m *Manager) list(ctx context.Context) ([]executor.Session, error) {
 					continue
 				}
 				s = executor.Session{Key: key, Executor: executor.Junie, Lifecycle: "dead", Activity: "error", Reason: err.Error()}
+				if w := m.get(key); w != nil {
+					select {
+					case <-w.started:
+						if w.terminal != nil {
+							s.Lifecycle, s.Activity, s.NeedsHuman = "live", "unknown", executor.Yes
+							s.PID, s.CWD, s.Role = w.terminal.PID(), w.cwd, string(w.role)
+						}
+					default:
+						s.Lifecycle, s.Activity, s.NeedsHuman = "live", "unknown", executor.Yes
+					}
+				}
 			}
 			rows = append(rows, s)
 		}

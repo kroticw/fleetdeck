@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/kroticw/fleetdeck/internal/board"
+	"github.com/kroticw/fleetdeck/internal/fleet"
 	"github.com/kroticw/fleetdeck/internal/state"
 	"github.com/kroticw/fleetdeck/internal/team"
 )
@@ -130,5 +131,56 @@ func TestTeamOperatorAndAgentChannelsAreSeparate(t *testing.T) {
 		if rec.Code != tc.want {
 			t.Fatalf("%+v returned %d", tc, rec.Code)
 		}
+	}
+}
+
+func TestSessionListResumeUsesCurrentHelperPermissions(t *testing.T) {
+	m, err := team.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = m.Initialize("board", "card", []string{"junie"}); err != nil {
+		t.Fatal(err)
+	}
+	starts, stops := 0, 0
+	svc := team.Services{Card: func() (board.Card, error) { return board.Card{ID: "card", Session: "owner", Stage: "active"}, nil },
+		Checkout: func(context.Context, board.Card, string) (string, string, error) { return "tree", "", nil },
+		Start:    func(context.Context, string, string, string) (string, error) { return "child", nil },
+		Stop:     func(context.Context, string) error { stops++; return nil }, Resume: func(context.Context, string) error { starts++; return nil }}
+	call := func(ctx context.Context, q team.Request) (team.Reply, error) { return m.Do(ctx, "board", svc, q) }
+	job, err := call(t.Context(), team.Request{Owner: "owner", Action: "delegate", Provider: "junie", Text: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := func() {
+		t.Helper()
+		if _, err := call(t.Context(), team.Request{Owner: "owner", Action: "stop", ID: job.Jobs[0].ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stop()
+	d := Deps{HelperAssignment: m.Assignment, OperatorPID: 123, TeamPID: func(context.Context, string, string) int { return 123 },
+		Snapshot: func() state.Snapshot {
+			return state.Snapshot{Boards: []state.FleetBoard{{Fleet: fleet.Fleet{Name: "test", BoardPath: "board"}}}}
+		},
+		Fleet:         func(string) (FleetDeps, error) { return FleetDeps{BoardDir: "board", Team: call}, nil },
+		ResumeSession: func(string) error { t.Fatal("bypassed helper permissions"); return nil }}
+	resume := func() int {
+		req := httptest.NewRequest("POST", "/api/sessions/child/resume", strings.NewReader("{}"))
+		req.Header.Set("Content-Type", "application/json")
+		req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, &net.TCPAddr{Port: 1234}))
+		r := httptest.NewRecorder()
+		New(d).ServeHTTP(r, req)
+		return r.Code
+	}
+	if resume() != http.StatusNoContent {
+		t.Fatal("authorized resume failed")
+	}
+	stop()
+	if _, err = call(t.Context(), team.Request{Owner: "owner", Provider: "junie", Action: "deny"}); err != nil {
+		t.Fatal(err)
+	}
+	if resume() != http.StatusConflict || starts != 1 || stops != 2 {
+		t.Fatal(starts, stops)
 	}
 }

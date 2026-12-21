@@ -1218,7 +1218,7 @@ private struct ParticipantRow: View {
                     Button { action("retry") } label: { Label(t["team_retry"], systemImage: "arrow.clockwise") }
                         .buttonStyle(ChipButtonStyle()).disabled(busy)
                 }
-                if job.hasTerminal && ["running", "unknown"].contains(job.state) {
+                if job.hasTerminal && lifecycle == "live" && ["running", "unknown", "completed", "failed"].contains(job.state) {
                     Button(t["team_stop"]) { action("stop") }.buttonStyle(ChipButtonStyle()).disabled(busy)
                 }
                 if !job.worktree.isEmpty {

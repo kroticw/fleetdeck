@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -263,7 +264,36 @@ func (d Deps) handleResume(w http.ResponseWriter, r *http.Request) {
 		unavailable(w, "a daemon")
 		return
 	}
-	err := d.ResumeSession(r.PathValue("id"))
+	key := r.PathValue("id")
+	if d.HelperAssignment != nil {
+		if root, id, job, ok := d.HelperAssignment(key); ok {
+			if d.OperatorPID <= 0 || d.callerPID(r) != d.OperatorPID {
+				fail(w, http.StatusForbidden, "only the owning window can resume a helper")
+				return
+			}
+			if d.Fleet != nil && d.Snapshot != nil {
+				for _, b := range d.Snapshot().Boards {
+					if b.Fleet.BoardPath != root {
+						continue
+					}
+					fd, e := d.Fleet(b.Fleet.Name)
+					if e != nil || fd.BoardDir != root || fd.Team == nil {
+						break
+					}
+					if _, e = fd.Team(context.WithoutCancel(r.Context()), team.Request{Action: "resume", Owner: job.Owner, Card: id, ID: job.ID}); e != nil {
+						fail(w, http.StatusConflict, e.Error())
+						return
+					}
+					d.changed()
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+			}
+			fail(w, http.StatusConflict, "helper board is unavailable")
+			return
+		}
+	}
+	err := d.ResumeSession(key)
 	switch {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)

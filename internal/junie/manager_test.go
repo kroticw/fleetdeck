@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kroticw/fleetdeck/internal/codexruntime"
 	"github.com/kroticw/fleetdeck/internal/executor"
 )
 
@@ -277,5 +278,29 @@ func TestIncompleteSessionDoesNotHideLaterRecords(t *testing.T) {
 	sessions, err := m.list(t.Context())
 	if err != nil || len(sessions) != 2 || sessions[0].Lifecycle != "dead" || sessions[1].NativeID != "second" {
 		t.Fatal(sessions, err)
+	}
+}
+
+func TestLiveHelperSurvivesUnreadableJournal(t *testing.T) {
+	dir := t.TempDir()
+	m := New(t.Context(), dir, "junie")
+	key := executor.Key("junie:01000000-0000-4000-8000-000000000000")
+	if err := m.save(executor.Session{Key: key, Executor: executor.Junie, CWD: dir}); err != nil {
+		t.Fatal(err)
+	}
+	term, err := codexruntime.StartInteractive(t.Context(), []string{"/bin/cat"}, os.Environ(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	w := &worker{started: make(chan struct{}), terminal: term}
+	close(w.started)
+	m.live[key] = w
+	rows, err := m.list(t.Context())
+	if err != nil || len(rows) != 1 || rows[0].Lifecycle != "live" || rows[0].NeedsHuman != executor.Yes || rows[0].Reason == "" || rows[0].PID != term.PID() {
+		t.Fatal(rows, err)
+	}
+	if err = m.stop(t.Context(), key); err != nil {
+		t.Fatal(err)
 	}
 }

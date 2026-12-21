@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kroticw/fleetdeck/internal/board"
+	"github.com/kroticw/fleetdeck/internal/codexruntime"
 	"github.com/kroticw/fleetdeck/internal/executor"
 	"github.com/kroticw/fleetdeck/internal/team"
 )
@@ -67,5 +69,35 @@ func TestTeamAgentRejectsDifferentProcessEvenWithCorrectSessionKey(t *testing.T)
 	q := team.Request{Action: "delegate", Owner: "abcdef"}
 	if !can(t.Context(), os.Getpid(), q) || can(t.Context(), os.Getppid(), q) || can(t.Context(), 0, q) {
 		t.Fatal("caller not bound to process")
+	}
+}
+
+func TestCodexHelperContextRefusedAfterHandoff(t *testing.T) {
+	m, err := team.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := board.Card{Session: "first", ID: "card", Stage: "active", Body: "private"}
+	svc := team.Services{Card: func() (board.Card, error) { return c, nil },
+		Checkout: func(context.Context, board.Card, string) (string, string, error) { return "tree", "", nil },
+		Start:    func(context.Context, string, string, string) (string, error) { return "codex:helper", nil }}
+	call := func(ctx context.Context, q team.Request) (team.Reply, error) { return m.Do(ctx, "board", svc, q) }
+	if err = m.Initialize("board", c.ID, []string{"codex"}); err != nil {
+		t.Fatal(err)
+	}
+	row, err := call(t.Context(), team.Request{Owner: c.Session, Action: "delegate", Provider: "codex", Text: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := row.Jobs[0].ID
+	get := func() (team.Reply, error) {
+		return teamTool(t.Context(), call, c, id, codexruntime.FleetCall{Tool: "team_context", Arguments: []byte("{}")})
+	}
+	if v, e := get(); e != nil || v.Text != c.Body {
+		t.Fatal(v, e)
+	}
+	c.Session = "other"
+	if v, e := get(); e == nil || v.Text != "" {
+		t.Fatal("stale helper received context")
 	}
 }

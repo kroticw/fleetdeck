@@ -446,3 +446,52 @@ func TestStopResumeAndStopAgain(t *testing.T) {
 		t.Fatal(calls)
 	}
 }
+
+func TestStoppedHistoryFailureCanRecover(t *testing.T) {
+	m, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := Job{ID: "j", Provider: "junie", Owner: "a", Session: "s", State: "running"}
+	if err = m.save(teamKey("board", "task"), Reply{Jobs: []Job{j}}); err != nil {
+		t.Fatal(err)
+	}
+	attempts := 0
+	svc := Services{Card: func() (board.Card, error) { return board.Card{ID: "task", Session: "a", Stage: "active"}, nil },
+		Status: func(context.Context, string) (string, error) { return "stopped", nil },
+		Answer: func(context.Context, string) (string, error) {
+			attempts++
+			if attempts == 1 {
+				return "", errors.New("read failed")
+			}
+			return "FLEETDECK_RESULT restored", nil
+		}}
+	q := Request{Owner: "a", ID: "j", Action: "wait"}
+	_, _ = m.Do(t.Context(), "board", svc, q)
+	got, err := m.Do(t.Context(), "board", svc, q)
+	if err != nil || got.Jobs[0].Result != "restored" {
+		t.Fatal(got, err)
+	}
+}
+
+func TestCompletedSessionCanResumeAndStopWithoutLosingAnswer(t *testing.T) {
+	m, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := Job{ID: "j", Provider: "junie", Owner: "a", Session: "s", State: "completed", Result: "answer"}
+	if err = m.save(teamKey("board", "task"), Reply{Allowed: []string{"junie"}, Jobs: []Job{j}}); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	svc := Services{Card: func() (board.Card, error) { return board.Card{ID: "task", Session: "a", Stage: "active"}, nil },
+		Resume: func(context.Context, string) error { calls++; return nil }, Stop: func(context.Context, string) error { calls++; return nil }}
+	for _, op := range []string{"resume", "stop"} {
+		if _, e := m.Do(t.Context(), "board", svc, Request{Owner: "a", ID: "j", Action: op}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if calls != 2 || m.View("board", "task").Jobs[0].Result != "answer" {
+		t.Fatal(calls)
+	}
+}

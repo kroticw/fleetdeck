@@ -69,16 +69,17 @@ var ErrSessionNotResumable = errors.New("session cannot be resumed")
 // than panicking. The routes are registered either way, so the answer is an
 // explicit "this panel does not do that" instead of an indistinguishable 404.
 type Deps struct {
-	TeamPID      func(context.Context, string, string) int
-	OperatorPID  int
-	TeamAgent    func(context.Context, int, team.Request) bool
-	TeamView     func(boardDir, id string) team.Reply
-	BeginEdit    func(context.Context, string) (context.Context, func(), error)
-	Team         TeamFunc
-	Transfer     TransferFunc
-	Previous     func(string) []string
-	External     func(ctx context.Context, ref, cursor string) (any, error)
-	CodexLibrary func(ctx context.Context, ref, cursor string) (any, error)
+	HelperAssignment func(string) (string, string, team.Job, bool)
+	TeamPID          func(context.Context, string, string) int
+	OperatorPID      int
+	TeamAgent        func(context.Context, int, team.Request) bool
+	TeamView         func(boardDir, id string) team.Reply
+	BeginEdit        func(context.Context, string) (context.Context, func(), error)
+	Team             TeamFunc
+	Transfer         TransferFunc
+	Previous         func(string) []string
+	External         func(ctx context.Context, ref, cursor string) (any, error)
+	CodexLibrary     func(ctx context.Context, ref, cursor string) (any, error)
 	// Snapshot returns the panel's current view of the fleet. It is called on
 	// every /api/snapshot request and once per push on the WebSocket, so it must
 	// be cheap: the caller is expected to hand over a cached snapshot refreshed

@@ -34,13 +34,17 @@ func serveTeamCalls(ctx context.Context, o runOpts, d server.Deps) {
 	}
 	for _, b := range snap.Boards {
 		for _, card := range b.Cards {
-			if card.Session == "" || card.ParseError != "" || card.Stage == "done" {
+			if card.ParseError != "" {
 				continue
 			}
 			if live[card.Session] {
 				claimTeamCall(ctx, o, d, b.Fleet.Name, b.Fleet.BoardPath, card, card.Session, "")
 			}
 			for _, j := range o.teams.View(b.Fleet.BoardPath, card.ID).Jobs {
+				if live[j.Session] {
+					// Even stale helpers must receive an explicit refusal from team_context.
+					claimTeamCall(ctx, o, d, b.Fleet.Name, b.Fleet.BoardPath, card, j.Session, j.ID)
+				}
 				if j.State != "running" {
 					continue
 				}
@@ -52,9 +56,6 @@ func serveTeamCalls(ctx context.Context, o runOpts, d server.Deps) {
 						_, _ = fd.Team(check, team.Request{Action: "wait", Owner: card.Session, Card: card.ID, ID: j.ID})
 						cancel()
 					}
-				}
-				if j.Owner == card.Session && live[j.Session] {
-					claimTeamCall(ctx, o, d, b.Fleet.Name, b.Fleet.BoardPath, card, j.Session, j.ID)
 				}
 			}
 		}
