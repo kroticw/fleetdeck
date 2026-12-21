@@ -14,8 +14,9 @@ import (
 type Claude struct {
 	// Start starts a background session in cwd under name, with no prompt,
 	// and returns its short id.
-	Start func(ctx context.Context, cwd, name string) (string, error)
-	List  func(ctx context.Context) ([]daemon.Session, error)
+	Start       func(ctx context.Context, cwd, name string) (string, error)
+	StartHelper func(ctx context.Context, cwd, name string) (string, error)
+	List        func(ctx context.Context) ([]daemon.Session, error)
 	// Send delivers one message as a turn of its own; SendFirst is the send
 	// for the first message into a session just started, on a fleet whose
 	// Send acknowledges before the session can read it.
@@ -42,7 +43,14 @@ func ClaudeAdapter(c Claude) executor.Adapter {
 	a := executor.Adapter{ID: executor.Claude}
 	if c.Start != nil && c.List != nil {
 		a.Start = func(ctx context.Context, req executor.StartRequest) (executor.Session, error) {
-			short, err := c.Start(ctx, req.CWD, req.Name)
+			start := c.Start
+			if req.Role == executor.Helper {
+				if c.StartHelper == nil {
+					return executor.Session{}, executor.ErrUnavailable
+				}
+				start = c.StartHelper
+			}
+			short, err := start(ctx, req.CWD, req.Name)
 			if err != nil {
 				return executor.Session{}, err
 			}

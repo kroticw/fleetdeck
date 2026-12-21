@@ -72,6 +72,8 @@ type Capabilities struct {
 
 // Session is an executor observation. NativeID is never used to route a request.
 type Session struct {
+	Effort       string              `json:"effort,omitempty"`
+	ModelID      string              `json:"modelId,omitempty"`
 	Key          Key                 `json:"key"`
 	Executor     ID                  `json:"executor"`
 	NativeID     string              `json:"nativeId"`

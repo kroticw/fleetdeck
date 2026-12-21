@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kroticw/fleetdeck/internal/executor"
@@ -50,5 +51,44 @@ func TestStoppedSessionAfterReopen(t *testing.T) {
 	said, err := a.LastWords(t.Context(), k)
 	if err != nil || said.Words != "29" {
 		t.Fatalf("%+v %v", said, err)
+	}
+}
+
+func TestJunieModelAndEffortFollowRole(t *testing.T) {
+	dir := t.TempDir()
+	cli := filepath.Join(dir, "junie")
+	if err := os.WriteFile(cli, []byte(`#!/bin/sh
+echo '{"models":[{"id":"junie-lite","displayName":"Junie Lite","efforts":["high"]},{"id":"premium","displayName":"Other","efforts":["low"]}]}'
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	m := New(t.Context(), dir, cli)
+	m.Options = func(role executor.Role) Options {
+		if role == executor.Helper {
+			return Options{Effort: "high"}
+		}
+		return Options{Model: "premium", Effort: "low"}
+	}
+	for _, role := range []executor.Role{executor.Worker, executor.Helper} {
+		s, err := m.Adapter().Start(t.Context(), executor.StartRequest{Role: role, CWD: dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		args := strings.Join(m.get(s.Key).args, " ")
+		want := "--model premium --effort low"
+		if role == executor.Helper {
+			want = "--model junie-lite --effort high"
+		}
+		if !strings.Contains(args, want) {
+			t.Errorf("%s: %s", role, args)
+		}
+		stored, _, err := m.read(s.Key)
+		if err != nil || stored.Model.Value != s.Model.Value || stored.Effort != s.Effort {
+			t.Fatal("lost selection", err)
+		}
+	}
+	m.Options = func(executor.Role) Options { return Options{Model: "junie-lite", Effort: "low"} }
+	if _, err := m.Adapter().Start(t.Context(), executor.StartRequest{Role: executor.Helper, CWD: dir}); err == nil {
+		t.Fatal("unsupported effort")
 	}
 }

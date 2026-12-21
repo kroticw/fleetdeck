@@ -7,6 +7,9 @@ public struct CardTeam: Decodable, Sendable, Equatable {
 
 public struct Participant: Decodable, Sendable, Equatable, Identifiable {
     public var id, owner, provider, task, state, session, worktree, base, result: String
+    public var retriedBy: String?
+    public var hasTerminal: Bool { !session.isEmpty }
+    public var canRetry: Bool { !hasTerminal && state == "failed" && (retriedBy ?? "").isEmpty }
 }
 
 /// The panel's snapshot (internal/state.Snapshot, pushed on /ws) as the client
@@ -24,7 +27,13 @@ public struct Snapshot: Decodable, Sendable, Equatable {
     public var boardCommits: CommitState?
     public var canStartWork: Bool
     public var teams: [String: CardTeam]
+    public var teamEnabled: Bool
+    public var junieModel, junieHelperModel: String
     public var junieEnabled: Bool
+    public func junieLabel(helper: Bool) -> String {
+        let id = helper ? junieHelperModel : junieModel
+        return id.isEmpty || id == "junie-lite" ? "Junie Lite" : "Junie · " + id
+    }
     public var codexEnabled: Bool
     public var defaultExecutor: String?
     /// Moves when a document under the documentation roots appears, goes or changes.
@@ -64,7 +73,7 @@ public struct Snapshot: Decodable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case sessions, cards, starting, domains, orchestratorSession, fleet, fleets
-        case orphanCards, stoppedCards, boardError, boardCommits, canStartWork, teams, junieEnabled, codexEnabled, defaultExecutor
+        case orphanCards, stoppedCards, boardError, boardCommits, canStartWork, teams, teamEnabled, junieModel, junieHelperModel, junieEnabled, codexEnabled, defaultExecutor
         case docsRevision, limits, limitsSource, limitsLabels, codexLimits, providers, usageError, usageErrorKind, build, at
         case daemonError, jobsError, language, theme, glass
         case terminalFontSize, accent, terminalBackground
@@ -82,6 +91,9 @@ public struct Snapshot: Decodable, Sendable, Equatable {
         boardCommits = try c.decodeIfPresent(CommitState.self, forKey: .boardCommits)
         canStartWork = try c.decodeIfPresent(Bool.self, forKey: .canStartWork) ?? false
         teams = try c.decodeIfPresent([String: CardTeam].self, forKey: .teams) ?? [:]
+        teamEnabled = try c.decodeIfPresent(Bool.self, forKey: .teamEnabled) ?? false
+        junieModel = try c.decodeIfPresent(String.self, forKey: .junieModel) ?? ""
+        junieHelperModel = try c.decodeIfPresent(String.self, forKey: .junieHelperModel) ?? ""
         junieEnabled = try c.decodeIfPresent(Bool.self, forKey: .junieEnabled) ?? false
         codexEnabled = try c.decodeIfPresent(Bool.self, forKey: .codexEnabled) ?? false
         defaultExecutor = try c.decodeIfPresent(String.self, forKey: .defaultExecutor)

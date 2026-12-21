@@ -52,6 +52,9 @@ func runtimeCommand(args []string) error {
 	if err != nil {
 		return err
 	}
+	if record.Role == executor.Helper {
+		cfg.Codex = cfg.CodexHelper()
+	}
 	cfg.Codex = resumeLaunch(record, cfg.Codex)
 	userenv.Start()
 	spec, err := codexService(cfg.Codex, *stateDir, executor.Key(*key), userenv.Environ())

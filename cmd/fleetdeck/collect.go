@@ -197,6 +197,7 @@ func (c *Collector) Config() config.Config {
 	defer c.cfgMu.RUnlock()
 	cfg := c.cfg
 	cfg.SessionLabels = maps.Clone(cfg.SessionLabels)
+	cfg.Helpers.Allowed = slices.Clone(cfg.Helpers.Allowed)
 	// The same holds for the fleets list, which SetFleetOrchestrator edits
 	// in place.
 	cfg.Fleets = slices.Clone(cfg.Fleets)
@@ -656,7 +657,9 @@ func (c *Collector) Collect(ctx context.Context) state.Snapshot {
 		snap.Domains = c.domains.List()
 	}
 	if c.junie != nil {
-		snap.JunieEnabled = true
+		snap.TeamEnabled = true
+		snap.JunieEnabled = cfg.Junie.Active()
+		snap.JunieModel, snap.JunieHelperModel = cfg.Junie.Model, cfg.Helpers.Junie.Model
 		sessions, err := c.junie.Adapter().List(ctx)
 		if err != nil {
 			snap.BoardError = err.Error()

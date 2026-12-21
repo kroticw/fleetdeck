@@ -33,8 +33,17 @@ private func page(_ values: [String: Any] = [:]) throws -> SettingsPage {
 
 
 @Suite struct SettingsPageTests {
+    @Test func independentWorkerAndHelperSettings() throws {
+        let p = try page(["executors.junie.enabled": true, "helpers.codex.model": "gpt-6-luna", "helpers.junie.model": "junie-lite"])
+        #expect(p.defaultExecutors().map(\.value) == ["claude", "codex", "junie"])
+        #expect(p.helperEfforts("codex", english).map(\.value) == ["", "low", "medium"])
+        #expect(p.helperEfforts("claude", english).first?.value == "")
+        #expect(p.junieModel(helper: true) == "junie-lite")
+        #expect(p.list("helpers.allowed").isEmpty)
+    }
+
     @Test func everyKeyTheServerWritesIsKnownWithItsKind() {
-        #expect(settingKinds.count == 33 && settingKinds["executors.codex.board_write"] == .bool)
+        #expect(settingKinds.count == 47 && settingKinds["helpers.allowed"] == .list && settingKinds["executors.junie.enabled"] == .bool && settingKinds["executors.codex.board_write"] == .bool)
         #expect(settingKinds["server.port"] == .int && settingKinds["agent.command"] == .list && settingKinds["usage.enabled"] == .bool)
     }
 

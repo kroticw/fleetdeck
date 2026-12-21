@@ -15,6 +15,7 @@ import (
 	"github.com/kroticw/fleetdeck/internal/fleet"
 	"github.com/kroticw/fleetdeck/internal/orchestrator"
 	"github.com/kroticw/fleetdeck/internal/server"
+	"github.com/kroticw/fleetdeck/internal/team"
 	"github.com/kroticw/fleetdeck/internal/workspace"
 )
 
@@ -360,5 +361,40 @@ func TestSharedDevCannotResumeASessionRetiredByTheMainPanel(t *testing.T) {
 		if err := d.ResumeSession("b0000001"); !errors.Is(err, executor.ErrConflict) {
 			t.Errorf("%s: resume returned %v", state, err)
 		}
+	}
+}
+
+func TestNewCardHelperDefaultsDoNotRewriteExistingCards(t *testing.T) {
+	path, cfg, c, _ := twoFleetPanel(t, "")
+	tm, err := team.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolve := newFleets(runOpts{configPath: path, teams: tm}, deadDaemon(t), c)
+	fd, err := resolve("B")
+	if err != nil {
+		t.Fatal(err)
+	}
+	makeCard := func(name string) string {
+		t.Helper()
+		p, e := fd.CreateCard(board.NewCard{Title: name, Zone: "planned"})
+		if e != nil {
+			t.Fatal(e)
+		}
+		row, e := board.ParseCard(p)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return row.ID
+	}
+	old := makeCard("Before")
+	cfg.Helpers.Allowed = []string{"junie"}
+	c.ApplySettings(cfg)
+	fresh := makeCard("During")
+	cfg.Helpers.Allowed = nil
+	c.ApplySettings(cfg)
+	last := makeCard("After")
+	if len(tm.View(fd.BoardDir, old).Allowed) != 0 || len(tm.View(fd.BoardDir, last).Allowed) != 0 || strings.Join(tm.View(fd.BoardDir, fresh).Allowed, ",") != "junie" {
+		t.Fatal("defaults changed an existing card")
 	}
 }

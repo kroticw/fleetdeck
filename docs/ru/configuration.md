@@ -29,7 +29,21 @@ fleetdeck настраивается одним YAML-файлом. Эта стр
 | `workers.permission_mode` | строка | не задано (`auto`) | не один из режимов CLI: `workers.permission_mode "%s" is not one of acceptEdits, auto, bypassPermissions, manual, dontAsk, plan` |
 | `workers.sandbox` | булево | `false` (исполнитель работает **без** песочницы) | не проверяется (должно быть булевым) |
 | `workers.effort` | строка | не задано (умолчание CLI) | не один из уровней CLI: `workers.effort "%s" is not one of low, medium, high, xhigh, max` |
-| `default_executor` | строка | `claude` | `claude` или `codex`; Codex должен быть включён; влияет только на новые карточки |
+| `default_executor` | строка | `claude` | Для новых карточек доступны claude, codex и junie. Выключенного исполнителя выбрать нельзя. |
+| `executors.junie.enabled` | логическое | `true` | Разрешает запуск и возобновление сессий Junie. |
+| `executors.junie.model` | строка | `junie-lite` | При запуске модель должна быть в каталоге Junie. Автоматической замены нет. |
+| `executors.junie.effort` | строка | `Auto` | Неподдерживаемое значение блокирует запуск. |
+| `helpers.allowed` | список | `[]` | Начальные разрешения новых карточек. Неизвестные имена и повторы запрещены. |
+| `helpers.claude.model` | строка | `workers.model` | Отдельная модель помощников Claude Code. |
+| `helpers.claude.effort` | строка | `workers.effort` | Недопустимые уровни отклоняются. |
+| `helpers.claude.permission_mode` | строка | `auto` | Допустимы те же значения, что у workers.permission_mode. |
+| `helpers.claude.sandbox` | логическое | `true` | Отдельная песочница для команд помощника Claude Code. |
+| `helpers.codex.model` | строка | `executors.codex.model` | Отдельная модель помощников Codex. |
+| `helpers.codex.effort` | строка | `executors.codex.effort` | Неподдерживаемый уровень может помешать запуску. |
+| `helpers.codex.sandbox` | строка | `workspace-write` | Задаёт права записи помощника. Неизвестные режимы отклоняются. |
+| `helpers.codex.approval_policy` | строка | `on-request` | Допустимы только on-request и never. |
+| `helpers.junie.model` | строка | `junie-lite` | Не зависит от ведущего. Отсутствие модели блокирует запуск. |
+| `helpers.junie.effort` | строка | `Auto` | Неподдерживаемый уровень блокирует запуск помощника. |
 | `executors.codex.enabled` | логическое | `false` | включает запуск Codex |
 | `executors.codex.command` | список строк | не задано (найденный исполняемый файл Codex) | первый элемент — абсолютный путь; пустые аргументы отклоняются; shell не используется |
 | `executors.codex.home` | абсолютный путь | существующий `CODEX_HOME` либо умолчание Codex | относительный путь отклоняется; новый каталог авторизации не создаётся |

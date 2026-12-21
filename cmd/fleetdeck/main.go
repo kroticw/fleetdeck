@@ -682,6 +682,14 @@ func serve(parent context.Context, o runOpts) error {
 	collector.codexState = o.runtimeDir()
 	if o.standSocket == "" && !o.shareSessions {
 		o.junie = junie.New(ctx, filepath.Join(filepath.Dir(codexStateDir(o.configPath)), "junie"), junie.Executable())
+		o.junie.Options = func(role executor.Role) junie.Options {
+			current := collector.Config()
+			choice := junie.Options{Disabled: !current.Junie.Active(), Model: current.Junie.Model, Effort: current.Junie.Effort}
+			if role == executor.Helper {
+				choice.Model, choice.Effort = current.Helpers.Junie.Model, current.Helpers.Junie.Effort
+			}
+			return choice
+		}
 		collector.junie = o.junie
 		o.teamPort = ln.Addr().(*net.TCPAddr).Port
 		o.teamExe, err = os.Executable()

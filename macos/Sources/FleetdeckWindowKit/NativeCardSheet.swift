@@ -327,6 +327,22 @@ final class CardSheetModel {
     private(set) var updatingTeam = false
     private(set) var teamError = ""
 
+    func resumeParticipant(_ key: String) {
+        guard !updatingTeam, let client else { return }
+        let path = current
+        updatingTeam = true
+        teamError = ""
+        tasks.run { [weak self] in
+            defer { self?.updatingTeam = false }
+            do throws(Refusal) {
+                try await client.resume(short: key)
+                if !Task.isCancelled, self?.current == path { self?.openSession(key) }
+            } catch {
+                if self?.current == path { self?.teamError = error.text }
+            }
+        }
+    }
+
     func changeTeam(_ action: String, provider: String = "", job: String = "") {
         guard let client, let card, let id = card.id, !updatingTeam else { return }
         let request = ["action": action, "provider": provider, "id": job, "card": id, "owner": card.session ?? ""]
@@ -914,7 +930,7 @@ private struct CardPane: View {
                         fields(t).padding(.top, Design.gap).padding(.bottom, 14)
                     }
                     MetaRow(model: model, card: card).padding(.bottom, 14)
-                    if model.snapshot?.junieEnabled == true, card.parseError == nil, card.id != nil {
+                    if model.snapshot?.teamEnabled == true, card.parseError == nil, card.id != nil {
                         TeamSection(model: model, card: card).padding(.bottom, 14)
                     }
                     DocumentsList(model: model, card: card)
@@ -1023,7 +1039,7 @@ private struct CardPane: View {
         let shown = model.shown(field)
         func title(_ value: String) -> String {
             guard id == .executor else { return value }
-            return value == "junie" ? "Junie Lite" : (value == "codex" ? "Codex" : "Claude Code")
+            return value == "junie" ? (model.snapshot?.junieLabel(helper: false) ?? "Junie") : (value == "codex" ? "Codex" : "Claude Code")
         }
         return Menu {
             ForEach(CardSheet.choices(values, current: shown), id: \.value) { choice in
@@ -1076,6 +1092,40 @@ private struct CardPane: View {
     }
 }
 
+struct HelperChoices: View {
+    let selected: [String]
+    let codex: Bool
+    let junie: Bool
+    let junieLabel: String
+    let pick: (String) -> Void
+    @Environment(\.accent) private var accent
+
+    var body: some View {
+        Flow(spacing: 6) {
+            ForEach(["claude", "codex", "junie"], id: \.self) { id in
+                let on = selected.contains(id)
+                let enabled = id == "claude" || (id == "codex" ? codex : junie)
+                Button { pick(id) } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(on ? accent.color : Design.textFaint)
+                        Text(id == "claude" ? "Claude Code" : (id == "codex" ? "Codex" : junieLabel))
+                            .font(Design.ui(Design.fsSm, .medium))
+                            .foregroundStyle(on ? accent.strong : Design.textMuted)
+                    }
+                    .fixedSize()
+                    .padding(.horizontal, 11).frame(height: 28)
+                    .background(Capsule().fill(on ? accent.soft : Design.neutralSoft))
+                    .overlay(Capsule().strokeBorder(on ? accent.color.opacity(0.32) : Design.border, lineWidth: 1))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain).disabled(!enabled && !on).opacity(enabled ? 1 : 0.55)
+                .accessibilityAddTraits(on ? [.isSelected, .isToggle] : .isToggle)
+            }
+        }
+    }
+}
+
 private struct TeamSection: View {
     let model: CardSheetModel
     let card: Card
@@ -1086,64 +1136,105 @@ private struct TeamSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(t["team_title"]).font(Design.ui(13, .semibold))
-                Spacer()
-                if card.stage != "done" {
-                    Menu {
-                        ForEach(["claude", "codex", "junie"], id: \.self) { provider in
-                            let enabled = allowed.contains(provider)
-                            Button {
-                                model.changeTeam(enabled ? "deny" : "allow", provider: provider)
-                            } label: {
-                                Label(t["executor_\(provider)"], systemImage: enabled ? "checkmark.circle.fill" : "circle")
-                            }
-                            .disabled(!enabled && provider == "codex" && model.snapshot?.codexEnabled != true)
-                        }
-                    } label: {
-                        Label(t["team_permissions"], systemImage: "person.badge.plus")
-                    }
-                    .fixedSize().disabled(model.updatingTeam)
+            if card.stage != "done", let snap = model.snapshot {
+                Text(t["team_title"].uppercased())
+                    .font(Design.ui(Design.fs2xs, .semibold)).tracking(0.8).foregroundStyle(Design.textFaint)
+                HelperChoices(selected: allowed, codex: snap.codexEnabled, junie: snap.junieEnabled,
+                              junieLabel: snap.junieLabel(helper: true)) { id in
+                    model.changeTeam(allowed.contains(id) ? "deny" : "allow", provider: id)
                 }
-            }
-            if card.stage != "done" {
-                Text(allowed.isEmpty ? t["team_off"] : allowed.map { t["executor_\($0)"] }.joined(separator: " · "))
-                    .font(Design.ui(Design.fsSm)).foregroundStyle(Design.textMuted)
+                .disabled(model.updatingTeam)
             }
             if !model.teamError.isEmpty {
-                Text(model.teamError).foregroundStyle(Design.danger).textSelection(.enabled)
+                Text(model.teamError).font(Design.ui(Design.fsSm)).foregroundStyle(Design.danger).textSelection(.enabled)
             }
             ForEach(jobs) { job in
-                participant(job)
+                let session = model.snapshot?.sessions.first { $0.short == job.session }
+                ParticipantRow(job: job, label: job.provider == "junie" ? "Junie" : t["executor_\(job.provider)"],
+                               waiting: LiveState.of(job.session, in: model.snapshot) == .waiting,
+                               retry: card.stage == "active" && card.session == job.owner && allowed.contains(job.provider),
+                               busy: model.updatingTeam, t: t, lifecycle: session?.lifecycle,
+                               open: {
+                                   if session?.isResumable == true { model.resumeParticipant(job.session) }
+                                   else { model.openSession(job.session) }
+                               }, reveal: { model.reveal(job.worktree) },
+                               action: { model.changeTeam($0, job: job.id) })
             }
         }
     }
+}
 
-    private func participant(_ job: Participant) -> some View {
-        let live = LiveState.of(job.session, in: model.snapshot)
-        let status = job.state == "running" && live == .waiting ? "waiting" : job.state
-        return VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                Button { model.openSession(job.session) } label: {
-                    Label(t["executor_\(job.provider)"], systemImage: "terminal")
+private struct ParticipantRow: View {
+    let job: Participant
+    let label: String
+    let waiting, retry, busy: Bool
+    let t: Strings
+    var lifecycle: String? = nil
+    let open, reveal: () -> Void
+    let action: (String) -> Void
+    @State private var expanded = false
+    @Environment(\.accent) private var accent
+
+    private var failureMessage: String {
+        guard failed, !expanded else { return job.result }
+        if job.result == "a Git checkout is required for helpers" { return t["team_no_git"] }
+        if job.result.contains("junie-lite missing") { return t["set_junie_lite_missing"] }
+        if job.result.contains("junie not found") { return t["team_junie_missing"] }
+        if job.result.contains("executor unavailable") { return t["team_executor_unavailable"] }
+        if job.result.contains("git rev-parse") { return t["team_git_unavailable"] }
+        if job.result.contains("Participant stopped") { return t["team_incomplete"] }
+        if job.result.contains("Participant reported") { return t["team_runtime_error"] }
+        return job.result
+    }
+    private var failed: Bool { job.state == "failed" || job.state == "unknown" }
+    private var status: String { job.state == "running" && waiting ? "waiting" : job.state }
+    private var color: Color {
+        if failed { return Design.danger }
+        if status == "completed" { return Design.ok }
+        if status == "waiting" { return Design.attn }
+        return status == "running" ? accent.strong : Design.textMuted
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Flow(spacing: 8) {
+                Text(label).font(Design.ui(Design.fsSm, .semibold))
+                Badge(text: failed && !job.hasTerminal ? t["team_before_start"] : t["team_\(status)"],
+                      fill: color.opacity(0.11), foreground: color, dot: true)
+                if job.hasTerminal && lifecycle != "dead" {
+                    let stopped = lifecycle == "stopped"
+                    Button(action: open) {
+                        Label(t[stopped ? "dock_resume" : "team_terminal"], systemImage: stopped ? "play.fill" : "terminal")
+                    }.buttonStyle(ChipButtonStyle()).disabled(stopped && busy)
                 }
-                .disabled(job.session.isEmpty)
-                Badge(text: t["team_\(status)"], dot: status == "running" || status == "waiting")
-                Spacer()
+                if job.canRetry && retry {
+                    Button { action("retry") } label: { Label(t["team_retry"], systemImage: "arrow.clockwise") }
+                        .buttonStyle(ChipButtonStyle()).disabled(busy)
+                }
+                if job.hasTerminal && ["running", "unknown"].contains(job.state) {
+                    Button(t["team_stop"]) { action("stop") }.buttonStyle(ChipButtonStyle()).disabled(busy)
+                }
                 if !job.worktree.isEmpty {
-                    Button { model.reveal(job.worktree) } label: { Image(systemName: "folder") }
-                        .help(job.worktree)
+                    Button(action: reveal) { Image(systemName: "folder") }.buttonStyle(ChipButtonStyle()).help(job.worktree)
                 }
-                if !job.session.isEmpty && ["running", "unknown"].contains(job.state) {
-                    Button(t["team_stop"]) { model.changeTeam("stop", job: job.id) }.disabled(model.updatingTeam)
-                }
+                Button { expanded.toggle() } label: {
+                    Label(t["team_details"], systemImage: expanded ? "chevron.up" : "chevron.down")
+                }.buttonStyle(ChipButtonStyle())
             }
-            Text(job.task).font(Design.ui(Design.fsSm)).textSelection(.enabled)
+            Text(job.task).font(Design.ui(Design.fsSm)).foregroundStyle(Design.textMuted)
+                .lineLimit(expanded ? nil : 1).textSelection(.enabled)
             if !job.result.isEmpty {
-                Text(job.result).font(Design.ui(Design.fsSm)).foregroundStyle(Design.textMuted).textSelection(.enabled)
+                let reason = failureMessage
+                Text(reason).font(Design.ui(Design.fsSm)).foregroundStyle(failed ? Design.danger : Design.text)
+                    .lineLimit(expanded ? nil : 2).textSelection(.enabled)
+            }
+            if expanded && !job.worktree.isEmpty {
+                Text(job.worktree).font(Design.mono(Design.fsXs)).foregroundStyle(Design.textFaint).textSelection(.enabled)
             }
         }
-        .padding(10).background(Design.field, in: RoundedRectangle(cornerRadius: Design.radiusLg))
+        .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+        .background(Design.field, in: RoundedRectangle(cornerRadius: Design.radius))
+        .overlay(RoundedRectangle(cornerRadius: Design.radius).strokeBorder(Design.border, lineWidth: 1))
     }
 }
 
@@ -1184,7 +1275,7 @@ private struct MetaRow: View {
                 }
             }
             if card.workerExecutor == "junie", !session.isEmpty, !standing.orphan, !standing.stopped,
-               card.stage != "done", model.snapshot?.junieEnabled == true {
+               card.stage != "done", model.snapshot?.teamEnabled == true {
                 Button(t["team_stop"]) { model.changeTeam("stopWorker") }
                     .buttonStyle(ChipButtonStyle()).disabled(model.updatingTeam)
             }

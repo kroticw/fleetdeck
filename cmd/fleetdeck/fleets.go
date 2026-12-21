@@ -161,7 +161,18 @@ func newFleets(o runOpts, dc *daemon.Client, collector *Collector) func(name str
 				if card.Executor == "" {
 					card.Executor = string(collector.Config().DefaultExecutor)
 				}
-				return createCard(boardDir, card, time.Now())
+				defaults := collector.Config().Helpers.Allowed
+				path, err := createCard(boardDir, card, time.Now())
+				if o.teams != nil && len(defaults) > 0 && path != "" {
+					created, e := board.ParseCard(path)
+					if e == nil {
+						e = o.teams.Initialize(boardDir, created.ID, defaults)
+					}
+					if e != nil {
+						return path, fmt.Errorf("%w: helper permissions: %w", server.ErrCardWrittenNotCommitted, e)
+					}
+				}
+				return path, err
 			}
 			// Left nil where the panel starts no sessions (a stand given no
 			// claude): the snapshot then tells the page not to offer a start.

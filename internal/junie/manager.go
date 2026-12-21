@@ -1,9 +1,10 @@
-// Package junie runs interactive Lite workers. The CLI owns conversations.
+// Package junie runs interactive workers with explicit model selection. The CLI owns conversations.
 // A private hook journal binds each Fleetdeck key to its native session.
 package junie
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,7 +23,17 @@ import (
 	"github.com/kroticw/fleetdeck/internal/userenv"
 )
 
+type Options struct {
+	Model, Effort string
+	Disabled      bool
+}
+type Model struct {
+	ID          string   `json:"id"`
+	DisplayName string   `json:"displayName"`
+	Efforts     []string `json:"efforts"`
+}
 type Manager struct {
+	Options  func(executor.Role) Options
 	ctx      context.Context
 	dir, cli string
 	mu       sync.Mutex
@@ -34,6 +46,7 @@ type worker struct {
 	started  chan struct{}
 	offset   int64
 	sending  bool
+	model    string
 }
 
 func New(ctx context.Context, dir, cli string) *Manager {
@@ -55,28 +68,54 @@ func (m *Manager) save(s executor.Session) error {
 	return os.WriteFile(m.path(s.Key, "json"), b, 0600)
 }
 
-func (m *Manager) check(ctx context.Context, cwd string) error {
-	if m.cli == "" {
-		return fmt.Errorf("%w: Junie Lite requires junie in PATH", executor.ErrUnavailable)
+func Models(ctx context.Context, cli, cwd string) ([]Model, error) {
+	if cli == "" {
+		return nil, fmt.Errorf("%w: junie not found in PATH", executor.ErrUnavailable)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, m.cli, "list-models")
+	cmd := exec.CommandContext(ctx, cli, "list-models")
 	cmd.Env = userenv.Environ()
 	cmd.Dir = cwd
 	data, err := cmd.Output()
 	if err != nil {
-		return fmt.Errorf("%w: Junie Lite: junie list-models: %v", executor.ErrUnavailable, err)
+		return nil, fmt.Errorf("%w: junie list-models: %v", executor.ErrUnavailable, err)
 	}
-	var catalog struct{ Models []struct{ ID string } }
-	if err = json.Unmarshal(data, &catalog); err == nil {
-		for _, v := range catalog.Models {
-			if v.ID == "junie-lite" {
-				return nil
-			}
+	var catalog struct{ Models []Model }
+	if err = json.Unmarshal(data, &catalog); err != nil {
+		return nil, fmt.Errorf("%w: invalid Junie model list", executor.ErrUnavailable)
+	}
+	return catalog.Models, nil
+}
+
+func (m *Manager) selectModel(ctx context.Context, s *executor.Session) error {
+	opts := Options{}
+	if m.Options != nil {
+		opts = m.Options(executor.Role(s.Role))
+	}
+	if opts.Disabled {
+		return fmt.Errorf("%w: Junie is disabled", executor.ErrUnavailable)
+	}
+	if s.NativeID == "" {
+		s.ModelID, s.Effort = opts.Model, opts.Effort
+	}
+	// Records from before model selection was introduced always used Lite.
+	s.ModelID = cmp.Or(s.ModelID, "junie-lite")
+	models, err := Models(ctx, m.cli, s.CWD)
+	if err != nil {
+		return err
+	}
+	for _, model := range models {
+		if model.ID != s.ModelID {
+			continue
 		}
+		if s.Effort != "" && !slices.Contains(model.Efforts, s.Effort) {
+			return fmt.Errorf("%w: %s does not support effort %s", executor.ErrUnavailable, s.ModelID, s.Effort)
+		}
+		s.Model = &executor.Metric[string]{Value: cmp.Or(model.DisplayName, model.ID), Source: "launch"}
+		return nil
 	}
-	return fmt.Errorf("%w: junie-lite missing from junie list-models; check JetBrains account access", executor.ErrUnavailable)
+	return fmt.Errorf("%w: %s missing from junie list-models; check JetBrains account access", executor.ErrUnavailable, s.ModelID)
 }
 
 func (m *Manager) Adapter() executor.Adapter {
@@ -106,7 +145,7 @@ func (m *Manager) resume(ctx context.Context, k executor.Key) (executor.Session,
 }
 
 func (m *Manager) launch(ctx context.Context, s executor.Session) (executor.Session, error) {
-	if err := m.check(ctx, s.CWD); err != nil {
+	if err := m.selectModel(ctx, &s); err != nil {
 		return executor.Session{}, err
 	}
 	m.mu.Lock()
@@ -135,7 +174,7 @@ func (m *Manager) launch(ctx context.Context, s executor.Session) (executor.Sess
 	for _, name := range []string{"SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "PermissionRequest"} {
 		hooks[name] = []any{map[string]any{"hooks": []any{map[string]string{"type": "command", "command": command}}}}
 	}
-	hooks["ModelResolve"] = []any{map[string]any{"hooks": []any{map[string]string{"type": "model", "model": "junie-lite"}}}}
+	hooks["ModelResolve"] = []any{map[string]any{"hooks": []any{map[string]string{"type": "model", "model": s.ModelID}}}}
 	settings, err := json.Marshal(map[string]any{"hooks": hooks})
 	if err != nil {
 		return executor.Session{}, err
@@ -144,13 +183,17 @@ func (m *Manager) launch(ctx context.Context, s executor.Session) (executor.Sess
 	if err = os.WriteFile(config, settings, 0600); err != nil {
 		return executor.Session{}, err
 	}
-	args := []string{m.cli, "--skip-update-check", "--model", "junie-lite", "--config-location", config}
+	args := []string{m.cli, "--skip-update-check", "--model", s.ModelID}
+	if s.Effort != "" {
+		args = append(args, "--effort", s.Effort)
+	}
+	args = append(args, "--config-location", config)
 	if s.NativeID != "" {
 		args = append(args, "--resume", "--session-id", s.NativeID)
 	}
 	// Reserve an empty Fleetdeck session first. Only after binding the card
 	// does Send start Junie's UI with --prompt, which waits for onboarding.
-	w := &worker{args: args, cwd: s.CWD, offset: info.Size(), started: make(chan struct{})}
+	w := &worker{model: s.Model.Value, args: args, cwd: s.CWD, offset: info.Size(), started: make(chan struct{})}
 	m.live[k] = w
 	if s.NativeID != "" {
 		if err := m.open(k, w, ""); err != nil {
@@ -267,7 +310,9 @@ func (m *Manager) read(k executor.Key) (executor.Session, []executor.Entry, erro
 		return s, nil, executor.ErrInvalidKey
 	}
 	s.Lifecycle, s.Activity, s.NeedsHuman = "stopped", "idle", executor.No
-	s.Model = &executor.Metric[string]{Value: "Junie Lite", Source: "launch"}
+	if s.Model == nil {
+		s.Model = &executor.Metric[string]{Value: "Junie Lite", Source: "launch"}
+	}
 	var entries []executor.Entry
 	err = m.events(k, 0, func(e event) {
 		if e.Kind == "SessionStart" && s.NativeID == "" {
@@ -414,7 +459,7 @@ func (m *Manager) send(ctx context.Context, k executor.Key, msg executor.Message
 			}
 			continue
 		}
-		if !ready || !w.terminal.ReadyForPaste("Junie Lite", "Type your prompt", "Keep untrusted") {
+		if !ready || !w.terminal.ReadyForPaste(w.model, "Type your prompt", "Keep untrusted") {
 			continue
 		}
 		s, _, err := m.read(k)
