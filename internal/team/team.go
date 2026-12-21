@@ -19,16 +19,17 @@ import (
 )
 
 type Job struct {
-	ID        string `json:"id"`
-	Owner     string `json:"owner"`
-	Provider  string `json:"provider"`
-	Task      string `json:"task"`
-	State     string `json:"state"`
-	Session   string `json:"session"`
-	Worktree  string `json:"worktree"`
-	Base      string `json:"base"`
-	Result    string `json:"result"`
-	RetriedBy string `json:"retriedBy,omitempty"`
+	PendingDelivery bool   `json:"pendingDelivery,omitempty"`
+	ID              string `json:"id"`
+	Owner           string `json:"owner"`
+	Provider        string `json:"provider"`
+	Task            string `json:"task"`
+	State           string `json:"state"`
+	Session         string `json:"session"`
+	Worktree        string `json:"worktree"`
+	Base            string `json:"base"`
+	Result          string `json:"result"`
+	RetriedBy       string `json:"retriedBy,omitempty"`
 }
 type Reply struct {
 	Allowed []string `json:"allowed,omitempty"`
@@ -44,14 +45,16 @@ type Request struct {
 	Text     string `json:"text"`
 }
 type Services struct {
-	Card     func() (board.Card, error)
-	Checkout func(context.Context, board.Card, string) (string, string, error)
-	Start    func(ctx context.Context, provider, dir, task string) (string, error)
-	Send     func(ctx context.Context, session, id, task string) error
-	Stop     func(context.Context, string) error
-	Context  func(board.Card) string
-	Status   func(context.Context, string) (string, error)
-	Answer   func(context.Context, string) (string, error)
+	Resend    func(context.Context, string) error
+	Submitted func(context.Context, string) (bool, error)
+	Card      func() (board.Card, error)
+	Checkout  func(context.Context, board.Card, string) (string, string, error)
+	Start     func(ctx context.Context, provider, dir, task string) (string, error)
+	Send      func(ctx context.Context, session, id, task string) error
+	Stop      func(context.Context, string) error
+	Context   func(board.Card) string
+	Status    func(context.Context, string) (string, error)
+	Answer    func(context.Context, string) (string, error)
 }
 type Manager struct {
 	mu   sync.Mutex
@@ -202,6 +205,36 @@ func (m *Manager) Do(ctx context.Context, fleet string, s Services, q Request) (
 			continue
 		}
 		switch q.Action {
+		case "resend":
+			if j.Provider != "junie" || j.Owner != c.Session || j.Session == "" || c.Stage == "done" || s.Resend == nil || !slices.Contains(view.Allowed, j.Provider) {
+				return Reply{}, executor.ErrConflict
+			}
+			err = m.update(key, j.ID, func(row *Job) error {
+				if row.State != "running" || !row.PendingDelivery {
+					return executor.ErrConflict
+				}
+				row.PendingDelivery = false
+				return nil
+			})
+			if err != nil {
+				return Reply{}, err
+			}
+			err = s.Resend(ctx, j.Session)
+			if err != nil {
+				e := m.update(key, j.ID, func(row *Job) error {
+					if row.State != "running" {
+						return nil
+					}
+					if errors.Is(err, executor.ErrDeliveryUnknown) {
+						row.State, row.Result = "unknown", err.Error()
+					} else {
+						row.PendingDelivery = true
+					}
+					return nil
+				})
+				return Reply{}, errors.Join(err, e)
+			}
+			return Reply{}, nil
 		case "retry":
 			if j.Owner != c.Session || j.Session != "" || j.State != "failed" || j.RetriedBy != "" {
 				return Reply{}, executor.ErrConflict
@@ -240,6 +273,22 @@ func (m *Manager) Do(ctx context.Context, fleet string, s Services, q Request) (
 				state, e := s.Status(ctx, j.Session)
 				if e != nil {
 					return Reply{}, e
+				}
+				if j.PendingDelivery && state != "stopped" && state != "dead" && state != "error" {
+					accepted := false
+					if s.Submitted != nil {
+						accepted, e = s.Submitted(ctx, j.Session)
+						if e != nil {
+							return Reply{}, e
+						}
+					}
+					if !accepted {
+						j.State = "waiting"
+						return Reply{Jobs: []Job{j}}, nil
+					}
+					if err = m.update(key, j.ID, func(row *Job) error { row.PendingDelivery = false; j = *row; return nil }); err != nil {
+						return Reply{}, err
+					}
 				}
 				if state == "stopped" || state == "dead" || state == "error" {
 					err = m.update(key, j.ID, func(job *Job) error {
@@ -346,9 +395,15 @@ func (m *Manager) delegate(ctx context.Context, key string, c board.Card, s Serv
 	if s.Send != nil {
 		if err = s.Send(ctx, j.Session, j.ID, q.Text); err != nil {
 			if errors.Is(err, executor.ErrDeliveryUnknown) && q.Provider == "junie" {
-				// Junie queues the first prompt behind project trust. Observe it and
-				// never retry: the operator may accept onboarding after Send times out.
-				return Reply{Jobs: []Job{j}}, nil
+				// A project rebind can lose the first prompt. Never auto-resend.
+				e := m.update(key, j.ID, func(row *Job) error {
+					if row.State == "running" {
+						row.PendingDelivery = true
+					}
+					j = *row
+					return nil
+				})
+				return Reply{Jobs: []Job{j}}, e
 			}
 			e := m.update(key, j.ID, func(row *Job) error {
 				if row.State == "running" {

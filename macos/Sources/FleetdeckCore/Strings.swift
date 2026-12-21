@@ -56,6 +56,11 @@ public struct Strings: Sendable {
         "session_starting_slow": ("taking longer than usual…", "дольше обычного…"),
         // The session sheet (web/js/session.js, requests.js).
         "close_session": ("close", "закрыть"),
+        "helper_back": ("Back to card", "К карточке"),
+        "helper_unconfirmed": ("Delivery unconfirmed", "Доставка не подтверждена"),
+        "helper_check_delivery": ("Check the terminal. If Junie has not received the task, send it to this session.", "Проверьте терминал. Если Junie не получил задание, отправьте его в эту сессию."),
+        "helper_resend": ("Send task", "Отправить задание"),
+        "helper_sending": ("Sending…", "Отправляю…"),
         "session_cards": ("cards this session worked on:", "карточки сессии:"),
         "session_cards_none": ("none — this session has not taken a card", "ни одной — сессия не брала карточек"),
         "session_cards_loading": ("reading the board…", "читаю доску…"),

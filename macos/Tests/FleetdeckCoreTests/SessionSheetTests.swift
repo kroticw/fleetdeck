@@ -231,3 +231,14 @@ private func requests(_ json: String) -> [CodexRequest] { try! JSONDecoder().dec
     panel.toggle()
     #expect(!panel.expanded)
 }
+
+@Test func helperCardIsFoundByParticipantAndDoesNotBecomeItsOwner() throws {
+    let snap = snapshot(#"{"cards":[{"path":"/a","id":"task","session":"owner","stage":"active"}],"teams":{"task":{"jobs":[{"id":"job","owner":"owner","provider":"junie","task":"test","state":"running","pendingDelivery":true,"session":"helper","base":"","worktree":"/tree","result":""}]}}}"#)
+    let link = try #require(snap.participation(of: "helper"))
+    #expect(link.card.path == "/a")
+    #expect(link.card.session == "owner")
+    #expect(link.job.needsDelivery)
+    #expect(snap.participation(of: "owner") == nil)
+    #expect(snap.participation(of: "") == nil)
+    #expect(!CardsHistory.key(snap, short: "helper").isEmpty)
+}

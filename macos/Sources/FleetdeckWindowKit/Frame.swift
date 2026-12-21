@@ -208,8 +208,7 @@ final class SheetScrim: NSView {
             : NSColor(srgbRed: 20 / 255, green: 22 / 255, blue: 28 / 255, alpha: 0.16).cgColor
     }
 
-    /// What a press on it does: nothing under the session sheet, as on the
-    /// page's scrim; the card sheet and the reader close (NativeCardSheet.swift).
+    /// Cards, readers, and helper sessions install their own close action.
     var onPress: (() -> Void)?
 
     override func mouseDown(with event: NSEvent) { onPress?() }

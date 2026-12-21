@@ -10,14 +10,25 @@ import (
 )
 
 type sheetState struct {
-	Title    string `json:"title"`
-	Mark     string `json:"mark"`
-	State    string `json:"state"`
-	Meta     string `json:"meta"`
-	Cards    string `json:"cards"`
-	Terminal bool   `json:"terminal"`
-	InWindow bool   `json:"inWindow"`
-	Focused  bool   `json:"focused"`
+	Origin        string `json:"origin"`
+	NeedsDelivery bool   `json:"needsDelivery"`
+	Title         string `json:"title"`
+	Mark          string `json:"mark"`
+	State         string `json:"state"`
+	Meta          string `json:"meta"`
+	Cards         string `json:"cards"`
+	Terminal      bool   `json:"terminal"`
+	InWindow      bool   `json:"inWindow"`
+	Focused       bool   `json:"focused"`
+}
+
+func TestNativeHelperSheetLinksTheOriginAndWarnsAboutMissingDelivery(t *testing.T) {
+	if s := sheetStep(t, "helper"); s.Origin != "/cards/task.md" || !s.NeedsDelivery || s.State != "waiting" {
+		t.Fatal(s)
+	}
+	if s := sheetStep(t, "listed"); s.Origin != "" || s.NeedsDelivery {
+		t.Fatal("unrelated session acquired a helper action")
+	}
 }
 
 func sheetStep(t *testing.T, step string) sheetState {

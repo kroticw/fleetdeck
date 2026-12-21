@@ -141,6 +141,25 @@ func teamServices(o runOpts, c *Collector, f fleet.Fleet, d *orchestrator.Dispat
 		cfg := fleetConfig(c.Config(), f)
 		reg := d.Executors
 		svc := team.Services{
+			Resend: func(ctx context.Context, key string) error {
+				if o.junie == nil {
+					return executor.ErrUnavailable
+				}
+				return o.junie.Resend(ctx, executor.Key(key))
+			},
+			Submitted: func(ctx context.Context, key string) (bool, error) {
+				a, k, e := reg.ForKey(key)
+				if e != nil || a.ID != executor.Junie || a.History == nil {
+					return false, executor.ErrUnavailable
+				}
+				entries, e := a.History(ctx, k)
+				for _, entry := range entries {
+					if entry.Role == "user" {
+						return true, nil
+					}
+				}
+				return false, e
+			},
 			Card:    read,
 			Context: func(card board.Card) string { return transferText(server.LinkedContext(card, f.DocsPaths)) },
 			Checkout: func(ctx context.Context, card board.Card, id string) (string, string, error) {
@@ -232,7 +251,7 @@ func teamServices(o runOpts, c *Collector, f fleet.Fleet, d *orchestrator.Dispat
 				return "", nil
 			},
 		}
-		if (q.Action == "delegate" || q.Action == "retry" || q.Action == "stopWorker" || q.Action == "stop") && o.transfers != nil {
+		if (q.Action == "delegate" || q.Action == "retry" || q.Action == "resend" || q.Action == "stopWorker" || q.Action == "stop") && o.transfers != nil {
 			if !o.transfers.Gate.TryRLock() {
 				return team.Reply{}, executor.ErrConflict
 			}

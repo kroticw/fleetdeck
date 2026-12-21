@@ -140,6 +140,8 @@ type controller struct {
 	// The sheet is the window's, so a reload of the native surfaces keeps it.
 	sheet    string
 	sheetGen int
+	// Set only when a card opens one of its own helpers.
+	helperOrigin string
 	// paper is the kind of the card sheet, reader or review open in the
 	// sheet's place (cardSurface, readerSurface, reviewSurface), "" with none;
 	// it counts its generations with the session sheet's.
@@ -181,6 +183,7 @@ func (c *controller) takeDown() {
 	c.framed = false
 	c.ready = map[string]bool{}
 	c.sheet = ""
+	c.helperOrigin = ""
 	c.paper = ""
 	c.nativeBand = 0
 }
@@ -289,6 +292,7 @@ func (c *controller) open(kind, path, short, doc string) []effect {
 		case "review":
 			paper = reviewSurface
 		}
+		c.helperOrigin = ""
 		c.sheet, c.paper = "", paper
 		c.sheetGen++
 		return []effect{openCardSheet{Kind: paper, Path: path, Doc: doc, URL: c.pageURL(c.fleet), Theme: c.themeChoice, Gen: c.sheetGen}}
@@ -303,6 +307,10 @@ func (c *controller) open(kind, path, short, doc string) []effect {
 		}
 		if short == c.sheet {
 			return []effect{focusSurface{Surface: sheetSurface}}
+		}
+		c.helperOrigin = ""
+		if c.paper == cardSurface {
+			c.helperOrigin = path
 		}
 		c.sheet, c.paper = short, ""
 		c.sheetGen++
@@ -319,10 +327,16 @@ func (c *controller) open(kind, path, short, doc string) []effect {
 }
 
 // sheetClosed is a native sheet's own close -- the session's, the card's, the
-// reader's or the review's: the sheet goes, and the keys go back to the board.
+// reader's or the review's. A helper returns to its originating card.
 func (c *controller) sheetClosed() []effect {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.framed && c.sheet != "" && c.helperOrigin != "" {
+		path := c.helperOrigin
+		c.helperOrigin, c.sheet, c.paper = "", "", cardSurface
+		c.sheetGen++
+		return []effect{openCardSheet{Kind: cardSurface, Path: path, URL: c.pageURL(c.fleet), Theme: c.themeChoice, Gen: c.sheetGen}}
+	}
 	out := c.sheetGone()
 	if len(out) == 0 {
 		return nil
@@ -335,6 +349,7 @@ func (c *controller) sheetGone() []effect {
 	if c.sheet == "" && c.paper == "" {
 		return nil
 	}
+	c.helperOrigin = ""
 	c.sheet, c.paper = "", ""
 	return []effect{closeSheet{}}
 }

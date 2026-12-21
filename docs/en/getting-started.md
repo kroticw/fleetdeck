@@ -243,6 +243,8 @@ The assigned session owns the card, checks each result and integrates selected c
 
 Each row shows the subtask and its outcome. Select **Details** for the full text. If a launch failed before a session was created, fix the cause and use **Retry**. Use **Terminal** to open a running session even after an error, or resume a stopped session with its history. The folder opens the worktree. **Stop** ends that helper without removing its changes or stopping other participants. The panel keeps permissions and results in `participants/participants.json` beside the configuration. Worktrees remain under `participants/trees`. Inspect a session marked **Check session** before retrying.
 
+Open **Terminal** on a helper and use **Back to card**, the close button, Escape or the dimmed background to return to the card without stopping the session. Closing a helper opened from the session list returns to the board. If Junie switches sessions during startup, check the terminal for the task. **Send task** resubmits the original message to the same running process only after you click. Fleetdeck never resends automatically.
+
 New managed Codex workers use `team_delegate` and `team_result`. Their helpers only receive `team_context`. Claude Code and Junie use the `fleetdeck team` command supplied with the dispatch message. It waits for the response and prints the job identifier for reconnecting with `wait`. A sandbox may require confirmation for a local panel connection. Helpers should begin their final answer with `FLEETDECK_RESULT` or `FLEETDECK_FAILED` and a space. If the session is idle with no reported result, ask it to return the answer in that format. An existing session may need a new dispatch to acquire new tools.
 
 ## Reviewing a session's branch

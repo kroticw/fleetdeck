@@ -43,7 +43,8 @@ public struct SessionHead: Equatable, Sendable {
         guard let s = snapshot?.sessions.first(where: { $0.short == short }) else {
             return SessionHead(mark: fromShort(short), title: short, state: .working, meta: "", cost: "", context: "")
         }
-        let state: State = s.isWaiting ? .waiting : s.state == "idle" ? .idle : .working
+        let pending = snapshot?.participation(of: short)?.job.needsDelivery == true
+        let state: State = s.isWaiting || pending ? .waiting : s.state == "idle" ? .idle : .working
         return SessionHead(mark: sessionMark(s), title: s.title, state: state, meta: metaLine(model: s.model, cwd: s.cwd),
                            cost: costLabel(s) ?? "", context: contextReading(s.context).map { "\($0.percent)%" } ?? "")
     }
@@ -125,7 +126,10 @@ public struct CardsHistory: Sendable {
 
     /// The cards of short the snapshot holds, with what can change about them.
     public static func key(_ snapshot: Snapshot?, short: String) -> String {
-        let cards = (snapshot?.cards ?? []).filter { ($0.session ?? "").trimmingCharacters(in: .whitespaces) == short }
+        let origin = snapshot?.participation(of: short)?.card.id
+        let cards = (snapshot?.cards ?? []).filter {
+            ($0.session ?? "").trimmingCharacters(in: .whitespaces) == short || (origin != nil && $0.id == origin)
+        }
         return cards.map { [$0.path ?? "", $0.stage ?? "", $0.title ?? ""].joined(separator: "\u{1F}") }
             .joined(separator: "\u{1E}")
     }

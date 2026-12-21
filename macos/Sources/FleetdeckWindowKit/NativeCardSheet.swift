@@ -336,7 +336,7 @@ final class CardSheetModel {
             defer { self?.updatingTeam = false }
             do throws(Refusal) {
                 try await client.resume(short: key)
-                if !Task.isCancelled, self?.current == path { self?.openSession(key) }
+                if !Task.isCancelled, self?.current == path { self?.openParticipant(key) }
             } catch {
                 if self?.current == path { self?.teamError = error.text }
             }
@@ -597,6 +597,10 @@ final class CardSheetModel {
     func openCard(_ path: String) { call("fleetdeckOpen", ["kind": "card", "path": path]) }
 
     /// The card's session: the orchestrator's is its own panel.
+    func openParticipant(_ short: String) {
+        call("fleetdeckOpen", ["kind": "session", "short": short, "path": current])
+    }
+
     func openSession(_ short: String) {
         if short == snapshot?.orchestratorSession { toOrchestrator() } else { call("fleetdeckOpen", ["kind": "session", "short": short]) }
     }
@@ -1156,7 +1160,7 @@ private struct TeamSection: View {
                                busy: model.updatingTeam, t: t, lifecycle: session?.lifecycle,
                                open: {
                                    if session?.isResumable == true { model.resumeParticipant(job.session) }
-                                   else { model.openSession(job.session) }
+                                   else { model.openParticipant(job.session) }
                                }, reveal: { model.reveal(job.worktree) },
                                action: { model.changeTeam($0, job: job.id) })
             }
@@ -1187,7 +1191,7 @@ private struct ParticipantRow: View {
         return job.result
     }
     private var failed: Bool { job.state == "failed" || job.state == "unknown" }
-    private var status: String { job.state == "running" && waiting ? "waiting" : job.state }
+    private var status: String { job.state == "running" && (waiting || job.needsDelivery) ? "waiting" : job.state }
     private var color: Color {
         if failed { return Design.danger }
         if status == "completed" { return Design.ok }
@@ -1199,7 +1203,7 @@ private struct ParticipantRow: View {
         VStack(alignment: .leading, spacing: 7) {
             Flow(spacing: 8) {
                 Text(label).font(Design.ui(Design.fsSm, .semibold))
-                Badge(text: failed && !job.hasTerminal ? t["team_before_start"] : t["team_\(status)"],
+                Badge(text: job.needsDelivery ? t["helper_unconfirmed"] : (failed && !job.hasTerminal ? t["team_before_start"] : t["team_\(status)"]),
                       fill: color.opacity(0.11), foreground: color, dot: true)
                 if job.hasTerminal && lifecycle != "dead" {
                     let stopped = lifecycle == "stopped"
@@ -1223,6 +1227,9 @@ private struct ParticipantRow: View {
             }
             Text(job.task).font(Design.ui(Design.fsSm)).foregroundStyle(Design.textMuted)
                 .lineLimit(expanded ? nil : 1).textSelection(.enabled)
+            if job.needsDelivery {
+                Text(t["helper_check_delivery"]).font(Design.ui(Design.fsSm)).foregroundStyle(Design.attn)
+            }
             if !job.result.isEmpty {
                 let reason = failureMessage
                 Text(reason).font(Design.ui(Design.fsSm)).foregroundStyle(failed ? Design.danger : Design.text)

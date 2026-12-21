@@ -46,6 +46,7 @@ type worker struct {
 	started  chan struct{}
 	offset   int64
 	sending  bool
+	initial  string
 	model    string
 }
 
@@ -216,6 +217,7 @@ func (m *Manager) open(k executor.Key, w *worker, prompt string) error {
 		return err
 	}
 	w.terminal = term
+	w.initial = prompt
 	go func() {
 		<-term.Done()
 		term.Close()
@@ -272,6 +274,7 @@ func (m *Manager) stop(_ context.Context, k executor.Key) error {
 
 type event struct {
 	Kind    string `json:"hook_event_name"`
+	Source  string `json:"source"`
 	Session string `json:"session_id"`
 	Prompt  string `json:"prompt"`
 	Answer  string `json:"last_assistant_message"`
@@ -315,7 +318,8 @@ func (m *Manager) read(k executor.Key) (executor.Session, []executor.Entry, erro
 	}
 	var entries []executor.Entry
 	err = m.events(k, 0, func(e event) {
-		if e.Kind == "SessionStart" && s.NativeID == "" {
+		// Changing project trust can rebind the CLI before --prompt is submitted.
+		if e.Kind == "SessionStart" && e.Session != "" && (s.NativeID == "" || e.Source == "clear" || e.Source == "resume") {
 			s.NativeID = e.Session
 		}
 		if e.Session != s.NativeID {
@@ -400,10 +404,21 @@ func (m *Manager) words(_ context.Context, k executor.Key) (executor.Said, error
 // The first prompt travels through native onboarding. Later deliveries need
 // a ready input field. Only a matching submission hook confirms delivery.
 func (m *Manager) send(ctx context.Context, k executor.Key, msg executor.Message) (executor.Receipt, error) {
+	return m.deliver(ctx, k, msg, false)
+}
+
+// Resend is operator initiated. Only the exact first message of the live
+// process can be retried, and only before any submission has been observed.
+func (m *Manager) Resend(ctx context.Context, k executor.Key) error {
+	_, err := m.deliver(ctx, k, executor.Message{}, true)
+	return err
+}
+
+func (m *Manager) deliver(ctx context.Context, k executor.Key, msg executor.Message, retry bool) (executor.Receipt, error) {
 	r := executor.Receipt{OperationID: msg.OperationID, State: executor.Failed}
 	m.mu.Lock()
 	w := m.live[k]
-	if w == nil || w.sending {
+	if w == nil || w.sending || (retry && (w.initial == "" || w.terminal == nil)) {
 		m.mu.Unlock()
 		return r, executor.ErrConflict
 	}
@@ -417,6 +432,9 @@ func (m *Manager) send(ctx context.Context, k executor.Key, msg executor.Message
 			return r, err
 		}
 		r.State = executor.DeliveryUnknown
+	}
+	if retry {
+		msg.Text = w.initial
 	}
 	w.sending = true
 	m.mu.Unlock()
@@ -440,10 +458,16 @@ func (m *Manager) send(ctx context.Context, k executor.Key, msg executor.Message
 			return r, executor.ErrUnavailable
 		case <-tick.C:
 		}
-		var ready, submitted bool
+		var ready, submitted, rebound, anySubmit bool
 		err := m.events(k, offset, func(e event) {
 			if e.Kind == "SessionStart" && e.Session != "" {
 				ready = true
+			}
+			if e.Kind == "SessionStart" && e.Source == "clear" {
+				rebound = true
+			}
+			if e.Kind == "UserPromptSubmit" {
+				anySubmit = true
 			}
 			if e.Kind == "UserPromptSubmit" && e.Prompt == msg.Text {
 				submitted = true
@@ -454,15 +478,27 @@ func (m *Manager) send(ctx context.Context, k executor.Key, msg executor.Message
 		}
 		if r.State == executor.DeliveryUnknown {
 			if submitted {
+				m.mu.Lock()
+				w.initial = ""
+				m.mu.Unlock()
 				r.State = executor.Accepted
 				return r, nil
 			}
+			if rebound && msg.First {
+				return r, executor.ErrDeliveryUnknown
+			}
 			continue
 		}
-		if !ready || !w.terminal.ReadyForPaste(w.model, "Type your prompt", "Keep untrusted") {
+		if retry && anySubmit {
+			return r, executor.ErrConflict
+		}
+		if !ready || !w.terminal.ReadyForPaste(w.model, "Keep untrusted", "Type your prompt", "Create a new project for me") {
 			continue
 		}
-		s, _, err := m.read(k)
+		s, entries, err := m.read(k)
+		if retry && len(entries) > 0 {
+			return r, executor.ErrConflict
+		}
 		if err != nil {
 			return r, err
 		}
@@ -475,6 +511,12 @@ func (m *Manager) send(ctx context.Context, k executor.Key, msg executor.Message
 		}
 		offset = info.Size()
 		r.State = executor.DeliveryUnknown
+		if retry {
+			// Do not offer another paste even if the terminal write has an unknown outcome.
+			m.mu.Lock()
+			w.initial = ""
+			m.mu.Unlock()
+		}
 		if err = w.terminal.Paste(msg.Text); err != nil {
 			return r, err
 		}

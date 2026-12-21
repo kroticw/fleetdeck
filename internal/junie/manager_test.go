@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kroticw/fleetdeck/internal/executor"
 )
@@ -90,5 +91,78 @@ echo '{"models":[{"id":"junie-lite","displayName":"Junie Lite","efforts":["high"
 	m.Options = func(executor.Role) Options { return Options{Model: "junie-lite", Effort: "low"} }
 	if _, err := m.Adapter().Start(t.Context(), executor.StartRequest{Role: executor.Helper, CWD: dir}); err == nil {
 		t.Fatal("unsupported effort")
+	}
+}
+
+func TestJunieProjectRebindChangesNativeSession(t *testing.T) {
+	dir := t.TempDir()
+	m := New(t.Context(), dir, "junie")
+	k := executor.Key("junie:01a1a6d4-90a4-70f3-9130-a59ec873d0ba")
+	if err := m.save(executor.Session{Key: k, Executor: executor.Junie, Role: "helper", CWD: dir}); err != nil {
+		t.Fatal(err)
+	}
+	events := `{"hook_event_name":"SessionStart","source":"startup","session_id":"one"}
+{"hook_event_name":"SessionStart","source":"clear","session_id":"two"}
+{"hook_event_name":"Stop","session_id":"one","last_assistant_message":"stale"}
+`
+	write := func() {
+		if err := os.WriteFile(m.path(k, "events"), []byte(events), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write()
+	s, h, e := m.read(k)
+	if e != nil || s.NativeID != "two" || len(h) != 0 {
+		t.Fatal(s.NativeID, h, e)
+	}
+	events += `{"hook_event_name":"UserPromptSubmit","session_id":"two","prompt":"task"}
+{"hook_event_name":"Stop","session_id":"two","last_assistant_message":"12"}
+`
+	write()
+	s, h, e = m.read(k)
+	if e != nil || s.NativeID != "two" || len(h) != 2 || h[1].Text != "12" {
+		t.Fatal(s.NativeID, h, e)
+	}
+}
+
+func TestResendAfterClearUsesSameTerminalOnlyOnce(t *testing.T) {
+	dir := t.TempDir()
+	cli := filepath.Join(dir, "junie")
+	if err := os.WriteFile(cli, []byte(`#!/bin/sh
+if [ "$1" = list-models ]; then echo '{"models":[{"id":"junie-lite","displayName":"Junie Lite"}]}';exit 0;fi
+printf '%s\n' '{"hook_event_name":"SessionStart","source":"startup","session_id":"first"}' '{"hook_event_name":"SessionStart","source":"clear","session_id":"second"}' >> "$EVENT_FILE"
+printf 'Create a new project for me   Junie Lite'
+IFS= read -r line
+printf '%s\n' "$line" > received
+echo '{"hook_event_name":"UserPromptSubmit","session_id":"second","prompt":"original task"}' >> "$EVENT_FILE"
+IFS= read -r line
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	m := New(t.Context(), dir, cli)
+	a := m.Adapter()
+	s, err := a.Start(t.Context(), executor.StartRequest{Role: executor.Helper, CWD: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = a.Stop(t.Context(), s.Key) }()
+	t.Setenv("EVENT_FILE", m.path(s.Key, "events"))
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if _, e := a.Send(ctx, s.Key, executor.Message{Text: "original task", First: true}); !errors.Is(e, executor.ErrDeliveryUnknown) {
+		t.Fatal(e)
+	}
+	if _, e := os.Stat(filepath.Join(dir, "received")); !os.IsNotExist(e) {
+		t.Fatal("automatic retry")
+	}
+	if e := m.Resend(t.Context(), s.Key); e != nil {
+		t.Fatal(e)
+	}
+	b, e := os.ReadFile(filepath.Join(dir, "received"))
+	if e != nil || !strings.Contains(string(b), "original task") {
+		t.Fatalf("%q %v", b, e)
+	}
+	if e = m.Resend(t.Context(), s.Key); !errors.Is(e, executor.ErrConflict) {
+		t.Fatalf("duplicate: %v", e)
 	}
 }

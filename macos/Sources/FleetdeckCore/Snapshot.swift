@@ -8,6 +8,8 @@ public struct CardTeam: Decodable, Sendable, Equatable {
 public struct Participant: Decodable, Sendable, Equatable, Identifiable {
     public var id, owner, provider, task, state, session, worktree, base, result: String
     public var retriedBy: String?
+    public var pendingDelivery: Bool?
+    public var needsDelivery: Bool { pendingDelivery == true && state == "running" && provider == "junie" }
     public var hasTerminal: Bool { !session.isEmpty }
     public var canRetry: Bool { !hasTerminal && state == "failed" && (retriedBy ?? "").isEmpty }
 }
@@ -27,6 +29,16 @@ public struct Snapshot: Decodable, Sendable, Equatable {
     public var boardCommits: CommitState?
     public var canStartWork: Bool
     public var teams: [String: CardTeam]
+    public func participation(of session: String) -> (card: Card, job: Participant)? {
+        guard !session.isEmpty else { return nil }
+        for card in cards {
+            if let id = card.id, let job = teams[id]?.jobs?.first(where: { $0.session == session }) {
+                return (card, job)
+            }
+        }
+        return nil
+    }
+
     public var teamEnabled: Bool
     public var junieModel, junieHelperModel: String
     public var junieEnabled: Bool

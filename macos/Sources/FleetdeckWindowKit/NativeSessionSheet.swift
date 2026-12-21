@@ -52,6 +52,28 @@ final class SessionSheetModel {
 
     var strings: Strings { Strings(language: snapshot?.language) }
     var head: SessionHead { SessionHead.of(snapshot, short: short) }
+    var participation: (card: Card, job: Participant)? { snapshot?.participation(of: short) }
+    private(set) var sendingTask = false
+    private(set) var deliveryError = ""
+    @ObservationIgnored private var deliveryTask: Task<Void, Never>?
+
+    func sendOriginalTask() {
+        guard !sendingTask, let endpoints, let link = participation, let cardID = link.card.id,
+              link.job.needsDelivery, link.job.owner == link.card.session else { return }
+        let client = PanelClient(endpoints: endpoints)
+        let body = ["action": "resend", "card": cardID, "id": link.job.id, "owner": link.job.owner]
+        sendingTask = true
+        deliveryError = ""
+        deliveryTask = Task { [weak self] in
+            defer { self?.sendingTask = false }
+            do throws(Refusal) {
+                try await client.updateTeam(body)
+            } catch {
+                self?.deliveryError = error.text
+            }
+        }
+    }
+
     var isCodex: Bool { short.hasPrefix("codex:") }
 
     // --- the stream and the terminal ----------------------------------------------------
@@ -62,7 +84,8 @@ final class SessionSheetModel {
         caller.origin = endpoints?.origin
         guard let endpoints else { return }
         fontWriter = TerminalFontWriter(endpoints: endpoints)
-        feed.start(endpoints.snapshot, apply: { [weak self] snap in
+        let url = endpoints.snapshot.appending(queryItems: [URLQueryItem(name: "participant", value: short)])
+        feed.start(url, apply: { [weak self] snap in
             guard !Task.isCancelled else { return }
             self?.apply(snap)
         }, lost: {})
@@ -82,6 +105,8 @@ final class SessionSheetModel {
         pending.reset()
         feed.stop()
         fontWriter?.cancel()
+        deliveryTask?.cancel()
+        deliveryTask = nil
         historyTask?.cancel()
         historyTask = nil
         history.cancel()
@@ -216,6 +241,21 @@ struct SessionSheetRoot: View {
                 .overlay(alignment: .bottom) { Rectangle().fill(Design.border).frame(height: 1) }
             VStack(spacing: Design.gap) {
                 CardsRowView(model: model).frame(height: cardsHeight)
+                if let link = model.participation, link.job.needsDelivery, link.card.session == link.job.owner {
+                    HStack(spacing: Design.gap) {
+                        Image(systemName: "exclamationmark.triangle").foregroundStyle(Design.attn)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(model.strings["helper_unconfirmed"]).font(Design.ui(Design.fsSm, .semibold))
+                            Text(model.strings["helper_check_delivery"]).foregroundStyle(Design.textMuted)
+                            if !model.deliveryError.isEmpty {
+                                Text(model.deliveryError).foregroundStyle(Design.danger).textSelection(.enabled)
+                            }
+                        }
+                        Spacer()
+                        Button(model.strings[model.sendingTask ? "helper_sending" : "helper_resend"]) { model.sendOriginalTask() }
+                            .buttonStyle(CapsuleButtonStyle(primary: true)).disabled(model.sendingTask)
+                    }.padding(10).background(Design.attnSoft, in: RoundedRectangle(cornerRadius: Design.radius))
+                }
                 VStack(spacing: 0) {
                     RequestPanel(model: model.pending)
                     if let terminal = model.terminal {
@@ -268,6 +308,10 @@ private struct SheetHead: View {
             .font(Design.mono(11.5))
             .foregroundStyle(Design.textMuted)
             .fixedSize()
+            if let path = model.participation?.card.path {
+                Button { model.openCard(path) } label: { Label(t["helper_back"], systemImage: "arrow.left") }
+                    .buttonStyle(ChipButtonStyle())
+            }
             RequestButton(model: model.pending)
             Button { model.close() } label: { Text("✕") }
                 .buttonStyle(RoundIconButtonStyle(size: Design.button, foreground: Design.textMuted))
@@ -378,6 +422,8 @@ private final class NativeSessionSheet {
     let model: SessionSheetModel
     let host: NSHostingView<SessionSheetRoot>
 
+    private weak var scrim: SheetScrim?
+    private var monitor: Any?
     private var standTimer: Timer?
     private var standSaid = ""
 
@@ -389,6 +435,20 @@ private final class NativeSessionSheet {
         host.frame = container.bounds
         host.autoresizingMask = [.width, .height]
         container.addSubview(host)
+        scrim = container.superview?.subviews.lazy.compactMap { $0 as? SheetScrim }.first
+        scrim?.onPress = { [weak model] in
+            if model?.participation != nil { model?.close() }
+        }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self, event.keyCode == 53, !event.isARepeat,
+                      event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+                      let window = self.host.window, event.window === window, !self.host.isHiddenOrHasHiddenAncestor,
+                      self.model.participation != nil else { return false }
+                self.model.close()
+                return true
+            } ? nil : event
+        }
         guard onStand else { return }
         standTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.reportOnStand() }
@@ -430,6 +490,9 @@ private final class NativeSessionSheet {
     func focus() { model.focus(host) }
 
     func destroy() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        scrim?.onPress = nil
         standTimer?.invalidate()
         standTimer = nil
         model.stop()
@@ -445,6 +508,7 @@ private final class NativeSessionSheet {
         let head = model.head
         let state: [String: Any] = [
             "title": head.title, "mark": head.mark, "state": head.state.rawValue, "meta": head.meta,
+            "origin": model.participation?.card.path ?? "", "needsDelivery": model.participation?.job.needsDelivery == true,
             "cards": cardsWord(), "terminal": model.terminal != nil, "inWindow": model.terminal?.window != nil,
             "focused": focused, "requests": model.pending.requests.count,
         ]

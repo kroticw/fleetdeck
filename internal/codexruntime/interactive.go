@@ -63,12 +63,16 @@ func (t *Interactive) Paste(text string) error {
 
 // ReadyForPaste refuses startup dialogs. A later full repaint invalidates
 // the previous prompt, including after a trust or permission question.
-func (t *Interactive) ReadyForPaste(model, prompt, dialog string) bool {
+func (t *Interactive) ReadyForPaste(model, dialog string, prompts ...string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	s := string(t.tail)
 	if i := strings.LastIndex(s, "\x1b[2J"); i >= 0 {
 		s = s[i:]
 	}
-	return strings.LastIndex(s, prompt) > strings.LastIndex(s, dialog) && strings.LastIndex(s, model) > strings.LastIndex(s, prompt)
+	latest := -1
+	for _, prompt := range prompts {
+		latest = max(latest, strings.LastIndex(s, prompt))
+	}
+	return latest > strings.LastIndex(s, dialog) && strings.LastIndex(s, model) > latest
 }

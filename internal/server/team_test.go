@@ -73,3 +73,17 @@ func TestNewPanelRestoresOnlySelectedBoardTeam(t *testing.T) {
 		}
 	}
 }
+
+func TestHelperSheetReceivesOnlyItsOwnJob(t *testing.T) {
+	d := Deps{BoardDir: "board", Snapshot: func() state.Snapshot {
+		return state.Snapshot{Cards: []board.Card{{ID: "task", Session: "owner", Path: "origin", Body: "not-for-heads"}}}
+	},
+		TeamView: func(string, string) team.Reply {
+			return team.Reply{Jobs: []team.Job{{Session: "match", PendingDelivery: true}, {Session: "unrelated", Task: "private-other"}}}
+		}}
+	r := do(d, http.MethodGet, "/api/snapshot?cards=heads&participant=match", "")
+	body := r.Body.String()
+	if !strings.Contains(body, `"pendingDelivery":true`) || strings.Contains(body, "private-other") || strings.Contains(body, "not-for-heads") {
+		t.Fatal(body)
+	}
+}

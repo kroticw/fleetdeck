@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/kroticw/fleetdeck/internal/board"
+	"github.com/kroticw/fleetdeck/internal/executor"
 )
 
 func TestConcurrentHelpersAndRestart(t *testing.T) {
@@ -293,5 +294,75 @@ func TestFinalAnswerVariants(t *testing.T) {
 		if state != sample.state || text != sample.text {
 			t.Errorf("%q returned %q %q", sample.raw, state, text)
 		}
+	}
+}
+
+func TestUnconfirmedJunieDeliveryRequiresOperatorAction(t *testing.T) {
+	m, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := board.Card{ID: "task", Session: "abc123", Stage: "active"}
+	if err = m.Initialize("board", c.ID, []string{"junie"}); err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	svc := Services{
+		Card:     func() (board.Card, error) { return c, nil },
+		Checkout: func(context.Context, board.Card, string) (string, string, error) { return "private", "", nil },
+		Start:    func(context.Context, string, string, string) (string, error) { return "junie:helper", nil },
+		Send:     func(context.Context, string, string, string) error { return executor.ErrDeliveryUnknown },
+		Status:   func(context.Context, string) (string, error) { return "idle", nil },
+		Resend: func(_ context.Context, key string) error {
+			if key != "junie:helper" {
+				t.Fatal(key)
+			}
+			count++
+			return nil
+		},
+	}
+	q := Request{Owner: c.Session, Provider: "junie", Action: "delegate", Text: "task"}
+	do := func() (Reply, error) { return m.Do(t.Context(), "board", svc, q) }
+	r, e := do()
+	if e != nil || len(r.Jobs) != 1 || !r.Jobs[0].PendingDelivery {
+		t.Fatal(r, e)
+	}
+	q.ID, q.Action = r.Jobs[0].ID, "wait"
+	r, e = do()
+	if e != nil || count != 0 || r.Jobs[0].State != "waiting" {
+		t.Fatal(r, e, count)
+	}
+	q.Action = "resend"
+	if _, e = do(); e != nil || count != 1 {
+		t.Fatal(e, count)
+	}
+	if _, e = do(); e == nil || count != 1 {
+		t.Fatal("duplicate submission")
+	}
+}
+
+func TestLateJunieSubmissionClearsWarningWithoutResending(t *testing.T) {
+	m, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := board.Card{ID: "card", Session: "owner", Stage: "active"}
+	row := Job{ID: "id", Owner: "owner", Session: "child", Provider: "junie", State: "running", PendingDelivery: true}
+	if err = m.save(teamKey("board", c.ID), Reply{Allowed: []string{"junie"}, Jobs: []Job{row}}); err != nil {
+		t.Fatal(err)
+	}
+	svc := Services{Card: func() (board.Card, error) { return c, nil },
+		Status:    func(context.Context, string) (string, error) { return "idle", nil },
+		Submitted: func(context.Context, string) (bool, error) { return true, nil },
+		Answer:    func(context.Context, string) (string, error) { return "FLEETDECK_RESULT 12", nil },
+		Resend:    func(context.Context, string) error { t.Fatal("sent twice"); return nil }}
+	q := Request{Owner: "owner", ID: "id", Action: "wait"}
+	r, err := m.Do(t.Context(), "board", svc, q)
+	if err != nil || r.Jobs[0].PendingDelivery || r.Jobs[0].State != "completed" || r.Jobs[0].Result != "12" {
+		t.Fatal(r, err)
+	}
+	q.Action = "resend"
+	if _, err = m.Do(t.Context(), "board", svc, q); err == nil {
+		t.Fatal("accepted a stale button")
 	}
 }
