@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 )
 
 // ErrBadSettings is a settings write the configuration refuses: an unknown
@@ -31,6 +32,15 @@ func (d Deps) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
 	var values map[string]any
 	if !decodeBody(w, r, &values) {
 		return
+	}
+	for key := range values {
+		if strings.HasPrefix(key, "helpers.") || strings.HasPrefix(key, "executors.junie.") {
+			if d.OperatorPID < 1 || d.callerPID(r) != d.OperatorPID {
+				fail(w, http.StatusForbidden, "only the owning window can change helper and Junie settings")
+				return
+			}
+			break
+		}
 	}
 	page, err := d.WriteSettings(context.WithoutCancel(r.Context()), values)
 	switch {

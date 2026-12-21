@@ -56,7 +56,7 @@ A new board has no cards, and that is not an error: what makes a directory a boa
 
 ## Appointing the orchestrator
 
-Enable Codex in [configuration](configuration.md) to use it alongside Claude Code. Set each model globally. In the wizard choose a new Claude Code session, a new Codex session or a free session. Check the brief path and first message. The panel writes the brief, prepares the session without a task, pins it to the selected fleet and sends the message. Check the step results. If delivery is uncertain, inspect the target terminal first.
+Enable Codex in [configuration](configuration.md) to use it alongside Claude Code. Set models separately for card workers and helpers. In the wizard choose a new Claude Code session, a new Codex session or a free session. Check the brief path and first message. The panel writes the brief, prepares the session without a task, pins it to the selected fleet and sends the message. Check the step results. If delivery is uncertain, inspect the target terminal first.
 
 Use the switch button in the orchestrator column to replace the lead. Workers retain their cards. The panel waits for the current turn to finish by default. Answer Codex approvals and questions in the column. When Fleetdeck can identify an active Codex turn, a separate confirmation lets you interrupt it. Saved changes remain in place.
 

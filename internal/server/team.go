@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,14 @@ import (
 )
 
 type TeamFunc func(context.Context, team.Request) (team.Reply, error)
+
+func (d Deps) callerPID(r *http.Request) int {
+	local, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	if !ok || d.TeamPID == nil {
+		return 0
+	}
+	return d.TeamPID(r.Context(), r.RemoteAddr, local.String())
+}
 
 func (d Deps) handleTeam(w http.ResponseWriter, r *http.Request) {
 	d, ok := d.forFleet(w, r)
@@ -33,6 +42,18 @@ func (d Deps) handleTeam(w http.ResponseWriter, r *http.Request) {
 	}
 	if q.Card == "" || filepath.Base(q.Card) != q.Card {
 		fail(w, http.StatusBadRequest, "invalid card ID")
+		return
+	}
+	pid := d.callerPID(r)
+	allowed := false
+	switch q.Action {
+	case "context", "delegate", "wait":
+		allowed = pid > 0 && d.TeamAgent != nil && d.TeamAgent(r.Context(), pid, q)
+	case "allow", "deny", "stopWorker", "stop", "retry", "resend", "resume":
+		allowed = pid > 0 && pid == d.OperatorPID
+	}
+	if !allowed {
+		fail(w, http.StatusForbidden, "this action requires the owning window or assigned session")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)

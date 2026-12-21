@@ -68,6 +68,9 @@ func newFleets(o runOpts, dc *daemon.Client, collector *Collector) func(name str
 			BoardDir:  f.BoardPath,
 			DocsRoots: f.DocsPaths,
 			SetOrchestratorSession: func(id string) error {
+				if o.teams != nil && o.teams.IsHelper(id) {
+					return server.ErrOrchestratorTaken
+				}
 				if o.shareSessions {
 					return errSharedLead
 				}
@@ -133,6 +136,7 @@ func newFleets(o runOpts, dc *daemon.Client, collector *Collector) func(name str
 		// then says this fleet has no board instead of writing somewhere else.
 		if o.teams != nil && f.BoardPath != "" {
 			fd.Team = teamServices(o, collector, f, dispatcherOf(f))
+			fd.TeamAgent = teamAgent(o.teams, f.BoardPath, dispatcherOf(f).Executors)
 		}
 		if o.transfers != nil && f.BoardPath != "" {
 			fd.Transfer = func(ctx context.Context, id string, r orchestrator.TransferRequest) (orchestrator.TransferView, error) {
@@ -204,6 +208,9 @@ func fleetAppointer(o runOpts, f fleet.Fleet, dc *daemon.Client, collector *Coll
 		return pinOrchestrator(o.configPath, collector, f.Name, short)
 	}
 	a.Vet = func(short string) error {
+		if o.teams != nil && o.teams.IsHelper(short) {
+			return server.ErrOrchestratorTaken
+		}
 		if err := vetPin(collector.Config(), f.Name, short); err != nil {
 			return err
 		}

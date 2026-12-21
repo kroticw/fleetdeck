@@ -132,6 +132,10 @@ func (d *Dispatcher) Dispatch(ctx context.Context, w Work) (Result, error) {
 		{Field: "stage", Value: "active", Expect: &card.Stage},
 	}))
 	if err != nil {
+		if adapter.ID == executor.Junie && adapter.Stop != nil {
+			releaseErr := adapter.Stop(context.WithoutCancel(ctx), session.Key)
+			return refuse("card", errors.Join(err, releaseErr))
+		}
 		var fe *board.FieldError
 		if errors.As(err, &fe) && fe.Field == "stage" {
 			return refuse("stage", err)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"github.com/kroticw/fleetdeck/internal/board"
 	"github.com/kroticw/fleetdeck/internal/executor"
 	"github.com/kroticw/fleetdeck/internal/fleet"
+	"github.com/kroticw/fleetdeck/internal/junie"
 	"github.com/kroticw/fleetdeck/internal/orchestrator"
 	"github.com/kroticw/fleetdeck/internal/review"
 )
@@ -194,5 +196,57 @@ func TestRecoveryUsesOriginalDirectoryWithoutGit(t *testing.T) {
 	}
 	if !draft("", dir).WorktreeBlocked {
 		t.Fatal("damaged checkout accepted as plain directory")
+	}
+}
+
+func TestJunieTransferRechecksModelAndWorkingDirectory(t *testing.T) {
+	cfgPath, cfg, c, _ := twoFleetPanel(t, "")
+	f := cfg.FleetList()[0]
+	path := filepath.Join(board.CardsDir(f.BoardPath), "T-123.md")
+	if err := os.WriteFile(path, []byte("---\nid: T-123\nstage: new\nexecutor: claude\nsession: \"\"\n---\n# Test\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	path, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := runOpts{configPath: cfgPath}
+	ops := transferOps(o, c, deadDaemon(t), f, nil, nil)
+	q := orchestrator.TransferRequest{Kind: "card", Card: path, Executor: "junie"}
+	before, err := ops.Inspect(t.Context(), q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Junie.Model = "alternative"
+	c.ApplySettings(cfg)
+	after, err := ops.Inspect(t.Context(), q)
+	if err != nil || before.Revision == after.Revision {
+		t.Fatal("preview remained valid after changing model", err)
+	}
+	dir := t.TempDir()
+	key := "junie:" + runtimeTestThread
+	root := t.TempDir()
+	row := executor.Session{Key: executor.Key(key), CWD: dir, Executor: executor.Junie}
+	raw, err := json.Marshal(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(root, runtimeTestThread+".json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(root, runtimeTestThread+".events"), []byte(`{"hook_event_name":"SessionStart","session_id":"s"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	o.junie = junie.New(t.Context(), root, "")
+	if err = os.WriteFile(path, []byte("---\nid: T-123\nstage: active\nexecutor: junie\nsession: "+key+"\n---\n# Test\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	resolve := transferWorkdir(o, reviewWorkdir(""))
+	canonicalDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = checkWorktree([]fleet.Fleet{f}, canonicalDir, "other", func(card board.Card) (string, error) { return resolve(t.Context(), card) }); err == nil {
+		t.Fatal("overlapping Junie checkout accepted")
 	}
 }

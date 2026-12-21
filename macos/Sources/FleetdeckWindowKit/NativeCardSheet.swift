@@ -327,16 +327,17 @@ final class CardSheetModel {
     private(set) var updatingTeam = false
     private(set) var teamError = ""
 
-    func resumeParticipant(_ key: String) {
-        guard !updatingTeam, let client else { return }
+    func resumeParticipant(_ job: Participant) {
+        guard !updatingTeam, let client, let card, let id = card.id else { return }
+        let body = ["action": "resume", "id": job.id, "card": id, "owner": card.session ?? ""]
         let path = current
         updatingTeam = true
         teamError = ""
         tasks.run { [weak self] in
             defer { self?.updatingTeam = false }
             do throws(Refusal) {
-                try await client.resume(short: key)
-                if !Task.isCancelled, self?.current == path { self?.openParticipant(key) }
+                try await client.updateTeam(body)
+                if !Task.isCancelled, self?.current == path { self?.openParticipant(job.session) }
             } catch {
                 if self?.current == path { self?.teamError = error.text }
             }
@@ -1158,8 +1159,9 @@ private struct TeamSection: View {
                                waiting: LiveState.of(job.session, in: model.snapshot) == .waiting,
                                retry: card.stage == "active" && card.session == job.owner && allowed.contains(job.provider),
                                busy: model.updatingTeam, t: t, lifecycle: session?.lifecycle,
+                               canResume: card.stage != "done" && job.owner == card.session && allowed.contains(job.provider),
                                open: {
-                                   if session?.isResumable == true { model.resumeParticipant(job.session) }
+                                   if session?.isResumable == true { model.resumeParticipant(job) }
                                    else { model.openParticipant(job.session) }
                                }, reveal: { model.reveal(job.worktree) },
                                action: { model.changeTeam($0, job: job.id) })
@@ -1174,6 +1176,7 @@ private struct ParticipantRow: View {
     let waiting, retry, busy: Bool
     let t: Strings
     var lifecycle: String? = nil
+    var canResume = false
     let open, reveal: () -> Void
     let action: (String) -> Void
     @State private var expanded = false
@@ -1209,7 +1212,7 @@ private struct ParticipantRow: View {
                     let stopped = lifecycle == "stopped"
                     Button(action: open) {
                         Label(t[stopped ? "dock_resume" : "team_terminal"], systemImage: stopped ? "play.fill" : "terminal")
-                    }.buttonStyle(ChipButtonStyle()).disabled(stopped && busy)
+                    }.buttonStyle(ChipButtonStyle()).disabled(stopped && (busy || !canResume))
                 }
                 if job.canRetry && retry {
                     Button { action("retry") } label: { Label(t["team_retry"], systemImage: "arrow.clockwise") }

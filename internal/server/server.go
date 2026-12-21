@@ -69,6 +69,9 @@ var ErrSessionNotResumable = errors.New("session cannot be resumed")
 // than panicking. The routes are registered either way, so the answer is an
 // explicit "this panel does not do that" instead of an indistinguishable 404.
 type Deps struct {
+	TeamPID      func(context.Context, string, string) int
+	OperatorPID  int
+	TeamAgent    func(context.Context, int, team.Request) bool
 	TeamView     func(boardDir, id string) team.Reply
 	BeginEdit    func(context.Context, string) (context.Context, func(), error)
 	Team         TeamFunc

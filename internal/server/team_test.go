@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -85,5 +87,48 @@ func TestHelperSheetReceivesOnlyItsOwnJob(t *testing.T) {
 	body := r.Body.String()
 	if !strings.Contains(body, `"pendingDelivery":true`) || strings.Contains(body, "private-other") || strings.Contains(body, "not-for-heads") {
 		t.Fatal(body)
+	}
+}
+
+func TestTeamEndpointRequiresVerifiedCaller(t *testing.T) {
+	d := Deps{BoardDir: "board", Team: func(context.Context, team.Request) (team.Reply, error) {
+		t.Fatal("unauthorized request reached a helper")
+		return team.Reply{}, nil
+	}}
+	for _, action := range []string{"allow", "deny", "delegate", "wait", "context", "stop", "retry", "resend", "stopWorker"} {
+		r := do(d, http.MethodPost, "/api/team", `{"action":"`+action+`","card":"id","owner":"abc123","provider":"junie","text":"test"}`)
+		if r.Code != http.StatusForbidden {
+			t.Fatalf("%s: %d", action, r.Code)
+		}
+	}
+}
+
+func TestTeamOperatorAndAgentChannelsAreSeparate(t *testing.T) {
+	pid := 123
+	d := Deps{BoardDir: "test", OperatorPID: 123, TeamPID: func(context.Context, string, string) int { return pid },
+		TeamAgent:     func(_ context.Context, pid int, q team.Request) bool { return pid == 456 && q.Owner == "abc123" },
+		Team:          func(context.Context, team.Request) (team.Reply, error) { return team.Reply{}, nil },
+		WriteSettings: func(context.Context, map[string]any) (any, error) { return nil, nil }}
+	for _, tc := range []struct {
+		caller int
+		action string
+		want   int
+	}{
+		{123, "allow", 200}, {456, "allow", 403}, {123, "delegate", 403}, {456, "delegate", 200}, {789, "delegate", 403},
+		{123, "helpers.allowed", 200}, {456, "helpers.allowed", 403}, {789, "executors.junie.trust", 403},
+	} {
+		pid = tc.caller
+		method, path, body := "POST", "/api/team", `{"owner":"abc123","card":"task","action":"`+tc.action+`"}`
+		if strings.Contains(tc.action, ".") {
+			method, path, body = "PATCH", "/api/settings", `{"`+tc.action+`":[]}`
+		}
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, &net.TCPAddr{Port: 1234}))
+		rec := httptest.NewRecorder()
+		New(d).ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Fatalf("%+v returned %d", tc, rec.Code)
+		}
 	}
 }

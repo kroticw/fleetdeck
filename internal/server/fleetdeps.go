@@ -7,6 +7,7 @@ import (
 
 	"github.com/kroticw/fleetdeck/internal/board"
 	"github.com/kroticw/fleetdeck/internal/orchestrator"
+	"github.com/kroticw/fleetdeck/internal/team"
 )
 
 // fleetParam is the one query key that names a fleet, in every route that
@@ -25,6 +26,7 @@ var ErrOrchestratorTaken = errors.New("the session is another fleet's orchestrat
 // its orchestrator wizard. Each field means what the Deps field of the same
 // name means, for that fleet.
 type FleetDeps struct {
+	TeamAgent              func(context.Context, int, team.Request) bool
 	Team                   TeamFunc
 	Transfer               TransferFunc
 	Previous               func(string) []string
@@ -68,6 +70,7 @@ func (d Deps) forFleet(w http.ResponseWriter, r *http.Request) (Deps, bool) {
 		return d, false
 	}
 	d.Team = f.Team
+	d.TeamAgent = f.TeamAgent
 	d.Transfer, d.Previous = f.Transfer, f.Previous
 	d.BoardDir = f.BoardDir
 	d.DocsRoots = f.DocsRoots

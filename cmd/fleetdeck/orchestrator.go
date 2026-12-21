@@ -74,7 +74,8 @@ func fleetDispatcher(o runOpts, cfg config.Config, dc *daemon.Client, workers fu
 	home, _ := os.UserHomeDir()
 	return &orchestrator.Dispatcher{
 		Executors: executors(o, cfg, orchestrator.Claude{
-			Start: workerStarter(o, cfg.Agent, workers),
+			Start:  workerStarter(o, cfg.Agent, workers),
+			Resume: resumeSession(resumeDeps{jobStore: jobStoreDir, projects: projectsDir(claudeDirOf(cfg)), listed: dc.ListSessions, resume: dc.Resume}),
 			StartHelper: workerStarter(o, cfg.Agent, func() config.Workers {
 				if o.live != nil {
 					return o.live().ClaudeHelper()

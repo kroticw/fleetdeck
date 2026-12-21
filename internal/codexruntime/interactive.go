@@ -21,6 +21,8 @@ func StartInteractive(ctx context.Context, argv, env []string, cwd string) (*Int
 	return &Interactive{t}, nil
 }
 
+func (t *Interactive) PID() int { return t.cmd.Process.Pid }
+
 func (t *Interactive) Done() <-chan struct{} { return t.done }
 
 func (t *Interactive) View(ctx context.Context, cols, rows int) (executor.Terminal, error) {

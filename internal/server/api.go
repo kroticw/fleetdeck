@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/kroticw/fleetdeck/internal/board"
@@ -141,7 +142,11 @@ func (d Deps) fleetView(r *http.Request) (state.Snapshot, error) {
 			if participant != "" {
 				for _, job := range row.Jobs {
 					if job.Session == participant {
-						view.Teams[card.ID] = team.Reply{Jobs: []team.Job{job}}
+						link := team.Reply{Jobs: []team.Job{job}}
+						if slices.Contains(row.Allowed, job.Provider) {
+							link.Allowed = []string{job.Provider}
+						}
+						view.Teams[card.ID] = link
 						break
 					}
 				}

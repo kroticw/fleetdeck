@@ -398,3 +398,47 @@ func TestNewCardHelperDefaultsDoNotRewriteExistingCards(t *testing.T) {
 		t.Fatal("defaults changed an existing card")
 	}
 }
+
+func TestRecordedClaudeHelperCannotBecomeOrchestrator(t *testing.T) {
+	path, cfg, c, _ := twoFleetPanel(t, "")
+	dir := t.TempDir()
+	tm, err := team.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := cfg.FleetList()[0]
+	if err = tm.Initialize(f.BoardPath, "test", []string{"claude"}); err != nil {
+		t.Fatal(err)
+	}
+	svc := team.Services{Card: func() (board.Card, error) { return board.Card{ID: "test", Session: "123456", Stage: "active"}, nil },
+		Checkout: func(context.Context, board.Card, string) (string, string, error) { return "test", "base", nil },
+		Start:    func(context.Context, string, string, string) (string, error) { return "aa223344", nil }}
+	if _, err = tm.Do(t.Context(), f.BoardPath, svc, team.Request{Owner: "123456", Action: "delegate", Text: "check", Provider: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	tm, err = team.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := runOpts{configPath: path, teams: tm}
+	dc := fakeDaemon(t, `{"short":"aa223344","state":"idle"}`)
+	w := fleetAppointer(o, f, dc, c)
+	if err = w.Vet("aa223344"); !errors.Is(err, server.ErrOrchestratorTaken) {
+		t.Fatal(err)
+	}
+	fd, err := newFleets(o, dc, c)(f.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = fd.SetOrchestratorSession("aa223344"); !errors.Is(err, server.ErrOrchestratorTaken) {
+		t.Fatal(err)
+	}
+	got, err := fd.Appoint(t.Context(), orchestrator.Request{Session: "aa223344"})
+	if err != nil || got.OK || len(got.Steps) != 1 {
+		t.Fatal(got, err)
+	}
+	ops := transferOps(o, c, dc, f, w, nil)
+	if _, err = ops.Inspect(t.Context(), orchestrator.TransferRequest{Kind: "orchestrator", Executor: "claude", ExpectedSession: f.Orchestrator, TargetSession: "aa223344"}); !errors.Is(err, executor.ErrConflict) {
+		t.Fatal(err)
+	}
+}

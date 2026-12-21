@@ -102,6 +102,7 @@ func TestJunieProjectRebindChangesNativeSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	events := `{"hook_event_name":"SessionStart","source":"startup","session_id":"one"}
+{"hook_event_name":"UserPromptSubmit","session_id":"one","prompt":"stale"}
 {"hook_event_name":"SessionStart","source":"clear","session_id":"two"}
 {"hook_event_name":"Stop","session_id":"one","last_assistant_message":"stale"}
 `
@@ -130,7 +131,7 @@ func TestResendAfterClearUsesSameTerminalOnlyOnce(t *testing.T) {
 	cli := filepath.Join(dir, "junie")
 	if err := os.WriteFile(cli, []byte(`#!/bin/sh
 if [ "$1" = list-models ]; then echo '{"models":[{"id":"junie-lite","displayName":"Junie Lite"}]}';exit 0;fi
-printf '%s\n' '{"hook_event_name":"SessionStart","source":"startup","session_id":"first"}' '{"hook_event_name":"SessionStart","source":"clear","session_id":"second"}' >> "$EVENT_FILE"
+printf '%s\n' '{"hook_event_name":"SessionStart","source":"startup","session_id":"first"}' '{"hook_event_name":"SessionStart","source":"clear","session_id":"second"}' '{"hook_event_name":"UserPromptSubmit","session_id":"first","prompt":"original task"}' >> "$EVENT_FILE"
 printf 'Create a new project for me   Junie Lite'
 IFS= read -r line
 printf '%s\n' "$line" > received
@@ -227,6 +228,7 @@ func TestTrustIsDecidedAtDeliveryAndNotInheritedFromShell(t *testing.T) {
 			if err := os.WriteFile(cli, []byte(`#!/bin/sh
 if [ "$1" = list-models ]; then echo '{"models":[{"id":"junie-lite"}]}'; exit 0; fi
 printf '%s\n' "${JUNIE_TRUST_PROJECT:-absent}" "$@" > "$CHECK"
+echo '{"hook_event_name":"SessionStart","session_id":"test"}' >> "$EVENT_FILE"
 echo '{"hook_event_name":"UserPromptSubmit","session_id":"test","prompt":"task"}' >> "$EVENT_FILE"
 IFS= read -r line
 `), 0700); err != nil {
@@ -256,5 +258,24 @@ IFS= read -r line
 				t.Fatalf("%s %v", b, err)
 			}
 		})
+	}
+}
+
+func TestIncompleteSessionDoesNotHideLaterRecords(t *testing.T) {
+	dir := t.TempDir()
+	m := New(t.Context(), dir, "junie")
+	first := executor.Key("junie:01000000-0000-4000-8000-000000000000")
+	second := executor.Key("junie:02000000-0000-4000-8000-000000000000")
+	for _, k := range []executor.Key{first, second} {
+		if err := m.save(executor.Session{Key: k, Executor: executor.Junie, CWD: dir}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(m.path(second, "events"), []byte(`{"hook_event_name":"SessionStart","session_id":"second"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sessions, err := m.list(t.Context())
+	if err != nil || len(sessions) != 2 || sessions[0].Lifecycle != "dead" || sessions[1].NativeID != "second" {
+		t.Fatal(sessions, err)
 	}
 }

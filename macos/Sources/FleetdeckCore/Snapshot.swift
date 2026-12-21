@@ -39,6 +39,18 @@ public struct Snapshot: Decodable, Sendable, Equatable {
         return nil
     }
 
+    public func canResend(_ session: String) -> Bool {
+        guard let (card, job) = participation(of: session), let id = card.id,
+              job.needsDelivery, job.owner == card.session, card.stage != "done" else { return false }
+        return teams[id]?.allowed?.contains(job.provider) == true
+    }
+
+    public func deliveryWarning(_ session: String, error: String) -> String {
+        if !error.isEmpty { return error }
+        guard let link = participation(of: session), link.job.state == "unknown" else { return "" }
+        return link.job.result
+    }
+
     public var teamEnabled: Bool
     public var junieModel, junieHelperModel: String
     public var junieEnabled: Bool

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/kroticw/fleetdeck/internal/board"
 	"github.com/kroticw/fleetdeck/internal/executor"
@@ -45,6 +46,7 @@ type Request struct {
 	Text     string `json:"text"`
 }
 type Services struct {
+	Resume    func(context.Context, string) error
 	Resend    func(context.Context, string) error
 	Submitted func(context.Context, string) (bool, error)
 	Card      func() (board.Card, error)
@@ -120,6 +122,21 @@ func (m *Manager) write() error {
 	return os.Rename(f.Name(), m.path)
 }
 func teamKey(fleet, id string) string { return fleet + "\x00" + id }
+func (m *Manager) IsHelper(key string) bool {
+	if key == "" {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range m.rows {
+		for _, j := range r.Jobs {
+			if j.Session == key {
+				return true
+			}
+		}
+	}
+	return false
+}
 func (m *Manager) View(fleet, id string) Reply {
 	return m.view(teamKey(fleet, id))
 }
@@ -205,6 +222,23 @@ func (m *Manager) Do(ctx context.Context, fleet string, s Services, q Request) (
 			continue
 		}
 		switch q.Action {
+		case "resume":
+			if j.Session == "" || j.Owner != c.Session || c.Stage == "done" || !slices.Contains(view.Allowed, j.Provider) || s.Resume == nil {
+				return Reply{}, executor.ErrConflict
+			}
+			if j.State == "stopping" || j.State == "starting" {
+				return Reply{}, executor.ErrConflict
+			}
+			if err = s.Resume(ctx, j.Session); err != nil {
+				return Reply{}, err
+			}
+			err = m.update(key, j.ID, func(row *Job) error {
+				if row.State == "stopped" || row.State == "unknown" {
+					row.State, row.Result, row.PendingDelivery = "running", "", false
+				}
+				return nil
+			})
+			return Reply{}, err
 		case "resend":
 			if j.Provider != "junie" || j.Owner != c.Session || j.Session == "" || c.Stage == "done" || s.Resend == nil || !slices.Contains(view.Allowed, j.Provider) {
 				return Reply{}, executor.ErrConflict
@@ -266,9 +300,6 @@ func (m *Manager) Do(ctx context.Context, fleet string, s Services, q Request) (
 			})
 			return Reply{}, errors.Join(err, e)
 		case "wait":
-			if j.Owner != q.Owner {
-				return Reply{}, board.ErrStale
-			}
 			if j.State == "running" && s.Status != nil {
 				state, e := s.Status(ctx, j.Session)
 				if e != nil {
@@ -290,39 +321,36 @@ func (m *Manager) Do(ctx context.Context, fleet string, s Services, q Request) (
 						return Reply{}, err
 					}
 				}
-				if state == "stopped" || state == "dead" || state == "error" {
-					err = m.update(key, j.ID, func(job *Job) error {
-						if job.State != "running" {
-							return executor.ErrConflict
+				closed := state == "stopped" || state == "dead" || state == "error"
+				if state == "waiting" {
+					j.State = state
+				}
+				if closed || state == "idle" {
+					var final, body string
+					if s.Answer != nil {
+						text, readErr := s.Answer(ctx, j.Session)
+						if readErr != nil && !closed {
+							return Reply{}, readErr
 						}
-						job.State, job.Result = "stopped", "Participant stopped before reporting a result"
-						if state == "error" {
-							job.State, job.Result = "failed", "Participant reported an error"
+						if readErr == nil {
+							final, body = FinalAnswer(text)
 						}
-						j = *job
-						return nil
-					})
-				} else if state == "idle" && s.Answer != nil {
-					text, e := s.Answer(ctx, j.Session)
-					if e != nil {
-						return Reply{}, e
 					}
-					if final, body := finalAnswer(text); final != "" {
+					if final == "" && closed {
+						final, body = "stopped", "Participant stopped before reporting a result"
+						if state == "error" {
+							final, body = "failed", "Participant reported an error"
+						}
+					}
+					if final != "" {
 						err = m.update(key, j.ID, func(job *Job) error {
-							if job.State == "completed" || job.State == "failed" {
-								j = *job
-								return nil
+							if job.State == "running" {
+								job.State, job.Result, job.PendingDelivery = final, body, false
 							}
-							if job.State != "running" {
-								return executor.ErrConflict
-							}
-							job.State, job.Result = final, body
 							j = *job
 							return nil
 						})
 					}
-				} else if state == "waiting" {
-					j.State = state
 				}
 			}
 			return Reply{Jobs: []Job{j}}, err
@@ -390,7 +418,16 @@ func (m *Manager) delegate(ctx context.Context, key string, c board.Card, s Serv
 	}
 	j.State = "running"
 	if err = save(); err != nil {
-		return Reply{}, err
+		if s.Stop != nil {
+			stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+			defer cancel()
+			e := s.Stop(stop, j.Session)
+			if e == nil {
+				return Reply{}, err
+			}
+			err = errors.Join(err, e)
+		}
+		return Reply{}, fmt.Errorf("helper %s started without a saved assignment: %w", j.Session, err)
 	}
 	if s.Send != nil {
 		if err = s.Send(ctx, j.Session, j.ID, q.Text); err != nil {
@@ -432,7 +469,7 @@ func (m *Manager) Initialize(fleet, id string, allowed []string) error {
 	return m.save(key, Reply{Allowed: slices.Clone(allowed)})
 }
 
-func finalAnswer(text string) (string, string) {
+func FinalAnswer(text string) (string, string) {
 	text = strings.TrimSpace(text)
 	i := strings.IndexAny(text, ": \t\r\n")
 	if i < 0 {

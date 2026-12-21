@@ -59,7 +59,7 @@ final class SessionSheetModel {
 
     func sendOriginalTask() {
         guard !sendingTask, let endpoints, let link = participation, let cardID = link.card.id,
-              link.job.needsDelivery, link.job.owner == link.card.session else { return }
+              snapshot?.canResend(short) == true else { return }
         let client = PanelClient(endpoints: endpoints)
         let body = ["action": "resend", "card": cardID, "id": link.job.id, "owner": link.job.owner]
         sendingTask = true
@@ -241,19 +241,22 @@ struct SessionSheetRoot: View {
                 .overlay(alignment: .bottom) { Rectangle().fill(Design.border).frame(height: 1) }
             VStack(spacing: Design.gap) {
                 CardsRowView(model: model).frame(height: cardsHeight)
-                if let link = model.participation, link.job.needsDelivery, link.card.session == link.job.owner {
+                let warning = model.snapshot?.deliveryWarning(model.short, error: model.deliveryError) ?? model.deliveryError
+                if model.participation?.job.needsDelivery == true || !warning.isEmpty {
                     HStack(spacing: Design.gap) {
                         Image(systemName: "exclamationmark.triangle").foregroundStyle(Design.attn)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(model.strings["helper_unconfirmed"]).font(Design.ui(Design.fsSm, .semibold))
                             Text(model.strings["helper_check_delivery"]).foregroundStyle(Design.textMuted)
-                            if !model.deliveryError.isEmpty {
-                                Text(model.deliveryError).foregroundStyle(Design.danger).textSelection(.enabled)
+                            if !warning.isEmpty {
+                                Text(warning).foregroundStyle(Design.danger).textSelection(.enabled)
                             }
                         }
                         Spacer()
-                        Button(model.strings[model.sendingTask ? "helper_sending" : "helper_resend"]) { model.sendOriginalTask() }
-                            .buttonStyle(CapsuleButtonStyle(primary: true)).disabled(model.sendingTask)
+                        if model.snapshot?.canResend(model.short) == true {
+                            Button(model.strings[model.sendingTask ? "helper_sending" : "helper_resend"]) { model.sendOriginalTask() }
+                                .buttonStyle(CapsuleButtonStyle(primary: true)).disabled(model.sendingTask)
+                        }
                     }.padding(10).background(Design.attnSoft, in: RoundedRectangle(cornerRadius: Design.radius))
                 }
                 VStack(spacing: 0) {

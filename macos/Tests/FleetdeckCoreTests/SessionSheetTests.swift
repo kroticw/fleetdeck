@@ -242,3 +242,20 @@ private func requests(_ json: String) -> [CodexRequest] { try! JSONDecoder().dec
     #expect(snap.participation(of: "") == nil)
     #expect(!CardsHistory.key(snap, short: "helper").isEmpty)
 }
+
+@Test func deliveryActionsRespectPermissionAndKeepFailureVisible() throws {
+    var snap = snapshot(#"{"cards":[{"path":"/a","id":"task","session":"owner","stage":"active"}],"teams":{"task":{"allowed":["junie"],"jobs":[{"id":"job","owner":"owner","provider":"junie","task":"test","state":"running","pendingDelivery":true,"session":"helper","base":"","worktree":"/tree","result":""}]}}}"#)
+    #expect(snap.canResend("helper"))
+    snap.cards[0].stage = "done"
+    #expect(!snap.canResend("helper"))
+    snap.cards[0].stage = "active"
+    snap.teams["task"]?.allowed = []
+    #expect(!snap.canResend("helper"))
+    #expect(snap.participation(of: "helper")?.job.needsDelivery == true)
+    snap.teams["task"]?.jobs?[0].pendingDelivery = false
+    snap.teams["task"]?.jobs?[0].state = "unknown"
+    snap.teams["task"]?.jobs?[0].result = "delivery unknown"
+    #expect(snap.deliveryWarning("helper", error: "delivery error") == "delivery error")
+    #expect(snap.deliveryWarning("helper", error: "") == "delivery unknown")
+    #expect(!snap.canResend("helper"))
+}

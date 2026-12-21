@@ -360,6 +360,9 @@ func (m *Manager) read(k executor.Key) (executor.Session, []executor.Entry, erro
 	err = m.events(k, 0, func(e event) {
 		// Changing project trust can rebind the CLI before --prompt is submitted.
 		if e.Kind == "SessionStart" && e.Session != "" && (s.NativeID == "" || e.Source == "clear" || e.Source == "resume") {
+			if s.NativeID != "" && s.NativeID != e.Session {
+				entries = nil
+			}
 			s.NativeID = e.Session
 		}
 		if e.Session != s.NativeID {
@@ -384,6 +387,9 @@ func (m *Manager) read(k executor.Key) (executor.Session, []executor.Entry, erro
 		case <-w.started:
 		default:
 			return s, entries, err
+		}
+		if w.terminal != nil {
+			s.PID = w.terminal.PID()
 		}
 		if s.NativeID == "" {
 			s.NeedsHuman, s.Reason = executor.Yes, "Check Junie startup and project trust in the terminal"
@@ -412,7 +418,13 @@ func (m *Manager) list(ctx context.Context) ([]executor.Session, error) {
 		if name, ok := strings.CutSuffix(file.Name(), ".json"); ok {
 			s, _, err := m.read(executor.Key("junie:" + name))
 			if err != nil {
-				return rows, err
+				// A crash between metadata and journal creation must not hide
+				// other sessions or make their lookup fail.
+				id, key, parseErr := executor.ParseKey("junie:" + name)
+				if parseErr != nil || id != executor.Junie {
+					continue
+				}
+				s = executor.Session{Key: key, Executor: executor.Junie, Lifecycle: "dead", Activity: "error", Reason: err.Error()}
 			}
 			rows = append(rows, s)
 		}
@@ -484,6 +496,7 @@ func (m *Manager) deliver(ctx context.Context, k executor.Key, msg executor.Mess
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	offset := w.offset
+	var target string
 	for {
 		select {
 		case <-ctx.Done():
@@ -498,19 +511,23 @@ func (m *Manager) deliver(ctx context.Context, k executor.Key, msg executor.Mess
 			return r, executor.ErrUnavailable
 		case <-tick.C:
 		}
-		var ready, submitted, rebound, anySubmit bool
+		active := target
+		var submitted, rebound, anySubmit bool
 		err := m.events(k, offset, func(e event) {
-			if e.Kind == "SessionStart" && e.Session != "" {
-				ready = true
+			if e.Kind == "SessionStart" && e.Session != "" && (active == "" || e.Source == "clear" || e.Source == "resume") {
+				if active != e.Session {
+					active = e.Session
+					submitted, anySubmit = false, false
+				}
+				if e.Source == "clear" {
+					rebound = true
+				}
 			}
-			if e.Kind == "SessionStart" && e.Source == "clear" {
-				rebound = true
-			}
-			if e.Kind == "UserPromptSubmit" {
+			if active != "" && e.Session == active && e.Kind == "UserPromptSubmit" {
 				anySubmit = true
-			}
-			if e.Kind == "UserPromptSubmit" && e.Prompt == msg.Text {
-				submitted = true
+				if e.Prompt == msg.Text {
+					submitted = true
+				}
 			}
 		})
 		if err != nil {
@@ -532,7 +549,7 @@ func (m *Manager) deliver(ctx context.Context, k executor.Key, msg executor.Mess
 		if retry && anySubmit {
 			return r, executor.ErrConflict
 		}
-		if !ready || !w.terminal.ReadyForPaste(w.model, "Keep untrusted", "Type your prompt", "Create a new project for me") {
+		if active == "" || !w.terminal.ReadyForPaste(w.model, "Keep untrusted", "Type your prompt", "Create a new project for me") {
 			continue
 		}
 		s, entries, err := m.read(k)
@@ -549,6 +566,7 @@ func (m *Manager) deliver(ctx context.Context, k executor.Key, msg executor.Mess
 		if err != nil {
 			return r, err
 		}
+		target = s.NativeID
 		offset = info.Size()
 		r.State = executor.DeliveryUnknown
 		if retry {

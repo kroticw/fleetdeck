@@ -728,6 +728,7 @@ func serve(parent context.Context, o runOpts) error {
 	d := deps(p, dc, collector, cfg, o)
 	if o.teams != nil {
 		d.TeamView = o.teams.View
+		d.TeamPID, d.OperatorPID = teamClientPID, o.owner
 	}
 	d.External = externalCodex(o, collector, false)
 	d.CodexLibrary = externalCodex(o, collector, true)

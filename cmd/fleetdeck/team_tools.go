@@ -41,7 +41,7 @@ func serveTeamCalls(ctx context.Context, o runOpts, d server.Deps) {
 				claimTeamCall(ctx, o, d, b.Fleet.Name, b.Fleet.BoardPath, card, card.Session, "")
 			}
 			for _, j := range o.teams.View(b.Fleet.BoardPath, card.ID).Jobs {
-				if j.Owner != card.Session || j.State != "running" {
+				if j.State != "running" {
 					continue
 				}
 				if settled[j.Session] {
@@ -53,7 +53,7 @@ func serveTeamCalls(ctx context.Context, o runOpts, d server.Deps) {
 						cancel()
 					}
 				}
-				if live[j.Session] {
+				if j.Owner == card.Session && live[j.Session] {
 					claimTeamCall(ctx, o, d, b.Fleet.Name, b.Fleet.BoardPath, card, j.Session, j.ID)
 				}
 			}
