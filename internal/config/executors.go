@@ -100,7 +100,11 @@ type Helpers struct {
 		Sandbox        string `yaml:"sandbox,omitempty"`
 		ApprovalPolicy string `yaml:"approval_policy,omitempty"`
 	} `yaml:"codex,omitempty"`
-	Junie ModelChoice `yaml:"junie,omitempty"`
+	Junie struct {
+		Model  string `yaml:"model,omitempty"`
+		Effort string `yaml:"effort,omitempty"`
+		Trust  string `yaml:"trust,omitempty"`
+	} `yaml:"junie,omitempty"`
 }
 
 // Only model and effort inherit the corresponding worker's settings.
@@ -116,7 +120,12 @@ func (c Config) CodexHelper() CodexConfig {
 	v.Sandbox, v.ApprovalPolicy = cmp.Or(h.Sandbox, "workspace-write"), cmp.Or(h.ApprovalPolicy, "on-request")
 	return v
 }
+func (c Config) JunieHelperTrust() string { return cmp.Or(c.Helpers.Junie.Trust, "empty") }
+
 func (c Config) validateHelpers() error {
+	if !slices.Contains([]string{"ask", "empty", "all"}, c.JunieHelperTrust()) {
+		return errors.New("helpers.junie.trust must be ask, empty or all")
+	}
 	for i, id := range c.Helpers.Allowed {
 		if _, err := executor.ParseID(id); err != nil || id == "" || slices.Contains(c.Helpers.Allowed[:i], id) {
 			return fmt.Errorf("invalid or duplicate helper %q", id)
@@ -129,7 +138,7 @@ func (c Config) validateHelpers() error {
 	if h.Effort != "" && !slices.Contains(Efforts, h.Effort) {
 		return errors.New("invalid helpers.claude.effort")
 	}
-	for _, v := range []ModelChoice{{c.Junie.Model, c.Junie.Effort}, c.Helpers.Junie, {h.Model, h.Effort}} {
+	for _, v := range []ModelChoice{{c.Junie.Model, c.Junie.Effort}, {c.Helpers.Junie.Model, c.Helpers.Junie.Effort}, {h.Model, h.Effort}} {
 		if strings.ContainsAny(v.Model+v.Effort, "\x00\r\n") || strings.HasPrefix(v.Model, "-") || strings.HasPrefix(v.Effort, "-") {
 			return errors.New("invalid model or effort")
 		}

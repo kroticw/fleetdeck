@@ -42,6 +42,7 @@ fleetdeck настраивается одним YAML-файлом. Эта стр
 | `helpers.codex.effort` | строка | `executors.codex.effort` | Неподдерживаемый уровень может помешать запуску. |
 | `helpers.codex.sandbox` | строка | `workspace-write` | Задаёт права записи помощника. Неизвестные режимы отклоняются. |
 | `helpers.codex.approval_policy` | строка | `on-request` | Допустимы только on-request и never. |
+| `helpers.junie.trust` | строка | `empty` | `ask` сохраняет проверку Junie, `empty` даёт доверие только новым пустым папкам, `all` включает и рабочие деревья Git. Другие значения отклоняются. Доверие действует только на время запуска. |
 | `helpers.junie.model` | строка | `junie-lite` | Не зависит от ведущего. Отсутствие модели блокирует запуск. |
 | `helpers.junie.effort` | строка | `Auto` | Неподдерживаемый уровень блокирует запуск помощника. |
 | `executors.codex.enabled` | логическое | `false` | включает запуск Codex |

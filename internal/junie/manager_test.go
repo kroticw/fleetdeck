@@ -166,3 +166,95 @@ IFS= read -r line
 		t.Fatalf("duplicate: %v", e)
 	}
 }
+
+func TestTrustIsScopedToManagedHelpers(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "participants", "trees", "example")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	m := New(t.Context(), filepath.Join(root, "junie"), "junie")
+	for _, tc := range []struct {
+		mode   string
+		role   executor.Role
+		resume bool
+		dir    string
+		want   bool
+	}{
+		{"", executor.Helper, false, dir, true}, {"empty", executor.Helper, false, dir, true}, {"ask", executor.Helper, false, dir, false},
+		{"empty", executor.Helper, true, dir, false}, {"all", executor.Helper, true, dir, true}, {"all", executor.Worker, false, dir, false},
+		{"all", executor.Helper, false, t.TempDir(), false}, {"bad", executor.Helper, false, dir, false},
+	} {
+		if got := m.trustProject(tc.mode, tc.role, tc.resume, tc.dir); got != tc.want {
+			t.Errorf("%+v: got %v", tc, got)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, ".junie"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if m.trustProject("empty", executor.Helper, false, dir) {
+		t.Fatal("trusted a folder with project config")
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".git"), []byte("gitdir: elsewhere"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if m.trustProject("empty", executor.Helper, false, dir) || !m.trustProject("all", executor.Helper, false, dir) {
+		t.Fatal("wrong worktree policy")
+	}
+	link := filepath.Join(filepath.Dir(dir), "alias")
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
+	if m.trustProject("all", executor.Helper, false, link) {
+		t.Fatal("trusted a symlink")
+	}
+}
+
+func TestTrustIsDecidedAtDeliveryAndNotInheritedFromShell(t *testing.T) {
+	for _, tc := range []struct {
+		mode           string
+		populate, want bool
+	}{
+		{"empty", false, true}, {"empty", true, false}, {"ask", false, false}, {"all", true, true},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "participants", "trees", "job")
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			cli := filepath.Join(root, "junie-cli")
+			if err := os.WriteFile(cli, []byte(`#!/bin/sh
+if [ "$1" = list-models ]; then echo '{"models":[{"id":"junie-lite"}]}'; exit 0; fi
+printf '%s\n' "${JUNIE_TRUST_PROJECT:-absent}" "$@" > "$CHECK"
+echo '{"hook_event_name":"UserPromptSubmit","session_id":"test","prompt":"task"}' >> "$EVENT_FILE"
+IFS= read -r line
+`), 0700); err != nil {
+				t.Fatal(err)
+			}
+			m := New(t.Context(), filepath.Join(root, "junie"), cli)
+			m.Options = func(executor.Role) Options { return Options{Trust: tc.mode} }
+			a := m.Adapter()
+			s, err := a.Start(t.Context(), executor.StartRequest{Role: executor.Helper, CWD: dir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = a.Stop(t.Context(), s.Key) }()
+			if tc.populate {
+				if err = os.Mkdir(filepath.Join(dir, ".junie"), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("JUNIE_TRUST_PROJECT", "true")
+			t.Setenv("CHECK", filepath.Join(root, "args"))
+			t.Setenv("EVENT_FILE", m.path(s.Key, "events"))
+			if _, err = a.Send(t.Context(), s.Key, executor.Message{First: true, Text: "task"}); err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(filepath.Join(root, "args"))
+			if err != nil || !strings.HasPrefix(string(b), "absent\n") || strings.Contains(string(b), "--trust-project\n") != tc.want {
+				t.Fatalf("%s %v", b, err)
+			}
+		})
+	}
+}

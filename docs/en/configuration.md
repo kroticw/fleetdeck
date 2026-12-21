@@ -42,6 +42,7 @@ fleetdeck is configured with a single YAML file. This page lists every key it re
 | `helpers.codex.effort` | string | `executors.codex.effort` | A level unsupported by the model can prevent launch. |
 | `helpers.codex.sandbox` | string | `workspace-write` | Sets helper write access. Invalid sandbox names are rejected. |
 | `helpers.codex.approval_policy` | string | `on-request` | Only on-request and never are accepted. |
+| `helpers.junie.trust` | string | `empty` | Use `ask` for normal Junie trust checks, `empty` for new empty helper folders only, or `all` to trust even Git worktrees. Other values are rejected. Trust is process-local. |
 | `helpers.junie.model` | string | `junie-lite` | Independent of the primary model. A missing model blocks launch. |
 | `helpers.junie.effort` | string | `Auto` | An unsupported level blocks the helper. |
 | `executors.codex.enabled` | boolean | `false` | enables Codex launches |

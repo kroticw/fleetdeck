@@ -687,6 +687,7 @@ func serve(parent context.Context, o runOpts) error {
 			choice := junie.Options{Disabled: !current.Junie.Active(), Model: current.Junie.Model, Effort: current.Junie.Effort}
 			if role == executor.Helper {
 				choice.Model, choice.Effort = current.Helpers.Junie.Model, current.Helpers.Junie.Effort
+				choice.Trust = current.JunieHelperTrust()
 			}
 			return choice
 		}

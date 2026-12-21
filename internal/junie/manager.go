@@ -24,6 +24,7 @@ import (
 )
 
 type Options struct {
+	Trust         string
 	Model, Effort string
 	Disabled      bool
 }
@@ -40,6 +41,8 @@ type Manager struct {
 	live     map[executor.Key]*worker
 }
 type worker struct {
+	role     executor.Role
+	resume   bool
 	terminal *codexruntime.Interactive
 	args     []string
 	cwd      string
@@ -194,7 +197,7 @@ func (m *Manager) launch(ctx context.Context, s executor.Session) (executor.Sess
 	}
 	// Reserve an empty Fleetdeck session first. Only after binding the card
 	// does Send start Junie's UI with --prompt, which waits for onboarding.
-	w := &worker{model: s.Model.Value, args: args, cwd: s.CWD, offset: info.Size(), started: make(chan struct{})}
+	w := &worker{role: executor.Role(s.Role), resume: s.NativeID != "", model: s.Model.Value, args: args, cwd: s.CWD, offset: info.Size(), started: make(chan struct{})}
 	m.live[k] = w
 	if s.NativeID != "" {
 		if err := m.open(k, w, ""); err != nil {
@@ -205,13 +208,50 @@ func (m *Manager) launch(ctx context.Context, s executor.Session) (executor.Sess
 	return s, nil
 }
 
+// Evaluate immediately before exec. A helper can be reserved well before
+// delivery, and an empty directory can acquire project configuration meanwhile.
+func (m *Manager) trustProject(mode string, role executor.Role, resume bool, dir string) bool {
+	if role != executor.Helper || mode == "ask" || !filepath.IsAbs(dir) {
+		return false
+	}
+	root := filepath.Join(filepath.Dir(m.dir), "participants", "trees")
+	if filepath.Dir(dir) != root || filepath.Clean(dir) != dir {
+		return false
+	}
+	for _, p := range []string{filepath.Dir(root), root, dir} {
+		info, err := os.Lstat(p)
+		if err != nil || !info.IsDir() || info.Mode().Perm()&0022 != 0 {
+			return false
+		}
+	}
+	if mode == "all" {
+		return true
+	}
+	if resume || (mode != "" && mode != "empty") {
+		return false
+	}
+	items, err := os.ReadDir(dir)
+	return err == nil && len(items) == 0
+}
+
 func (m *Manager) open(k executor.Key, w *worker, prompt string) error {
 	defer close(w.started)
 	args := w.args
 	if prompt != "" {
 		args = append(args, "--prompt", prompt)
 	}
-	term, err := codexruntime.StartInteractive(m.ctx, args, userenv.Environ(), w.cwd)
+	env := userenv.Environ()
+	if w.role == executor.Helper {
+		mode := ""
+		if m.Options != nil {
+			mode = m.Options(w.role).Trust
+		}
+		env = slices.DeleteFunc(env, func(v string) bool { return strings.HasPrefix(v, "JUNIE_TRUST_PROJECT=") })
+		if m.trustProject(mode, w.role, w.resume, w.cwd) {
+			args = append(args, "--trust-project")
+		}
+	}
+	term, err := codexruntime.StartInteractive(m.ctx, args, env, w.cwd)
 	if err != nil {
 		delete(m.live, k)
 		return err

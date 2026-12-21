@@ -58,6 +58,7 @@ public let settingKinds: [String: SettingKind] = [
     "helpers.codex.approval_policy": .string,
     "helpers.junie.model": .string,
     "helpers.junie.effort": .string,
+    "helpers.junie.trust": .string,
     "workers.model": .string, "workers.effort": .string, "workers.permission_mode": .string, "workers.sandbox": .bool,
     "default_executor": .string,
     "executors.codex.board_write": .bool, "executors.codex.enabled": .bool, "executors.codex.model": .string, "executors.codex.effort": .string,

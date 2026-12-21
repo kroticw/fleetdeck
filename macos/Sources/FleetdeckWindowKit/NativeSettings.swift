@@ -512,7 +512,18 @@ private struct JunieCard: View {
                         .disabled(levels.isEmpty)
                 }
             }
-            Small(text: t["set_junie_permissions"])
+            if helper {
+                let trust = page.string("helpers.junie.trust")
+                let mode = trust.isEmpty ? "empty" : trust
+                Field(label: t["set_junie_trust"]) {
+                    Select(options: ["ask", "empty", "all"].map { SettingOption($0, t["set_trust_\($0)"]) }, chosen: mode) {
+                        model.choose("helpers.junie.trust", $0)
+                    }
+                    Small(text: t["set_trust_\(mode)_hint"])
+                }
+            } else {
+                Small(text: t["set_junie_permissions"])
+            }
         }
         .alert(t["set_junie_paid"], isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }), presenting: pending) { id in
             Button(t["set_junie_use"]) { choose(id) }

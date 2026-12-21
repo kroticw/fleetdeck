@@ -147,3 +147,19 @@ func TestIndependentHelperOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestJunieHelperTrustRoundTrip(t *testing.T) {
+	store, _ := settingsFixture(t)
+	if got := settingValues(store.collector.Config())["helpers.junie.trust"]; got != "empty" {
+		t.Fatal(got)
+	}
+	for _, mode := range []string{"ask", "all", "empty"} {
+		p, err := store.write(t.Context(), map[string]any{"helpers.junie.trust": mode})
+		if err != nil || p.(settingsPage).Values["helpers.junie.trust"] != mode {
+			t.Fatal(mode, err)
+		}
+	}
+	if _, err := store.write(t.Context(), map[string]any{"helpers.junie.trust": "unknown"}); !errors.Is(err, server.ErrBadSettings) {
+		t.Fatal(err)
+	}
+}
