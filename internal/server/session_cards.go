@@ -29,7 +29,18 @@ func (d Deps) handleSessionCards(w http.ResponseWriter, r *http.Request) {
 	if d.Previous != nil {
 		previous = d.Previous(key)
 	}
-	cards, err := board.SessionCards(d.BoardDir, key, previous...)
+	participated := func(id string) bool {
+		if d.TeamView == nil || id == "" {
+			return false
+		}
+		for _, job := range d.TeamView(d.BoardDir, id).Jobs {
+			if job.Session == key {
+				return true
+			}
+		}
+		return false
+	}
+	cards, err := board.SessionCardsIncluding(d.BoardDir, key, participated, previous...)
 	switch {
 	case errors.Is(err, board.ErrNoCardsDir):
 		fail(w, http.StatusServiceUnavailable, err.Error())

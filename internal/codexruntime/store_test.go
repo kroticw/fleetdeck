@@ -292,3 +292,16 @@ func TestOrchestratorDoesNotRequireDummyCard(t *testing.T) {
 		t.Fatal("missing fleet board accepted")
 	}
 }
+
+func TestHelperDoesNotOwnCardOrBoard(t *testing.T) {
+	r := runtimeRecord()
+	r.Role = "helper"
+	r.Board, r.Card = "", ""
+	if err := validRecord(r, r.Key); err != nil {
+		t.Fatal(err)
+	}
+	r.Board = "/board"
+	if err := validRecord(r, r.Key); err == nil {
+		t.Fatal("accepted a board grant for a helper")
+	}
+}

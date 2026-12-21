@@ -15,6 +15,7 @@ import (
 	"github.com/kroticw/fleetdeck/internal/fleet"
 	"github.com/kroticw/fleetdeck/internal/orchestrator"
 	"github.com/kroticw/fleetdeck/internal/server"
+	"github.com/kroticw/fleetdeck/internal/team"
 	"github.com/kroticw/fleetdeck/internal/workspace"
 )
 
@@ -360,5 +361,84 @@ func TestSharedDevCannotResumeASessionRetiredByTheMainPanel(t *testing.T) {
 		if err := d.ResumeSession("b0000001"); !errors.Is(err, executor.ErrConflict) {
 			t.Errorf("%s: resume returned %v", state, err)
 		}
+	}
+}
+
+func TestNewCardHelperDefaultsDoNotRewriteExistingCards(t *testing.T) {
+	path, cfg, c, _ := twoFleetPanel(t, "")
+	tm, err := team.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolve := newFleets(runOpts{configPath: path, teams: tm}, deadDaemon(t), c)
+	fd, err := resolve("B")
+	if err != nil {
+		t.Fatal(err)
+	}
+	makeCard := func(name string) string {
+		t.Helper()
+		p, e := fd.CreateCard(board.NewCard{Title: name, Zone: "planned"})
+		if e != nil {
+			t.Fatal(e)
+		}
+		row, e := board.ParseCard(p)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return row.ID
+	}
+	old := makeCard("Before")
+	cfg.Helpers.Allowed = []string{"junie"}
+	c.ApplySettings(cfg)
+	fresh := makeCard("During")
+	cfg.Helpers.Allowed = nil
+	c.ApplySettings(cfg)
+	last := makeCard("After")
+	if len(tm.View(fd.BoardDir, old).Allowed) != 0 || len(tm.View(fd.BoardDir, last).Allowed) != 0 || strings.Join(tm.View(fd.BoardDir, fresh).Allowed, ",") != "junie" {
+		t.Fatal("defaults changed an existing card")
+	}
+}
+
+func TestRecordedClaudeHelperCannotBecomeOrchestrator(t *testing.T) {
+	path, cfg, c, _ := twoFleetPanel(t, "")
+	dir := t.TempDir()
+	tm, err := team.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := cfg.FleetList()[0]
+	if err = tm.Initialize(f.BoardPath, "test", []string{"claude"}); err != nil {
+		t.Fatal(err)
+	}
+	svc := team.Services{Card: func() (board.Card, error) { return board.Card{ID: "test", Session: "123456", Stage: "active"}, nil },
+		Checkout: func(context.Context, board.Card, string) (string, string, error) { return "test", "base", nil },
+		Start:    func(context.Context, string, string, string) (string, error) { return "aa223344", nil }}
+	if _, err = tm.Do(t.Context(), f.BoardPath, svc, team.Request{Owner: "123456", Action: "delegate", Text: "check", Provider: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	tm, err = team.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := runOpts{configPath: path, teams: tm}
+	dc := fakeDaemon(t, `{"short":"aa223344","state":"idle"}`)
+	w := fleetAppointer(o, f, dc, c)
+	if err = w.Vet("aa223344"); !errors.Is(err, server.ErrOrchestratorTaken) {
+		t.Fatal(err)
+	}
+	fd, err := newFleets(o, dc, c)(f.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = fd.SetOrchestratorSession("aa223344"); !errors.Is(err, server.ErrOrchestratorTaken) {
+		t.Fatal(err)
+	}
+	got, err := fd.Appoint(t.Context(), orchestrator.Request{Session: "aa223344"})
+	if err != nil || got.OK || len(got.Steps) != 1 {
+		t.Fatal(got, err)
+	}
+	ops := transferOps(o, c, dc, f, w, nil)
+	if _, err = ops.Inspect(t.Context(), orchestrator.TransferRequest{Kind: "orchestrator", Executor: "claude", ExpectedSession: f.Orchestrator, TargetSession: "aa223344"}); !errors.Is(err, executor.ErrConflict) {
+		t.Fatal(err)
 	}
 }

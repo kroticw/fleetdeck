@@ -22,16 +22,28 @@ type FleetReply struct {
 	OK          bool
 }
 
-func FleetTools() []any {
+func toolsFor(role executor.Role) []any {
 	tool := func(name, description string, fields ...string) any {
 		props := map[string]any{}
 		for _, key := range fields {
 			props[key] = map[string]any{"type": "string"}
 		}
 		if name == "fleet_create_card" {
-			props["executor"] = map[string]any{"type": "string", "enum": []string{"claude", "codex"}}
+			props["executor"] = map[string]any{"type": "string", "enum": []string{"claude", "codex", "junie"}}
 		}
 		return map[string]any{"type": "function", "name": name, "description": description, "inputSchema": map[string]any{"type": "object", "properties": props, "additionalProperties": false, "required": append([]string{}, fields...)}}
+	}
+	switch role {
+	case executor.Helper:
+		return []any{tool("team_context", "Read the latest task, shared log and linked artifact paths from your assigned card.")}
+	case executor.Worker:
+		return []any{
+			tool("team_delegate", "Start one isolated helper for this card. Use only executors allowed by the operator. Returns a job ID. Use team_result to collect it.", "provider", "task"),
+			tool("team_result", "Read your own helper's status, result and Git worktree. Call again if it is still working.", "id"),
+		}
+	case executor.Orchestrator:
+	default:
+		return nil
 	}
 	return []any{
 		tool("fleet_status", "List this fleet's cards, owners and stages."),
@@ -40,23 +52,36 @@ func FleetTools() []any {
 	}
 }
 
+func FleetTools() []any { return toolsFor(executor.Orchestrator) }
+func toolRole(name string) executor.Role {
+	switch name {
+	case "fleet_status", "fleet_create_card", "fleet_dispatch":
+		return executor.Orchestrator
+	case "team_delegate", "team_result":
+		return executor.Worker
+	case "team_context":
+		return executor.Helper
+	}
+	return ""
+}
+
 func fleetRequest(m nativeMessage) (FleetCall, bool) {
 	var call FleetCall
 	if m.Method != "item/tool/call" || json.Unmarshal(m.Params, &call) != nil {
 		return call, false
 	}
 	call.Token = m.Token
-	return call, call.Tool == "fleet_status" || call.Tool == "fleet_create_card" || call.Tool == "fleet_dispatch"
+	return call, toolRole(call.Tool) != ""
 }
 
 func claimFleet(c *nativeControl, s *runtimeState) (FleetCall, error) {
 	r := s.snapshot()
-	if r.Role != executor.Orchestrator || r.ThreadID == "" {
+	if r.ThreadID == "" || r.Role == "" {
 		return FleetCall{}, executor.ErrUnsupported
 	}
 	for _, m := range c.pending() {
 		call, ok := fleetRequest(m)
-		if !ok {
+		if !ok || toolRole(call.Tool) != r.Role {
 			continue
 		}
 		var p struct{ ThreadID, CallID string }

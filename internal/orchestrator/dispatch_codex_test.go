@@ -144,3 +144,43 @@ func TestCodexAppointmentUsesBoardInsteadOfWorkerCard(t *testing.T) {
 		t.Fatalf("appointment %+v %+v %v", res, got, err)
 	}
 }
+
+func TestJunieCannotLeadFleet(t *testing.T) {
+	_, err := (&Appointer{}).Appoint(t.Context(), Request{New: true, Executor: "junie"})
+	if !errors.Is(err, ErrBadRequest) {
+		t.Fatal(err)
+	}
+	_, err = NewTransfers(t.TempDir()).Do(t.Context(), "fleet", "", TransferRequest{Kind: "orchestrator", Executor: "junie"}, TransferOps{})
+	if !errors.Is(err, ErrBadRequest) {
+		t.Fatal(err)
+	}
+}
+
+func TestDispatchReleasesUnboundJunieReservation(t *testing.T) {
+	f := newWorker()
+	f.setErr = errors.New("stale assignment")
+	d, path := dispatcher(t, f)
+	if err := os.WriteFile(path, []byte(strings.Replace(workCard, "stage: new", "stage: new\nexecutor: junie", 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	key := executor.Key(strings.Replace(codexKey, "codex:", "junie:", 1))
+	stopped := false
+	a := executor.Adapter{ID: executor.Junie,
+		Start: func(context.Context, executor.StartRequest) (executor.Session, error) {
+			return executor.Session{Key: key}, nil
+		},
+		Send: func(context.Context, executor.Key, executor.Message) (executor.Receipt, error) {
+			t.Fatal("sent before binding")
+			return executor.Receipt{}, nil
+		},
+		Stop: func(_ context.Context, k executor.Key) error { stopped = k == key; return nil }}
+	var err error
+	d.Executors, err = executor.NewRegistry(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := d.Dispatch(t.Context(), Work{Card: path})
+	if err != nil || result.OK || !stopped {
+		t.Fatal(result, err)
+	}
+}

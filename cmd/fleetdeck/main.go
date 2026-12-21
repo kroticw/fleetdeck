@@ -33,14 +33,17 @@ import (
 
 	"github.com/kroticw/fleetdeck/internal/board"
 	"github.com/kroticw/fleetdeck/internal/buildinfo"
+	"github.com/kroticw/fleetdeck/internal/codexruntime"
 	"github.com/kroticw/fleetdeck/internal/config"
 	"github.com/kroticw/fleetdeck/internal/daemon"
 	"github.com/kroticw/fleetdeck/internal/domains"
 	"github.com/kroticw/fleetdeck/internal/fleet"
 	"github.com/kroticw/fleetdeck/internal/jobs"
+	"github.com/kroticw/fleetdeck/internal/junie"
 	"github.com/kroticw/fleetdeck/internal/notify"
 	"github.com/kroticw/fleetdeck/internal/server"
 	"github.com/kroticw/fleetdeck/internal/state"
+	"github.com/kroticw/fleetdeck/internal/team"
 	"github.com/kroticw/fleetdeck/internal/usage"
 	"github.com/kroticw/fleetdeck/internal/userenv"
 	"github.com/kroticw/fleetdeck/internal/version"
@@ -387,6 +390,12 @@ func setSessionLabel(configPath string, collector *Collector, sessionID, label s
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "team" {
+		if err := teamCommand(os.Args[2:]); err != nil {
+			log.Fatalf("fleetdeck team: %v", err)
+		}
+		return
+	}
 	// The subcommand is read before any flag is defined or parsed: `fleetdeck init`
 	// has flags of its own (--board, --force) and none of the panel's, and
 	// flag.Parse would reject them as unknown before init ever ran. Without a
@@ -508,6 +517,11 @@ func run(configPath, standSocket string, owner int) error {
 
 // runOpts is what the command line hands the panel.
 type runOpts struct {
+	teamConnect             func(context.Context, string, executor.Key) (codexruntime.Record, teamRPC, error)
+	teams                   *team.Manager
+	teamPort                int
+	teamExe                 string
+	junie                   *junie.Manager
 	configPath, standSocket string
 	shareSessions           bool
 	primary                 *sharedPanel
@@ -668,6 +682,28 @@ func serve(parent context.Context, o runOpts) error {
 	uf := usage.NewFetcher(usage.KeychainToken, usage.Endpoint, usageTTL)
 	collector := NewCollector(cfg, dc, uf, projectsDir(claudeDir))
 	collector.codexState = o.runtimeDir()
+	if o.standSocket == "" && !o.shareSessions {
+		o.junie = junie.New(ctx, filepath.Join(filepath.Dir(codexStateDir(o.configPath)), "junie"), junie.Executable())
+		o.junie.Options = func(role executor.Role) junie.Options {
+			current := collector.Config()
+			choice := junie.Options{Disabled: !current.Junie.Active(), Model: current.Junie.Model, Effort: current.Junie.Effort}
+			if role == executor.Helper {
+				choice.Model, choice.Effort = current.Helpers.Junie.Model, current.Helpers.Junie.Effort
+				choice.Trust = current.JunieHelperTrust()
+			}
+			return choice
+		}
+		collector.junie = o.junie
+		o.teamPort = ln.Addr().(*net.TCPAddr).Port
+		o.teamExe, err = os.Executable()
+		if err != nil {
+			return err
+		}
+		o.teams, err = team.Open(filepath.Join(filepath.Dir(codexStateDir(o.configPath)), "participants"))
+		if err != nil {
+			return err
+		}
+	}
 	// Domains live beside the configuration file, in a file the panel owns.
 	if collector.domains, err = domains.Open(domainsPath(o.configPath), homeDir); err != nil {
 		return err
@@ -692,6 +728,11 @@ func serve(parent context.Context, o runOpts) error {
 	live := &liveFleets{ctx: ctx, collector: collector, watch: watch, refresh: p.refresh, changes: changes}
 	o.transfers = orchestrator.NewTransfers(filepath.Join(filepath.Dir(o.configPath), "transfers"))
 	d := deps(p, dc, collector, cfg, o)
+	if o.teams != nil {
+		d.TeamView = o.teams.View
+		d.HelperAssignment = o.teams.Assignment
+		d.TeamPID, d.OperatorPID = teamClientPID, o.owner
+	}
 	d.External = externalCodex(o, collector, false)
 	d.CodexLibrary = externalCodex(o, collector, true)
 	d.BeginEdit = beginCardEdit(o)

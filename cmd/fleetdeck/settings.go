@@ -14,6 +14,7 @@ import (
 
 	"github.com/kroticw/fleetdeck/internal/codexruntime"
 	"github.com/kroticw/fleetdeck/internal/config"
+	"github.com/kroticw/fleetdeck/internal/junie"
 	"github.com/kroticw/fleetdeck/internal/orchestrator"
 	"github.com/kroticw/fleetdeck/internal/server"
 	"github.com/kroticw/fleetdeck/internal/userenv"
@@ -41,6 +42,21 @@ type setting struct {
 // docs, orchestrator) and session labels have their own places and are not
 // here.
 var settings = map[string]setting{
+	"executors.junie.enabled":         {kindBool, false},
+	"executors.junie.model":           {kindString, false},
+	"executors.junie.effort":          {kindString, false},
+	"helpers.allowed":                 {kindList, false},
+	"helpers.claude.model":            {kindString, false},
+	"helpers.claude.effort":           {kindString, false},
+	"helpers.claude.permission_mode":  {kindString, false},
+	"helpers.claude.sandbox":          {kindBool, false},
+	"helpers.codex.model":             {kindString, false},
+	"helpers.codex.effort":            {kindString, false},
+	"helpers.codex.sandbox":           {kindString, false},
+	"helpers.codex.approval_policy":   {kindString, false},
+	"helpers.junie.model":             {kindString, false},
+	"helpers.junie.trust":             {kindString, false},
+	"helpers.junie.effort":            {kindString, false},
 	"workers.model":                   {kindString, false},
 	"workers.effort":                  {kindString, false},
 	"workers.permission_mode":         {kindString, false},
@@ -79,6 +95,21 @@ var settings = map[string]setting{
 // settingValues is c as the settings page reads it, one value per key.
 func settingValues(c config.Config) map[string]any {
 	return map[string]any{
+		"executors.junie.enabled":         c.Junie.Active(),
+		"executors.junie.model":           c.Junie.Model,
+		"executors.junie.effort":          c.Junie.Effort,
+		"helpers.allowed":                 c.Helpers.Allowed,
+		"helpers.claude.model":            c.Helpers.Claude.Model,
+		"helpers.claude.effort":           c.Helpers.Claude.Effort,
+		"helpers.claude.permission_mode":  c.Helpers.Claude.PermissionMode,
+		"helpers.claude.sandbox":          c.ClaudeHelper().Sandbox,
+		"helpers.codex.model":             c.Helpers.Codex.Model,
+		"helpers.codex.effort":            c.Helpers.Codex.Effort,
+		"helpers.codex.sandbox":           c.CodexHelper().Sandbox,
+		"helpers.codex.approval_policy":   c.CodexHelper().ApprovalPolicy,
+		"helpers.junie.model":             c.Helpers.Junie.Model,
+		"helpers.junie.trust":             c.JunieHelperTrust(),
+		"helpers.junie.effort":            c.Helpers.Junie.Effort,
 		"workers.model":                   c.Workers.Model,
 		"workers.effort":                  c.Workers.Effort,
 		"workers.permission_mode":         c.Workers.PermissionMode,
@@ -128,7 +159,14 @@ func durationText(d time.Duration) string {
 }
 
 // settingsPage is what GET /api/settings answers.
+type junieChoices struct {
+	Version      string        `json:"version,omitempty"`
+	VersionError string        `json:"versionError,omitempty"`
+	Models       []junie.Model `json:"models"`
+	ModelsError  string        `json:"modelsError,omitempty"`
+}
 type settingsPage struct {
+	Junie   junieChoices   `json:"junie"`
 	Values  map[string]any `json:"values"`
 	Restart []string       `json:"restart"`
 	Claude  claudeChoices  `json:"claude"`
@@ -189,6 +227,22 @@ func (s *settingsStore) page(ctx context.Context) (any, error) {
 	wg.Go(func() {
 		page.Codex.Version, page.Codex.VersionError = s.versions.of(ctx, codexArgv(cfg.Codex))
 	})
+	if s.o.junie != nil {
+		wg.Go(func() {
+			cli := junie.Executable()
+			if cli == "" {
+				page.Junie.VersionError = "junie not found in PATH"
+				return
+			}
+			page.Junie.Version, page.Junie.VersionError = s.versions.of(ctx, []string{cli, "--version"})
+			models, err := junie.Models(ctx, cli, "")
+			if err != nil {
+				page.Junie.ModelsError = err.Error()
+				return
+			}
+			page.Junie.Models = models
+		})
+	}
 	if codexAllowed(s.o, cfg) {
 		wg.Go(func() {
 			home, err := codexHome(cfg.Codex, userenv.Environ())

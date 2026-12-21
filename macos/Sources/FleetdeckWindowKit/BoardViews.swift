@@ -797,7 +797,7 @@ private struct NewCardPanel: View {
                 Segments(values: newCardZones, chosen: $model.form.zone, material: m, label: { t["zone_\($0)"] }, dot: { $0 })
             }
             let executor = field(t["new_card_executor"]) {
-                Segments(values: newCardExecutors, chosen: $model.form.executor, material: m, label: { t["executor_\($0)"] },
+                Segments(values: model.form.executors, chosen: $model.form.executor, material: m, label: { $0 == "junie" ? (model.snapshot?.junieLabel(helper: false) ?? "Junie") : t["executor_\($0)"] },
                          dot: { _ in nil })
             }
             ViewThatFits(in: .horizontal) {

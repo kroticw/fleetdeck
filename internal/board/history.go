@@ -35,6 +35,12 @@ type SessionCard struct {
 // empty short id: an untaken card's session field is empty too, and matching
 // the two would hand every untaken card to a session nobody named.
 func SessionCards(boardDir, short string, previous ...string) ([]SessionCard, error) {
+	return SessionCardsIncluding(boardDir, short, nil, previous...)
+}
+
+// SessionCardsIncluding includes helper participation without treating a
+// participant as the owner or adding it to the transfer journal.
+func SessionCardsIncluding(boardDir, short string, participated func(string) bool, previous ...string) ([]SessionCard, error) {
 	history := []SessionCard{}
 	onBoard, err := Scan(boardDir)
 	if err != nil {
@@ -52,7 +58,7 @@ func SessionCards(boardDir, short string, previous ...string) ([]SessionCard, er
 		archived bool
 	}{{onBoard, false}, {archived, true}} {
 		for _, c := range group.cards {
-			if strings.TrimSpace(c.Session) != short && !slices.ContainsFunc(previous, func(p string) bool { return filepath.Base(p) == filepath.Base(c.Path) }) {
+			if strings.TrimSpace(c.Session) != short && (participated == nil || !participated(c.ID)) && !slices.ContainsFunc(previous, func(p string) bool { return filepath.Base(p) == filepath.Base(c.Path) }) {
 				continue
 			}
 			history = append(history, SessionCard{

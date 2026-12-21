@@ -29,7 +29,22 @@ fleetdeck is configured with a single YAML file. This page lists every key it re
 | `workers.permission_mode` | string | unset (`auto`) | not one of the CLI's modes: `workers.permission_mode "%s" is not one of acceptEdits, auto, bypassPermissions, manual, dontAsk, plan` |
 | `workers.sandbox` | boolean | `false` (the worker runs **without** the sandbox) | not validated (must be a boolean) |
 | `workers.effort` | string | unset (the CLI's default) | not one of the CLI's levels: `workers.effort "%s" is not one of low, medium, high, xhigh, max` |
-| `default_executor` | string | `claude` | `claude` or `codex`; selecting Codex requires it to be enabled; affects new cards only |
+| `default_executor` | string | `claude` | Choose claude, codex or junie for new cards. A disabled default is rejected. |
+| `executors.junie.enabled` | boolean | `true` | Allows Junie to start and resume sessions. |
+| `executors.junie.model` | string | `junie-lite` | Must appear in the Junie catalog at launch. No automatic replacement. |
+| `executors.junie.effort` | string | `Auto` | An unsupported effort prevents launch. |
+| `helpers.allowed` | list | `[]` | Initial permissions on new cards. Unknown and duplicate names are rejected. |
+| `helpers.claude.model` | string | `workers.model` | Overrides the worker model for Claude Code helpers. |
+| `helpers.claude.effort` | string | `workers.effort` | Invalid levels are rejected. |
+| `helpers.claude.permission_mode` | string | `auto` | Uses the same allowed values as workers.permission_mode. |
+| `helpers.claude.sandbox` | boolean | `true` | Controls the Claude helper shell sandbox independently. |
+| `helpers.codex.model` | string | `executors.codex.model` | Overrides the model for Codex helpers. |
+| `helpers.codex.effort` | string | `executors.codex.effort` | A level unsupported by the model can prevent launch. |
+| `helpers.codex.sandbox` | string | `workspace-write` | Sets helper write access. Invalid sandbox names are rejected. |
+| `helpers.codex.approval_policy` | string | `on-request` | Only on-request and never are accepted. |
+| `helpers.junie.trust` | string | `empty` | Use `ask` for normal Junie trust checks, `empty` for new empty helper folders only, or `all` to trust even Git worktrees. Other values are rejected. Trust is process-local. |
+| `helpers.junie.model` | string | `junie-lite` | Independent of the primary model. A missing model blocks launch. |
+| `helpers.junie.effort` | string | `Auto` | An unsupported level blocks the helper. |
 | `executors.codex.enabled` | boolean | `false` | enables Codex launches |
 | `executors.codex.command` | list of strings | unset (resolved Codex executable) | first element must be an absolute executable path; arguments must be non-empty; never interpreted by a shell |
 | `executors.codex.home` | absolute path | unset (existing `CODEX_HOME` or Codex default) | relative paths are rejected; Fleetdeck does not create a new authentication home |

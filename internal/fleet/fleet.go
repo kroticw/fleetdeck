@@ -109,6 +109,9 @@ func Validate(fleets []Fleet) error {
 			})
 		}
 		names[f.Name] = i
+		if strings.HasPrefix(f.Orchestrator, "junie:") {
+			return invalid(i, "Junie can only run as a worker")
+		}
 		if f.Orchestrator != "" {
 			if j, taken := orchestrators[f.Orchestrator]; taken {
 				return collision(i, j, "orchestrator", func(where func(int) string) string {

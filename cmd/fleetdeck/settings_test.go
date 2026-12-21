@@ -114,3 +114,52 @@ func TestTheLimitsLabelsAreWrittenFromTheSettingsPage(t *testing.T) {
 		t.Fatalf("file:\n%s", raw)
 	}
 }
+
+func TestIndependentHelperOptions(t *testing.T) {
+	store, path := settingsFixture(t)
+	_, err := store.write(t.Context(), map[string]any{
+		"workers.model": "sonnet", "workers.effort": "max", "workers.sandbox": false,
+		"executors.codex.enabled": true, "executors.codex.model": "model-a", "executors.codex.effort": "high", "executors.codex.sandbox": "danger-full-access", "executors.codex.approval_policy": "never",
+		"executors.junie.enabled": true, "executors.junie.model": "other", "default_executor": "junie", "helpers.allowed": []any{"junie", "codex"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := cfg.ClaudeHelper(), cfg.CodexHelper()
+	if !a.Sandbox || a.Model != "sonnet" || a.Effort != "max" || b.Model != "model-a" || b.Effort != "high" || b.BoardWrite || b.Sandbox != "workspace-write" || b.ApprovalPolicy != "on-request" || cfg.Helpers.Junie.Model != "" {
+		t.Fatal(a, b, cfg.Helpers)
+	}
+	_, err = store.write(t.Context(), map[string]any{"helpers.codex.model": "model-b", "helpers.codex.effort": "low", "helpers.claude.model": "opus", "helpers.claude.sandbox": false, "helpers.junie.model": "junie-lite", "helpers.junie.effort": "high"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg = store.collector.Config()
+	if cfg.CodexHelper().Model != "model-b" || cfg.Codex.Model != "model-a" || cfg.ClaudeHelper().Model != "opus" || cfg.ClaudeHelper().Sandbox || cfg.Helpers.Junie.Model != "junie-lite" || len(cfg.Helpers.Allowed) != 2 {
+		t.Fatal("helper settings lost")
+	}
+	for _, v := range []map[string]any{{"executors.junie.enabled": false}, {"helpers.allowed": []any{"unknown"}}, {"helpers.claude.effort": "bad"}} {
+		if _, err = store.write(t.Context(), v); err == nil {
+			t.Fatal("accepted", v)
+		}
+	}
+}
+
+func TestJunieHelperTrustRoundTrip(t *testing.T) {
+	store, _ := settingsFixture(t)
+	if got := settingValues(store.collector.Config())["helpers.junie.trust"]; got != "empty" {
+		t.Fatal(got)
+	}
+	for _, mode := range []string{"ask", "all", "empty"} {
+		p, err := store.write(t.Context(), map[string]any{"helpers.junie.trust": mode})
+		if err != nil || p.(settingsPage).Values["helpers.junie.trust"] != mode {
+			t.Fatal(mode, err)
+		}
+	}
+	if _, err := store.write(t.Context(), map[string]any{"helpers.junie.trust": "unknown"}); !errors.Is(err, server.ErrBadSettings) {
+		t.Fatal(err)
+	}
+}

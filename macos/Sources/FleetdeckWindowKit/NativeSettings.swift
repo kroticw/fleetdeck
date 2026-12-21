@@ -27,6 +27,7 @@ final class SettingsModel {
     /// Bumped to bring section into view.
     private(set) var scrollAsk = 0
     var advancedOpen = false
+    private(set) var savingDefaults = false
 
     @ObservationIgnored private(set) var endpoints: PanelEndpoints?
     @ObservationIgnored private var client: PanelClient?
@@ -86,7 +87,10 @@ final class SettingsModel {
     /// refusal said over it and nothing applied.
     func write(_ values: [String: SettingWrite]) {
         guard let client, page != nil else { return }
+        let defaults = values["helpers.allowed"] != nil
+        if defaults { savingDefaults = true }
         tasks.run { [weak self] in
+            defer { if defaults { self?.savingDefaults = false } }
             let result: Result<SettingsPage, Refusal>
             do throws(Refusal) { result = .success(try await client.writeSettings(values)) } catch { result = .failure(error) }
             guard let self, !Task.isCancelled else { return }
@@ -279,6 +283,7 @@ private struct SettingsLayout: View {
 }
 
 private struct SettingsMain: View {
+    @State private var helpers = false
     let model: SettingsModel
     let page: SettingsPage
 
@@ -291,18 +296,28 @@ private struct SettingsMain: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 H1(text: t["set_nav_executors"])
-                Text(t["set_exec_hint"]).foregroundStyle(SetInk.muted)
+                Text(t[helpers ? "set_helper_access" : "set_exec_hint"]).foregroundStyle(SetInk.muted)
             }
             .id(SettingsSection.executors.rawValue)
-            HStack(alignment: .top, spacing: 16) {
-                ClaudeCard(model: model, page: page)
-                CodexCard(model: model, page: page)
+            Segmented(options: [SettingOption("worker", t["set_worker_role"]), SettingOption("helper", t["set_helper_role"])],
+                      chosen: helpers ? "helper" : "worker", label: t["set_nav_executors"]) { helpers = $0.value == "helper" }
+            if helpers {
+                HelperDefaults(model: model, page: page)
             }
-            Card(row: true) {
-                Titles(title: t["set_default_exec"], hint: t["set_default_exec_hint"], heading: true)
-                Spacer(minLength: 16)
-                Segmented(options: page.defaultExecutors(), chosen: page.string("default_executor"), label: t["set_default_exec"]) {
-                    model.choose("default_executor", $0)
+            HStack(alignment: .top, spacing: 16) {
+                ClaudeCard(model: model, page: page, helper: helpers)
+                CodexCard(model: model, page: page, helper: helpers)
+            }
+            .id(helpers)
+            JunieCard(model: model, page: page, helper: helpers)
+                .id(helpers ? "junie-helper" : "junie-worker")
+            if !helpers {
+                Card(row: true) {
+                    Titles(title: t["set_default_exec"], hint: t["set_default_exec_hint"], heading: true)
+                    Spacer(minLength: 8)
+                    Segmented(options: page.defaultExecutors(), chosen: page.string("default_executor"), label: t["set_default_exec"]) {
+                        model.choose("default_executor", $0)
+                    }
                 }
             }
             H1(text: t["set_nav_notify"]).padding(.top, 12).id(SettingsSection.notify.rawValue)
@@ -319,40 +334,74 @@ private struct SettingsMain: View {
 
 // --- the cards ---------------------------------------------------------------------------------
 
-private struct ClaudeCard: View {
+private struct HelperDefaults: View {
     let model: SettingsModel
     let page: SettingsPage
 
     var body: some View {
         let t = model.strings
+        let selected = page.list("helpers.allowed")
+        Card {
+            Titles(title: t["set_helper_defaults"], hint: t["set_helper_hint"], heading: true)
+            HelperChoices(selected: selected, codex: page.bool("executors.codex.enabled"), junie: page.bool("executors.junie.enabled"),
+                          junieLabel: page.junieModel(helper: true) == "junie-lite" ? "Junie Lite" : "Junie") { id in
+                let next = selected.contains(id) ? selected.filter { $0 != id } : selected + [id]
+                model.write("helpers.allowed", .list(next))
+            }
+            .disabled(model.savingDefaults)
+        }
+    }
+}
+
+private struct ClaudeCard: View {
+    let model: SettingsModel
+    let page: SettingsPage
+    let helper: Bool
+    private var prefix: String { helper ? "helpers.claude." : "workers." }
+    @State private var custom = false
+
+    var body: some View {
+        let t = model.strings
         let c = page.claude
-        let models = page.claudeModels(t)
         let status = page.claudeStatus(t)
+        let models = page.claudeModels(t)
+        let value = page.string(prefix + "model")
+        let other = helper ? (custom || (!value.isEmpty && !c.models.contains(value))) : models.other
         Card {
             HStack(spacing: 12) {
                 Titles(title: "Claude Code", hint: c.version.isEmpty ? t["set_not_found"] : "CLI \(c.version)", heading: true, small: false)
                 Spacer()
-                Switch(on: true, label: "Claude Code", disabled: true) {}
+                if !helper { Switch(on: true, label: "Claude Code", disabled: true) {} }
             }
-            Status(ok: status.ok, words: status.words)
+            Status(ok: status.ok, words: helper && status.ok ? t["set_connected"] : status.words)
             Field(label: t["set_model"]) {
-                Select(options: models.options, chosen: models.chosen) { model.pickModel($0.value) }
+                if helper {
+                    let options = [SettingOption("", t["set_inherit"])] + c.models.map { SettingOption($0, $0.capitalized) }
+                        + [SettingOption(otherModel, t["set_model_other"])]
+                    Select(options: options, chosen: other ? otherModel : value) {
+                        custom = $0.value == otherModel
+                        if !custom { model.choose(prefix + "model", $0) }
+                    }
+                } else {
+                    Select(options: models.options, chosen: models.chosen) { model.pickModel($0.value) }
+                }
             }
-            if models.other {
-                Field(label: t["set_model_other_label"]) { TextInput(model: model, key: "workers.model") }
+            if other {
+                Field(label: t["set_model_other_label"]) { TextInput(model: model, key: prefix + "model") }
             }
             Field(label: t["set_effort"]) {
-                Segmented(options: page.claudeEfforts(t), chosen: page.string("workers.effort"), wide: true, label: "\(t["set_effort"]) Claude") {
-                    model.choose("workers.effort", $0)
+                Select(options: helper ? page.helperEfforts("claude", t) : page.claudeEfforts(t), chosen: page.string(prefix + "effort")) {
+                    model.choose(prefix + "effort", $0)
                 }
             }
             Field(label: t["set_permissions"]) {
-                Select(options: page.claudeModes(t), chosen: page.string("workers.permission_mode")) { model.choose("workers.permission_mode", $0) }
+                Select(options: page.claudeModes(t), chosen: page.string(prefix + "permission_mode")) { model.choose(prefix + "permission_mode", $0) }
             }
             HStack(spacing: 12) {
                 Titles(title: t["set_sandbox"], hint: t["set_sandbox_hint"])
                 Spacer()
-                Switch(on: page.bool("workers.sandbox"), label: t["set_sandbox"]) { model.write("workers.sandbox", .bool(!page.bool("workers.sandbox"))) }
+                let key = prefix + "sandbox"
+                Switch(on: page.bool(key), label: t["set_sandbox"]) { model.write(key, .bool(!page.bool(key))) }
             }
         }
     }
@@ -361,48 +410,126 @@ private struct ClaudeCard: View {
 private struct CodexCard: View {
     let model: SettingsModel
     let page: SettingsPage
+    let helper: Bool
+    private var prefix: String { helper ? "helpers.codex." : "executors.codex." }
 
     var body: some View {
         let t = model.strings
         let c = page.codex
         let enabled = page.bool("executors.codex.enabled")
         let status = page.codexStatus(t)
-        let approval = page.approval
+        let approval = approvals.first { $0.sandbox == page.string(prefix + "sandbox") && $0.policy == page.string(prefix + "approval_policy") }
         Card {
             HStack(spacing: 12) {
                 Titles(title: "Codex", hint: c.version.isEmpty ? t["set_not_found"] : "codex-cli \(c.version)", heading: true, small: false)
                 Spacer()
-                Switch(on: enabled, label: "Codex") { model.write("executors.codex.enabled", .bool(!enabled)) }
+                if !helper { Switch(on: enabled, label: "Codex") { model.write("executors.codex.enabled", .bool(!enabled)) } }
             }
             Status(ok: status.ok, words: status.words)
             Field(label: t["set_model"]) {
                 if let options = page.codexModels(t) {
-                    Select(options: options, chosen: page.string("executors.codex.model")) { model.choose("executors.codex.model", $0) }
+                    let choices = helper ? [SettingOption("", t["set_inherit"])] + c.models.map { SettingOption($0.id, $0.id) } : options
+                    Select(options: choices, chosen: page.string(prefix + "model")) {
+                        if helper { model.write([prefix + "model": .string($0.value), prefix + "effort": .string("")]) }
+                        else { model.choose("executors.codex.model", $0) }
+                    }
                 } else {
-                    TextInput(model: model, key: "executors.codex.model", placeholder: t["set_model_codex_default"])
+                    TextInput(model: model, key: prefix + "model", placeholder: t[helper ? "set_inherit" : "set_model_codex_default"])
                 }
             }
             if !c.modelsError.isEmpty, enabled { Small(text: c.modelsError) }
             Field(label: t["set_effort"]) {
-                Segmented(options: page.codexEfforts(t), chosen: page.string("executors.codex.effort"), wide: true, label: "\(t["set_effort"]) Codex") {
-                    model.choose("executors.codex.effort", $0)
+                Select(options: helper ? page.helperEfforts("codex", t) : page.codexEfforts(t), chosen: page.string(prefix + "effort")) {
+                    model.choose(prefix + "effort", $0)
                 }
                 Small(text: t["set_effort_codex_hint"])
             }
             Field(label: t["set_approvals"]) {
-                Segmented(options: page.approvalOptions(t), chosen: approval?.id ?? "", wide: true, label: t["set_approvals"]) {
-                    model.choose("approvals", $0)
+                Segmented(options: page.approvalOptions(t), chosen: approval?.id ?? "", wide: true, label: t["set_approvals"]) { option in
+                    if let setting = approvals.first(where: { $0.id == option.value }) {
+                        model.write([prefix + "sandbox": .string(setting.sandbox), prefix + "approval_policy": .string(setting.policy)])
+                    }
                 }
                 Small(text: t[approval?.hintKey ?? "set_appr_codex_hint"])
             }
-            HStack(alignment: .top, spacing: 10) {
+            if !helper {
                 if page.string("executors.codex.sandbox") == "workspace-write" {
                     let allowed = page.bool("executors.codex.board_write")
-                    Switch(on: allowed, label: t["set_board_write"]) { model.write("executors.codex.board_write", .bool(!allowed)) }
+                    HStack {
+                        Text(t["set_board_write"])
+                        Spacer()
+                        Switch(on: allowed, label: t["set_board_write"]) { model.write("executors.codex.board_write", .bool(!allowed)) }
+                    }
                 }
-                Field(label: "CODEX_HOME") { TextInput(model: model, key: "executors.codex.home", placeholder: "~/.codex") }
-                Field(label: t["set_profile"]) { TextInput(model: model, key: "executors.codex.profile", placeholder: t["set_profile_none"]) }
+                HStack(alignment: .top, spacing: 10) {
+                    Field(label: "CODEX_HOME") { TextInput(model: model, key: "executors.codex.home", placeholder: "~/.codex") }
+                    Field(label: t["set_profile"]) { TextInput(model: model, key: "executors.codex.profile", placeholder: t["set_profile_none"]) }
+                }
             }
+        }
+    }
+}
+
+private struct JunieCard: View {
+    let model: SettingsModel
+    let page: SettingsPage
+    let helper: Bool
+    @State private var pending: String?
+    private var prefix: String { helper ? "helpers.junie." : "executors.junie." }
+    private func choose(_ id: String) {
+        model.write([prefix + "model": .string(id), prefix + "effort": .string("")])
+    }
+
+    var body: some View {
+        let t = model.strings
+        let enabled = page.bool("executors.junie.enabled")
+        let catalog = page.junie?.models ?? []
+        let selected = page.junieModel(helper: helper)
+        let current = catalog.first { $0.id == selected }
+        let version = page.junie?.version ?? ""
+        let error = [page.junie?.versionError, page.junie?.modelsError].compactMap { $0 }.first { !$0.isEmpty }
+        let hasLite = catalog.contains { $0.id == "junie-lite" }
+        Card {
+            HStack {
+                Titles(title: "Junie", hint: version.isEmpty ? t["set_not_found"] : "CLI \(version)", heading: true, small: false)
+                Spacer()
+                if !helper { Switch(on: enabled, label: "Junie") { model.write("executors.junie.enabled", .bool(!enabled)) } }
+            }
+            Status(ok: enabled && current != nil, words: enabled ? (error ?? (current == nil ? t["set_not_found"] : t["set_junie_catalog"])) : t["set_codex_off"])
+            if !hasLite, error == nil { Small(text: t["set_junie_lite_missing"]) }
+            HStack(alignment: .top, spacing: 12) {
+                Field(label: t["set_model"]) {
+                    let choices = catalog.map { SettingOption($0.id, $0.displayName ?? $0.id) }
+                    Select(options: choices, chosen: selected) { option in
+                        guard selected != option.value else { return }
+                        if option.value == "junie-lite" { choose(option.value) } else { pending = option.value }
+                    }.disabled(catalog.isEmpty)
+                }
+                Field(label: t["set_effort"]) {
+                    let levels = current?.efforts ?? []
+                    Select(options: [SettingOption("", t["set_effort_auto"])] + levels.map { SettingOption($0, $0) },
+                           chosen: page.string(prefix + "effort")) { model.choose(prefix + "effort", $0) }
+                        .disabled(levels.isEmpty)
+                }
+            }
+            if helper {
+                let trust = page.string("helpers.junie.trust")
+                let mode = trust.isEmpty ? "empty" : trust
+                Field(label: t["set_junie_trust"]) {
+                    Select(options: ["ask", "empty", "all"].map { SettingOption($0, t["set_trust_\($0)"]) }, chosen: mode) {
+                        model.choose("helpers.junie.trust", $0)
+                    }
+                    Small(text: t["set_trust_\(mode)_hint"])
+                }
+            } else {
+                Small(text: t["set_junie_permissions"])
+            }
+        }
+        .alert(t["set_junie_paid"], isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }), presenting: pending) { id in
+            Button(t["set_junie_use"]) { choose(id) }
+            Button(t["review_cancel"], role: .cancel) {}
+        } message: { id in
+            Text("\(id) · \(t["set_junie_charge"])")
         }
     }
 }

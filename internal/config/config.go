@@ -143,6 +143,8 @@ type Config struct {
 	// without an executor field remain Claude regardless of this setting.
 	DefaultExecutor executor.ID
 	Codex           CodexConfig
+	Junie           JunieConfig
+	Helpers         Helpers
 
 	// Name names the fleet the top-level board, docs and orchestrator keys
 	// describe. Empty means the folder above its board (fleet.DefaultName).
@@ -318,9 +320,11 @@ type file struct {
 	Name            string      `yaml:"name,omitempty"`
 	Fleets          []fleetFile `yaml:"fleets,omitempty"`
 	Workers         Workers     `yaml:"workers,omitempty"`
+	Helpers         Helpers     `yaml:"helpers,omitempty"`
 	DefaultExecutor executor.ID `yaml:"default_executor,omitempty"`
 	Executors       struct {
 		Codex CodexConfig `yaml:"codex,omitempty"`
+		Junie JunieConfig `yaml:"junie,omitempty"`
 	} `yaml:"executors,omitempty"`
 	UI UI `yaml:"ui,omitempty"`
 }
@@ -434,6 +438,8 @@ func configToFile(c Config) file {
 		f.DefaultExecutor = c.DefaultExecutor
 	}
 	f.Executors.Codex = c.Codex
+	f.Executors.Junie = c.Junie
+	f.Helpers = c.Helpers
 	f.UI = c.UI
 	for _, fl := range c.Fleets {
 		var ff fleetFile
@@ -455,6 +461,8 @@ func fileToConfig(f file) Config {
 	return Config{
 		DefaultExecutor:     selected,
 		Codex:               f.Executors.Codex,
+		Junie:               f.Executors.Junie,
+		Helpers:             f.Helpers,
 		BoardPath:           f.Board.Path,
 		DocsPaths:           f.Docs.Paths,
 		OrchestratorSession: f.Orchestrator.Session,

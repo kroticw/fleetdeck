@@ -22,6 +22,8 @@ class ExecutorTest(unittest.TestCase):
         key = "codex:01a1a6d4-90a4-70f3-9130-a59ec873d0ba"
         for provider, session, valid in (
             ("codex", key, True),
+            ("junie", key.replace("codex:", "junie:"), True),
+            ("junie", key, False),
             ("codex", "abc12345", False),
             ("claude", key, False),
             ("other", "abc12345", False),

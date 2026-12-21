@@ -232,6 +232,28 @@ private func opened(_ snap: Snapshot = blankSnap()) -> NewCardForm {
         #expect(form.note == nil)
     }
 
+    @Test func participantResultsSurviveSnapshotReload() {
+        let snap = blankSnap(#"{"teams":{"card":{"allowed":["junie"],"jobs":[{"id":"j","owner":"a","provider":"junie","task":"review","state":"completed","result":"checked","worktree":"/tree","session":"s","base":"base"}]}}}"#)
+        #expect(snap.teams["card"]?.allowed == ["junie"])
+        #expect(snap.teams["card"]?.jobs?.first?.result == "checked")
+    }
+
+    @Test func failedLaunchAndFailedRunningSessionHaveDifferentActions() throws {
+        let raw = #"{"teams":{"card":{"jobs":[{"id":"a","owner":"o","provider":"junie","task":"a","state":"failed","result":"a Git checkout is required for helpers","worktree":"","session":"","base":""},{"id":"b","owner":"o","provider":"junie","task":"b","state":"failed","result":"oops","worktree":"path","session":"s","base":""}]}}}"#
+        let jobs = try #require(blankSnap(raw).teams["card"]?.jobs)
+        #expect(jobs[0].canRetry && !jobs[0].hasTerminal)
+        #expect(jobs[1].hasTerminal && !jobs[1].canRetry)
+    }
+
+    @Test func junieLiteIsAnIndependentWorkerChoice() {
+        var form = opened(blankSnap(#"{"junieEnabled":true}"#))
+        #expect(form.executorOffered)
+        #expect(form.executors == ["claude", "junie"])
+        form.executor = "junie"
+        form.title = "Task"
+        #expect(form.submit(english)?.executor == "junie")
+    }
+
     @Test func withoutCodexThereIsNoExecutorChoiceAndNoneIsSent() {
         var form = opened()
         #expect(!form.executorOffered)

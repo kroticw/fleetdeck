@@ -50,6 +50,9 @@ func NewAdapter(rt Runtimes) executor.Adapter {
 			spec := rt.spec(req.Board)
 			spec.CWD, spec.Card = req.CWD, req.Card
 			spec.Role, spec.Name = req.Role, req.Name
+			if req.Role == executor.Helper {
+				spec.Board = ""
+			}
 			key, client, err := codexruntime.Start(ctx, spec)
 			if err != nil {
 				return executor.Session{Key: key, Executor: executor.Codex}, err

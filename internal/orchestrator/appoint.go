@@ -115,7 +115,7 @@ func (a *Appointer) Appoint(ctx context.Context, req Request) (Result, error) {
 		id = source
 		req.Session = string(key)
 	}
-	if parseErr != nil {
+	if parseErr != nil || id == executor.Junie {
 		return Result{}, ErrBadRequest
 	}
 	switch {
@@ -367,7 +367,7 @@ func (a *Appointer) appointVia(ctx context.Context, req Request, id executor.ID)
 		}
 		available := false
 		for _, s := range sessions {
-			if string(s.Key) == req.Session && s.Lifecycle == "live" && s.Role != "worker" && s.Activity == "idle" && s.NeedsHuman != executor.Yes {
+			if string(s.Key) == req.Session && s.Lifecycle == "live" && s.Role != "worker" && s.Role != "helper" && s.Activity == "idle" && s.NeedsHuman != executor.Yes {
 				available = true
 			}
 		}

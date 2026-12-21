@@ -42,6 +42,7 @@ func TestThePanelServesNoPages(t *testing.T) {
 // list from falling behind the client.
 var appRoutes = []struct{ method, path string }{
 	{"GET", "/api/snapshot"},
+	{"POST", "/api/team"},
 	{"GET", "/api/codex/external"},
 	{"GET", "/api/codex/external/r/history"},
 	{"POST", "/api/codex/external/r/connect"},

@@ -411,7 +411,7 @@ func (d Deps) notifyRound(ctx context.Context, t reviewTarget, n int, lang strin
 		return "this panel has no way to reach the session"
 	}
 	round := orchestrator.ReviewRound
-	if t.card.Executor == string(executor.Codex) {
+	if t.card.Executor == string(executor.Codex) || t.card.Executor == string(executor.Junie) {
 		round = orchestrator.CodexReviewRound
 	}
 	text := round(lang, n, filepath.Join(t.dir, "comments.json"), filepath.Join(t.dir, "replies.md"))

@@ -129,7 +129,7 @@ def create_card(
     start: int | None = None,
 ) -> Path:
     """Создать карточку, захватив свободный номер. Возвращает путь к файлу."""
-    if executor not in ("claude", "codex"):
+    if executor not in ("claude", "codex", "junie"):
         raise ValueError(f"Unknown executor: {executor}")
     number = claim_number(board, start if start is not None else next_number(board))
     card_id = ID_FORMAT.format(number)
@@ -155,7 +155,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--slug", required=True, help="slug для имени файла, латиницей")
     parser.add_argument("--zone", required=True, choices=ZONES, help="зона доски")
     parser.add_argument("--repo", default="", help="путь репозитория от домашнего каталога")
-    parser.add_argument("--executor", choices=("claude", "codex"), default="claude", help="исполнитель карточки")
+    parser.add_argument("--executor", choices=("claude", "codex", "junie"), default="claude", help="исполнитель карточки")
     parser.add_argument("--created", default=date.today().isoformat(), help="дата YYYY-MM-DD")
     parser.add_argument(
         "--board",

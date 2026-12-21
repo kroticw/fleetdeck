@@ -19,6 +19,7 @@ import (
 	"github.com/kroticw/fleetdeck/internal/daemon"
 	"github.com/kroticw/fleetdeck/internal/domains"
 	"github.com/kroticw/fleetdeck/internal/fleet"
+	"github.com/kroticw/fleetdeck/internal/team"
 	"github.com/kroticw/fleetdeck/internal/transcript"
 	"github.com/kroticw/fleetdeck/internal/usage"
 )
@@ -180,9 +181,10 @@ func (v SessionView) Resumable() bool {
 // becomes code: a Snapshot with DaemonError set can still carry a full Cards
 // list, and one with BoardError set can still carry a full Sessions list.
 type Snapshot struct {
-	Sessions []SessionView `json:"sessions"`
-	Cards    []board.Card  `json:"cards"`
-	Limits   *usage.Limits `json:"limits,omitempty"`
+	Teams    map[string]team.Reply `json:"teams,omitempty"`
+	Sessions []SessionView         `json:"sessions"`
+	Cards    []board.Card          `json:"cards"`
+	Limits   *usage.Limits         `json:"limits,omitempty"`
 	// LimitsSource names which of the two places Limits came from: "local"
 	// (a session's statusline already wrote the rate-limit windows to disk,
 	// see internal/usage/localfile.go) or "network" (usage.Fetcher asked the
@@ -314,8 +316,12 @@ type Snapshot struct {
 	// which are Claude's: two providers' limits are never one gauge.
 	CodexLimits *CodexLimits `json:"codexLimits,omitempty"`
 
-	CodexEnabled    bool   `json:"codexEnabled,omitempty"`
-	DefaultExecutor string `json:"defaultExecutor,omitempty"`
+	TeamEnabled      bool   `json:"teamEnabled,omitempty"`
+	JunieModel       string `json:"junieModel,omitempty"`
+	JunieHelperModel string `json:"junieHelperModel,omitempty"`
+	JunieEnabled     bool   `json:"junieEnabled,omitempty"`
+	CodexEnabled     bool   `json:"codexEnabled,omitempty"`
+	DefaultExecutor  string `json:"defaultExecutor,omitempty"`
 	// Theme and TerminalFontSize are the panel's look (config ui): the
 	// theme, empty to follow the system, and the terminals' type size, 0
 	// for the page's default.

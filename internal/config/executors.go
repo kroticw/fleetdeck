@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -34,6 +35,12 @@ func validateExecutors(c Config) error {
 	if id == executor.Codex && !c.Codex.Enabled {
 		return errors.New("default_executor codex requires executors.codex.enabled")
 	}
+	if id == executor.Junie && !c.Junie.Active() {
+		return errors.New("default_executor junie requires executors.junie.enabled")
+	}
+	if err := c.validateHelpers(); err != nil {
+		return err
+	}
 	return c.Codex.Validate()
 }
 
@@ -61,6 +68,83 @@ func (c CodexConfig) Validate() error {
 		if strings.ContainsAny(v, "\x00\r\n") {
 			return errors.New("executors.codex profile, model and effort must be single-line values")
 		}
+	}
+	return nil
+}
+
+// A nil switch preserves pre-settings installations with Junie available.
+type JunieConfig struct {
+	Enabled *bool  `yaml:"enabled,omitempty"`
+	Model   string `yaml:"model,omitempty"`
+	Effort  string `yaml:"effort,omitempty"`
+}
+
+func (c JunieConfig) Active() bool { return c.Enabled == nil || *c.Enabled }
+
+type ModelChoice struct {
+	Model  string `yaml:"model,omitempty"`
+	Effort string `yaml:"effort,omitempty"`
+}
+
+type Helpers struct {
+	Allowed []string `yaml:"allowed,omitempty"`
+	Claude  struct {
+		Model          string `yaml:"model,omitempty"`
+		Effort         string `yaml:"effort,omitempty"`
+		PermissionMode string `yaml:"permission_mode,omitempty"`
+		Sandbox        *bool  `yaml:"sandbox,omitempty"`
+	} `yaml:"claude,omitempty"`
+	Codex struct {
+		Model          string `yaml:"model,omitempty"`
+		Effort         string `yaml:"effort,omitempty"`
+		Sandbox        string `yaml:"sandbox,omitempty"`
+		ApprovalPolicy string `yaml:"approval_policy,omitempty"`
+	} `yaml:"codex,omitempty"`
+	Junie struct {
+		Model  string `yaml:"model,omitempty"`
+		Effort string `yaml:"effort,omitempty"`
+		Trust  string `yaml:"trust,omitempty"`
+	} `yaml:"junie,omitempty"`
+}
+
+// Only model and effort inherit the corresponding worker's settings.
+func (c Config) ClaudeHelper() Workers {
+	h := c.Helpers.Claude
+	return Workers{Model: cmp.Or(h.Model, c.Workers.Model), Effort: cmp.Or(h.Effort, c.Workers.Effort), PermissionMode: h.PermissionMode, Sandbox: h.Sandbox == nil || *h.Sandbox}
+}
+func (c Config) CodexHelper() CodexConfig {
+	h := c.Helpers.Codex
+	v := c.Codex
+	v.BoardWrite = false
+	v.Model, v.Effort = cmp.Or(h.Model, v.Model), cmp.Or(h.Effort, v.Effort)
+	v.Sandbox, v.ApprovalPolicy = cmp.Or(h.Sandbox, "workspace-write"), cmp.Or(h.ApprovalPolicy, "on-request")
+	return v
+}
+func (c Config) JunieHelperTrust() string { return cmp.Or(c.Helpers.Junie.Trust, "empty") }
+
+func (c Config) validateHelpers() error {
+	if !slices.Contains([]string{"ask", "empty", "all"}, c.JunieHelperTrust()) {
+		return errors.New("helpers.junie.trust must be ask, empty or all")
+	}
+	for i, id := range c.Helpers.Allowed {
+		if _, err := executor.ParseID(id); err != nil || id == "" || slices.Contains(c.Helpers.Allowed[:i], id) {
+			return fmt.Errorf("invalid or duplicate helper %q", id)
+		}
+	}
+	h := c.Helpers.Claude
+	if h.PermissionMode != "" && !slices.Contains(PermissionModes, h.PermissionMode) {
+		return errors.New("invalid helpers.claude.permission_mode")
+	}
+	if h.Effort != "" && !slices.Contains(Efforts, h.Effort) {
+		return errors.New("invalid helpers.claude.effort")
+	}
+	for _, v := range []ModelChoice{{c.Junie.Model, c.Junie.Effort}, {c.Helpers.Junie.Model, c.Helpers.Junie.Effort}, {h.Model, h.Effort}} {
+		if strings.ContainsAny(v.Model+v.Effort, "\x00\r\n") || strings.HasPrefix(v.Model, "-") || strings.HasPrefix(v.Effort, "-") {
+			return errors.New("invalid model or effort")
+		}
+	}
+	if err := c.CodexHelper().Validate(); err != nil {
+		return fmt.Errorf("helpers: %w", err)
 	}
 	return nil
 }

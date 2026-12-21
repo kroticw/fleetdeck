@@ -44,6 +44,21 @@ public enum SettingKind: Sendable {
 
 /// Every key the settings write, with its kind: the server's own list.
 public let settingKinds: [String: SettingKind] = [
+    "executors.junie.enabled": .bool,
+    "executors.junie.model": .string,
+    "executors.junie.effort": .string,
+    "helpers.allowed": .list,
+    "helpers.claude.model": .string,
+    "helpers.claude.effort": .string,
+    "helpers.claude.permission_mode": .string,
+    "helpers.claude.sandbox": .bool,
+    "helpers.codex.model": .string,
+    "helpers.codex.effort": .string,
+    "helpers.codex.sandbox": .string,
+    "helpers.codex.approval_policy": .string,
+    "helpers.junie.model": .string,
+    "helpers.junie.effort": .string,
+    "helpers.junie.trust": .string,
     "workers.model": .string, "workers.effort": .string, "workers.permission_mode": .string, "workers.sandbox": .bool,
     "default_executor": .string,
     "executors.codex.board_write": .bool, "executors.codex.enabled": .bool, "executors.codex.model": .string, "executors.codex.effort": .string,
@@ -137,14 +152,16 @@ public struct ClaudeChoices: Decodable, Equatable, Sendable {
 
 public struct CodexModel: Decodable, Equatable, Sendable {
     public var id: String
+    public var displayName: String?
     public var isDefault: Bool
     public var efforts: [String]
 
-    enum CodingKeys: String, CodingKey { case id, isDefault = "default", efforts }
+    enum CodingKeys: String, CodingKey { case id, displayName, isDefault = "default", efforts }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
+        displayName = try c.decodeIfPresent(String.self, forKey: .displayName)
         isDefault = try c.decodeIfPresent(Bool.self, forKey: .isDefault) ?? false
         efforts = try c.decodeIfPresent([String].self, forKey: .efforts) ?? []
     }
@@ -218,6 +235,7 @@ public struct SettingsPage: Decodable, Equatable, Sendable {
     public var restart: [String]
     public var claude: ClaudeChoices
     public var codex: CodexChoices
+    public var junie: CodexChoices?
 
     public static func decode(_ data: Data) throws -> SettingsPage {
         try JSONDecoder().decode(SettingsPage.self, from: data)
@@ -327,8 +345,27 @@ public struct SettingsPage: Decodable, Equatable, Sendable {
         return (false, codex.versionError.isEmpty ? t["set_not_found"] : codex.versionError)
     }
 
+    public func junieModel(helper: Bool) -> String {
+        let id = string(helper ? "helpers.junie.model" : "executors.junie.model")
+        return id.isEmpty ? "junie-lite" : id
+    }
+
+    public func helperEfforts(_ provider: String, _ t: Strings) -> [SettingOption] {
+        let model = string("helpers.\(provider).model")
+        let inherited = provider == "codex" ? "executors.codex" : "workers"
+        let selected = model.isEmpty ? string("\(inherited).model") : model
+        let options = provider == "codex" ? codex.models.first { selected.isEmpty ? $0.isDefault : $0.id == selected }?.efforts ?? [] : claude.efforts
+        let current = string("\(inherited).effort")
+        let label = current.isEmpty ? t["set_inherit"] : "\(t["set_inherit"]) · \(current)"
+        return [SettingOption("", label)] + options.map { SettingOption($0, $0) }
+    }
+
     public func defaultExecutors() -> [SettingOption] {
-        [SettingOption("claude", "Claude Code"), SettingOption("codex", "Codex", disabled: !bool("executors.codex.enabled"))]
+        var options = [SettingOption("claude", "Claude Code"), SettingOption("codex", "Codex", disabled: !bool("executors.codex.enabled"))]
+        if values["executors.junie.enabled"] != nil {
+            options.append(SettingOption("junie", "Junie", disabled: !bool("executors.junie.enabled")))
+        }
+        return options
     }
 
     // --- the look -------------------------------------------------------------------------

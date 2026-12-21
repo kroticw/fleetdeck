@@ -176,12 +176,15 @@ func transferOps(o runOpts, c *Collector, dc *daemon.Client, f fleet.Fleet, w *o
 			return d, executor.ErrUnavailable
 		}
 		if r.TargetSession != "" {
+			if o.teams != nil && o.teams.IsHelper(r.TargetSession) {
+				return d, executor.ErrConflict
+			}
 			a, k, err := registry.ForKey(r.TargetSession)
 			if err != nil || string(a.ID) != r.Executor || r.Kind != "orchestrator" || string(k) == r.ExpectedSession {
 				return d, orchestrator.ErrBadRequest
 			}
 			s, err := findSession(ctx, a, string(k))
-			if err != nil || s.Lifecycle != "live" || s.Activity != "idle" || s.Role == "worker" || s.NeedsHuman == executor.Yes {
+			if err != nil || s.Lifecycle != "live" || s.Activity != "idle" || s.Role == "worker" || s.Role == "helper" || s.NeedsHuman == executor.Yes {
 				return d, executor.ErrUnavailable
 			}
 			if err = w.Vet(string(k)); err != nil {
@@ -276,7 +279,7 @@ func transferOps(o runOpts, c *Collector, dc *daemon.Client, f fleet.Fleet, w *o
 				}
 			} else if a.History != nil {
 				entries, e := a.History(ctx, k)
-				if e != nil && source.NativeID != "" && source.Lifecycle == "stopped" && codexAllowed(o, c.Config()) {
+				if a.ID == executor.Codex && e != nil && source.NativeID != "" && source.Lifecycle == "stopped" && codexAllowed(o, c.Config()) {
 					if home, he := codexHome(cfg.Codex, userenv.Environ()); he == nil {
 						h, he := codexruntime.ExternalHistory(ctx, filepath.Join(home, "app-server-control", "app-server-control.sock"), source.NativeID, "")
 						if he == nil {
@@ -321,7 +324,7 @@ func transferOps(o runOpts, c *Collector, dc *daemon.Client, f fleet.Fleet, w *o
 				return d, err
 			}
 			if d.CWD != "" {
-				resolve := reviewWorkdir(jobStoreDir, o.runtimeDir())
+				resolve := transferWorkdir(o, reviewWorkdir(jobStoreDir, o.runtimeDir()))
 				if e := checkWorktree(c.Config().FleetList(), d.CWD, actual, func(card board.Card) (string, error) { return resolve(ctx, card) }); e != nil {
 					return d, e
 				}
@@ -358,7 +361,14 @@ func transferOps(o runOpts, c *Collector, dc *daemon.Client, f fleet.Fleet, w *o
 			d.Summary = strings.ReplaceAll(transferText(d.Summary), "\n", " | ")
 		}
 		d.Checkout = d.Revision
-		d.Revision = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s|%t|%s|%+v|%s|%s|%s|%s|%s|%q|%q", d.Recovery, d.WorktreeBlocked, d.Checkout, d.Owner, d.Summary, d.CWD, r.Executor, cfg.Workers.Model, cfg.Codex.Model, d.History, r.TargetSession))))
+		if r.Executor == "junie" {
+			current := c.Config().Junie
+			if !current.Active() {
+				return d, executor.ErrUnavailable
+			}
+			d.Revision = fmt.Sprintf("%s|%q|%q", d.Revision, current.Model, current.Effort)
+		}
+		d.Revision = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s|%t|%s|%+v|%s|%s|%s|%s|%s|%q|%q", d.Recovery, d.WorktreeBlocked, d.Revision, d.Owner, d.Summary, d.CWD, r.Executor, cfg.Workers.Model, cfg.Codex.Model, d.History, r.TargetSession))))
 		d.Summary = transferText(d.Summary)
 		return d, nil
 	}
@@ -506,7 +516,7 @@ func transferOps(o runOpts, c *Collector, dc *daemon.Client, f fleet.Fleet, w *o
 			return nil
 		},
 		Reconcile: func(_ context.Context, id, key string) (executor.DeliveryState, error) {
-			if isClaude(key) {
+			if isClaude(key) || strings.HasPrefix(key, "junie:") {
 				return executor.DeliveryUnknown, nil
 			}
 			store, err := codexruntime.OpenStore(o.runtimeDir())
@@ -547,6 +557,19 @@ func checkClaims(fleets []fleet.Fleet, key, name, path string) error {
 		}
 	}
 	return nil
+}
+
+func transferWorkdir(o runOpts, fallback func(context.Context, board.Card) (string, error)) func(context.Context, board.Card) (string, error) {
+	return func(ctx context.Context, card board.Card) (string, error) {
+		if strings.HasPrefix(card.Session, "junie:") && o.junie != nil && card.Worktree == "" {
+			row, err := findSession(ctx, o.junie.Adapter(), card.Session)
+			if err != nil {
+				return "", err
+			}
+			return row.CWD, nil
+		}
+		return fallback(ctx, card)
+	}
 }
 
 // Check every active assignment, including those on another board using

@@ -43,7 +43,7 @@ public struct NewCardForm: Sendable {
     /// Kept after a card is made: the next one is usually for the same checkout.
     public var repo = ""
     public var executor = "claude"
-    /// The executor choice is shown only when Codex is set up.
+    public private(set) var executors = ["claude"]
     public private(set) var executorOffered = false
     public private(set) var attachments: [CardAttachment] = []
     /// The repo field's suggestions, read when the form opens.
@@ -59,9 +59,12 @@ public struct NewCardForm: Sendable {
     public init() {}
 
     public mutating func open(_ snap: Snapshot?, keepExecutor: Bool = false) {
-        executorOffered = snap?.codexEnabled == true
+        executors = snap?.codexEnabled == true ? newCardExecutors : ["claude"]
+        if snap?.junieEnabled == true { executors.append("junie") }
+        executorOffered = executors.count > 1
         if !keepExecutor {
-            executor = snap?.defaultExecutor == "codex" && executorOffered ? "codex" : "claude"
+            let preferred = snap?.defaultExecutor ?? "claude"
+            executor = executors.contains(preferred) ? preferred : "claude"
         }
         repos = recentRepos(snap?.cards ?? [])
         isOpen = true

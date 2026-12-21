@@ -780,3 +780,27 @@ func TestWriteToOrchestratorRevealsTerminalBeforeFocusing(t *testing.T) {
 		}
 	}
 }
+
+func TestHelperCloseRestoresOnlyItsOriginatingCard(t *testing.T) {
+	c := loadedFrame()
+	path := "/board/cards/source.md"
+	c.open("card", path, "", "")
+	c.open("session", path, "junie:worker", "")
+	got := c.sheetClosed()
+	if len(got) != 1 {
+		t.Fatalf("expected card, got %#v", got)
+	}
+	card, ok := got[0].(openCardSheet)
+	if !ok || card.Path != path || card.Kind != cardSurface || card.Gen != 3 {
+		t.Fatal(got)
+	}
+	c.open("session", path, "junie:worker", "")
+	c.open("session", "", "other", "")
+	if !reflect.DeepEqual(c.sheetClosed(), []effect{closeSheet{}, focusSurface{Surface: "board"}}) {
+		t.Fatal("stale origin leaked to a different session")
+	}
+	c.open("session", "", "junie:worker", "")
+	if !reflect.DeepEqual(c.sheetClosed(), []effect{closeSheet{}, focusSurface{Surface: "board"}}) {
+		t.Fatal("closing from session list should show board")
+	}
+}

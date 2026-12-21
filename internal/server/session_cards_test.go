@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/kroticw/fleetdeck/internal/fleet"
+	"github.com/kroticw/fleetdeck/internal/team"
 )
 
 func sessionCardsBoard(t *testing.T, title string) string {
@@ -113,5 +114,22 @@ func TestSessionCardsRouteReadsTheBoardOfTheFleetTheTabNames(t *testing.T) {
 	rec = do(d, http.MethodGet, "/api/sessions/abc12345/cards?fleet=nope", "")
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown fleet: status = %d", rec.Code)
+	}
+}
+
+func TestHelperHistoryListsTheCardWithoutChangingOwnership(t *testing.T) {
+	d, _ := testDeps()
+	d.BoardDir = sessionCardsBoard(t, "Shared task")
+	d.TeamView = func(dir, id string) team.Reply {
+		if dir == d.BoardDir && id == "T-001" {
+			return team.Reply{Jobs: []team.Job{{Session: "helper"}}}
+		}
+		return team.Reply{}
+	}
+	for _, key := range []string{"helper", "abc12345", "other"} {
+		rows := decodeSessionCards(t, do(d, http.MethodGet, "/api/sessions/"+key+"/cards", "").Body.String())
+		if len(rows) != map[string]int{"helper": 1, "abc12345": 2, "other": 0}[key] {
+			t.Fatalf("%s: %+v", key, rows)
+		}
 	}
 }

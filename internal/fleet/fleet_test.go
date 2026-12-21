@@ -197,3 +197,9 @@ func TestClaimsIgnoreCardsOfAFleetThatIsNotConfigured(t *testing.T) {
 		t.Fatalf("cards keyed by a fleet that is not configured claimed %v", got["aaaa1111"])
 	}
 }
+
+func TestRejectJunieOrchestratorInConfiguration(t *testing.T) {
+	if err := Validate([]Fleet{{Name: "main", Orchestrator: "junie:01a1a6d4-90a4-70f3-9130-a59ec873d0ba"}}); err == nil {
+		t.Fatal("accepted a Junie worker as the fleet orchestrator")
+	}
+}
