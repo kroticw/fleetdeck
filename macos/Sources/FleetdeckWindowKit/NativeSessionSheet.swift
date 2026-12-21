@@ -35,7 +35,7 @@ final class SessionSheetModel {
     @ObservationIgnored private var themeChoice: String
     @ObservationIgnored private var terminalOpened = false
     @ObservationIgnored private var wantsFocus = false
-    @ObservationIgnored private var tasks: [Task<Void, Never>] = []
+    @ObservationIgnored private var historyTask: Task<Void, Never>?
     @ObservationIgnored private let feed = SnapshotFeed()
     @ObservationIgnored private let caller: SurfaceCaller
     @ObservationIgnored private var fontWriter: TerminalFontWriter?
@@ -62,11 +62,14 @@ final class SessionSheetModel {
         caller.origin = endpoints?.origin
         guard let endpoints else { return }
         fontWriter = TerminalFontWriter(endpoints: endpoints)
-        feed.start(endpoints.snapshot, apply: { [weak self] in self?.apply($0) }, lost: {})
+        feed.start(endpoints.snapshot, apply: { [weak self] snap in
+            guard !Task.isCancelled else { return }
+            self?.apply(snap)
+        }, lost: {})
         // No reconnect: a stream that ended says why and stays ended, as the
         // page's sheet did; opening the session again opens a new one.
         let made = LiveTerminal(endpoints: endpoints, short: short, reconnect: false, fontKey: screenFontKey,
-                                strings: strings, palette: palette())
+                                strings: strings, palette: TerminalPalette(themeChoice: themeChoice, snapshot: snapshot))
         made.openCard = { [weak self] path in self?.openCard(path) }
         made.onFontStep = { [weak self] value in self?.fontWriter?.write(value) }
         made.onReady = { [weak self] in self?.attached = true }
@@ -79,8 +82,8 @@ final class SessionSheetModel {
         pending.reset()
         feed.stop()
         fontWriter?.cancel()
-        tasks.forEach { $0.cancel() }
-        tasks = []
+        historyTask?.cancel()
+        historyTask = nil
         history.cancel()
         guard let terminal else { return }
         if let window = terminal.window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: terminal) {
@@ -129,14 +132,8 @@ final class SessionSheetModel {
         recolour()
     }
 
-    private func palette() -> TerminalPalette {
-        let system = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let dark = themeChoice == "dark" || (themeChoice != "light" && system)
-        return TerminalPalette(dark: dark, accent: snapshot?.accent, terminalBackground: snapshot?.terminalBackground)
-    }
-
     private func recolour() {
-        let next = palette()
+        let next = TerminalPalette(themeChoice: themeChoice, snapshot: snapshot)
         if terminal?.palette != next { terminal?.palette = next }
     }
 
@@ -152,11 +149,13 @@ final class SessionSheetModel {
 
     private func readCards(_ request: Int) {
         guard let url = endpoints?.cards(short: short) else { return }
-        tasks.append(Task { [weak self] in
+        historyTask?.cancel()
+        historyTask = Task { [weak self] in
             let got: Result<[SessionCard]?, Refusal> = await SessionSheetModel.get(url)
             guard !Task.isCancelled, let self else { return }
+            historyTask = nil
             history.answered(request, got.map { $0 ?? [] })
-        })
+        }
     }
 
     // --- a Codex session's requests ----------------------------------------------------------

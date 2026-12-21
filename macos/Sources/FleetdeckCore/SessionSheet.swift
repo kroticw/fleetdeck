@@ -117,8 +117,9 @@ public enum CardsRow: Equatable, Sendable {
 public struct CardsHistory: Sendable {
     public private(set) var row: CardsRow = .loading
     private var request = 0
+    // Covers both an in-flight request and its successful result. A failure
+    // releases the key so the next snapshot can start exactly one retry.
     private var lastKey: String?
-    private var failed = false
 
     public init() {}
 
@@ -132,7 +133,7 @@ public struct CardsHistory: Sendable {
     /// A snapshot came: the number of the request to make, or nil for none.
     public mutating func snapshot(_ snapshot: Snapshot?, short: String) -> Int? {
         let key = CardsHistory.key(snapshot, short: short)
-        if key == lastKey && !failed { return nil }
+        if key == lastKey { return nil }
         lastKey = key
         request += 1
         return request
@@ -143,16 +144,18 @@ public struct CardsHistory: Sendable {
         guard number == request else { return }
         switch outcome {
         case .success(let cards):
-            failed = false
             row = cards.isEmpty ? .none : .chain(cards)
         case .failure(let why):
-            failed = true
+            lastKey = nil
             row = .failed(why.text)
         }
     }
 
     /// Every answer still on its way is dropped: the sheet is going.
-    public mutating func cancel() { request += 1 }
+    public mutating func cancel() {
+        request += 1
+        lastKey = nil
+    }
 }
 
 // --- what a Codex session waits on -------------------------------------------------------
@@ -243,18 +246,34 @@ public struct RequestAnswer: Encodable, Equatable, Sendable {
     }
 }
 
-/// The options chosen for one request's questions: the answer goes once every
-/// question has one.
+/// Local drafts belong to one request token. Changing a selection never
+/// sends the reply. Only the explicit Send action uses the complete answer.
 public struct RequestChoices: Equatable, Sendable {
-    public private(set) var chosen: [String: String] = [:]
+    private var token: String?
+    private var values: [String: String] = [:]
 
     public init() {}
 
-    /// Chooses option for question id; the answer when that completes the request.
-    public mutating func choose(_ option: String, for id: String, in request: CodexRequest) -> RequestAnswer? {
-        chosen[id] = option
-        guard request.questions.allSatisfy({ chosen[$0.id] != nil }) else { return nil }
-        return RequestAnswer(token: request.token, answers: chosen.mapValues { [$0] })
+    public subscript(_ id: String, in request: CodexRequest) -> String {
+        get { token == request.token ? values[id] ?? "" : "" }
+        set {
+            if token != request.token {
+                token = request.token
+                values.removeAll()
+            }
+            values[id] = newValue
+        }
+    }
+
+    public func answer(for request: CodexRequest) -> RequestAnswer? {
+        guard !request.questions.isEmpty else { return nil }
+        var answers: [String: [String]] = [:]
+        for question in request.questions {
+            let text = self[question.id, in: request]
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            answers[question.id] = [text]
+        }
+        return RequestAnswer(token: request.token, answers: answers)
     }
 }
 

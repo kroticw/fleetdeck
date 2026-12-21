@@ -243,8 +243,9 @@ func TestWritesDuringARefreshAreOneMoreRefresh(t *testing.T) {
 			<-release
 		}
 	}
-	kick := soon(context.Background(), refresh)
-	kick()
+	changes := make(refreshSignal, 1)
+	kick := changes.request
+	go poll(t.Context(), time.Hour, changes, refresh)
 	for runs.Load() == 0 {
 		time.Sleep(time.Millisecond)
 	}

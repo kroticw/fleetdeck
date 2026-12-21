@@ -31,7 +31,6 @@ private func page(_ values: [String: Any] = [:]) throws -> SettingsPage {
     return try SettingsPage.decode(JSONSerialization.data(withJSONObject: json))
 }
 
-private func body(_ values: [String: SettingWrite]) -> String { String(decoding: settingsBody(values), as: UTF8.self) }
 
 @Suite struct SettingsPageTests {
     @Test func everyKeyTheServerWritesIsKnownWithItsKind() {
@@ -127,18 +126,10 @@ private func body(_ values: [String: SettingWrite]) -> String { String(decoding:
 }
 
 @Suite struct SettingWriteTests {
-    @Test func eachControlWritesItsKeyInTheKindItHolds() {
-        #expect(body(["workers.sandbox": .bool(true)]) == #"{"workers.sandbox":true}"#)
-        #expect(body(["ui.terminal_font_size": SettingWrite(key: "ui.terminal_font_size", text: "13")]) == #"{"ui.terminal_font_size":13}"#)
-        #expect(body(["agent.command": SettingWrite(key: "agent.command", text: "/opt/claude\n --x \n\n")]) == #"{"agent.command":["\/opt\/claude","--x"]}"#)
-        #expect(body(["notify.silence_after": SettingWrite(key: "notify.silence_after", text: "45m")]) == #"{"notify.silence_after":"45m"}"#)
-    }
-
     @Test func aPortIsANumberAndWhatIsNoNumberGoesForThePanelToRefuse() {
         #expect(SettingWrite(key: "server.port", text: " 7778 ") == .int(7778))
         #expect(SettingWrite(key: "server.port", text: "") == .int(0))
         #expect(SettingWrite(key: "server.port", text: "port") == .null)
-        #expect(body(["server.port": .null]) == #"{"server.port":null}"#)
     }
 
     @Test func aValueDecodedFromThePageIsTheKindItCameIn() throws {

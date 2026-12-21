@@ -540,3 +540,61 @@ private func at(_ seconds: TimeInterval) -> Date { Date(timeIntervalSince1970: s
     state.showOlder = true
     #expect(column(state.view(snap, folded: []), "done")?.olderExpanded == true)
 }
+
+@Suite struct BoardSnapshotTests {
+    private func initial() throws -> Snapshot {
+        try decoded(#"{"cards":[{"path":"/a","stage":"active","session":"ab"},{"path":"/b","stage":"done"}],"sessions":[{"short":"ab"}]}"#)
+    }
+
+    @Test func timeAndHeaderChangesDoNotRebuildTheColumns() throws {
+        var state = BoardState()
+        var last: Snapshot?
+        var rebuilds = 0
+        for i in 0...100 {
+            var snap = try initial()
+            snap.at = String(i)
+            snap.docsRevision = String(i)
+            snap.language = i.isMultiple(of: 2) ? "en" : "ru"
+            snap.sessions[0].name = "Session \(i)"
+            if state.needsColumnUpdate(from: last, to: snap) {
+                _ = state.view(snap)
+                rebuilds += 1
+            }
+            last = snap
+        }
+        #expect(rebuilds == 1)
+    }
+
+    @Test func aBadgeRankOrErrorCanChangeWithoutACardMove() throws {
+        let original = try initial()
+        let state = BoardState()
+        func changed(_ edit: (inout Snapshot) -> Void) -> Bool {
+            var next = original
+            edit(&next)
+            return state.needsColumnUpdate(from: original, to: next)
+        }
+        #expect(changed { $0.sessions[0].waiting = .yes })
+        #expect(changed { $0.sessions[0].stalled = true })
+        #expect(changed { $0.cards[1].doneOrder += 1 })
+        #expect(changed { $0.orphanCards = ["/a"] })
+        #expect(changed { $0.stoppedCards = ["/a"] })
+        #expect(changed { $0.boardError = "offline" })
+        #expect(!changed { _ in })
+    }
+
+    @Test func localStateKeepsItsDeadlinesAcrossRepeatedSnapshots() throws {
+        let snap = try initial()
+        let now = Date(timeIntervalSince1970: 100)
+        var state = BoardState()
+        state.begin(path: "/a", to: "review", kind: .move, now: now)
+        #expect(state.needsColumnUpdate(from: snap, to: snap))
+        state.refused(path: "/a", to: "review", now: now)
+        #expect(state.needsColumnUpdate(from: snap, to: snap))
+        _ = state.view(snap, now: now.addingTimeInterval(boardFailedShown + 1))
+        #expect(!state.needsColumnUpdate(from: snap, to: snap))
+        let id = state.creating(title: "New", zone: "planned", now: now)
+        #expect(state.needsColumnUpdate(from: snap, to: snap))
+        state.createFailed(id)
+        #expect(!state.needsColumnUpdate(from: snap, to: snap))
+    }
+}

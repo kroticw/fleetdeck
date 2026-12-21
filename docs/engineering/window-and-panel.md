@@ -6,6 +6,16 @@ For the live terminal and the terminal bridge, see [live-terminal.md](live-termi
 
 **Since phase 5c (2026-12-09) the window is fully native: it has no web view and does not link WebKit.** Everything it shows — the board, both side panels, the sheets, the start screen, the wizard, its own state screens and the notice — is AppKit and SwiftUI from `macos/Sources/FleetdeckWindowKit`, on a wall of the window's own (`WallView`, `Frame.swift`). What the window shows is asked of the panel's API, never loaded as a page (`boardopen.go`). Notes below that describe the web view, its navigation delegate, the page-load script or the bindings a page called are history: they record why the window behaves as it does, and the native code keeps those rules where they still apply.
 
+## Snapshot subscriptions
+
+The window shares one snapshot WebSocket per complete URL, including the port, fleet and card projection. Each incoming frame is decoded once off the main actor. Every active subscriber receives it, including repeated states used for retrying failed history reads. A new panel receives the latest snapshot asynchronously after setup unless a newer message or disconnect intervenes. The final unsubscribe cancels the connection and its reconnect delay. Opening a sheet on an existing subscription no longer sends another fleet-open signal to the orchestrator. The initial connection and reconnects still do. Each terminal still owns its own input and resize stream.
+
+The board still processes every snapshot for the header, commit notifications, document list and stand reports. It skips rebuilding columns when the cards, session badges, stopped and orphaned paths and board error are unchanged and there are no local moves, refusals or creations to settle. Search, folds and timers can request a redraw independently.
+
+## Pending panel actions
+
+The board, card, review and settings models retain handles only until an action finishes. Closing a panel cancels pending actions. An accepted card creation survives a reload of the same board. Its reply can update the form only while the original endpoint is still open.
+
 ## The AppKit layer is Swift
 
 Since 2026-12-03 everything the window draws or asks of AppKit and WebKit is Swift, in `macos/Sources/FleetdeckWindowKit`, linked into `fleetdeck-window` as a static library through cgo (`swift_darwin.go`, built by `make swift-layer`). The C files over the Objective-C runtime and webview_go are gone. The window's logic stays Go: each Swift file implements the C interface of the `*_darwin.h` header the C file used to, under the same function names (`@_cdecl`), so the Go code and its tests did not change. Swift calls back into Go through the `//export` functions declared in `macos/Sources/FleetdeckGoExports`. The rules this page records still hold; where a note below names a C file, the Swift file of the same part now holds that code. The checklist the move was verified against is [native-shell-parity.md](native-shell-parity.md).

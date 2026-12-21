@@ -6,7 +6,7 @@ Like the rest of `docs/engineering/`, this page is English only.
 
 ## The panel's own packages
 
-- **`internal/board`** reads and writes Markdown cards. Ordinary field updates and the dedicated `TransferOwner` operation share a write lock. Transfers compare the previous pair and file revision before replacing both identity fields.
+- **`internal/board`** reads and writes Markdown cards. Ordinary field updates and the dedicated `TransferOwner` operation share a write lock. Transfers compare the previous pair and file revision before replacing both identity fields. The collector reuses successfully parsed cards between polls. It checks directory entries, file identity, permissions, size and change times each pass, then rereads the whole board on the first pass after 30 seconds. Watch events invalidate paths before the refresh delay. A lost watch or an overflow invalidates the board. Direct scans for writes, review and ownership checks bypass this cache. For completion order, a matching loose branch ref or detached HEAD avoids spawning Git on an unchanged poll. Other layouts use Git to resolve the tip. A change outside the first-parent chain triggers a fresh replay. Uncommitted moves are still evaluated on every scan.
 - **`internal/executor`** defines adapter contracts, provider keys and session roles. **`internal/codex`** adapts managed sessions. **`internal/codexruntime`** owns a TUI, the native App Server connection and private IPC. Discovery and paginated history use a separate read-only connection.
 - **`internal/buildinfo`** — says which build of the panel is running: its version, the binary's path, the commit it was built from, and when. It rides on every snapshot, which is how the app tells which panel answers it.
 - **`internal/config`** — loads and saves the YAML configuration described in [configuration.md](../en/configuration.md). A missing file is a set of defaults, not a failure. A malformed file is a failure.
@@ -39,7 +39,7 @@ No cgo, so it is tested on every CI leg. See [window-and-panel.md](window-and-pa
 
 ## The binaries
 
-- **`cmd/fleetdeck`** — the panel: it assembles every package above into one program, polls the daemon, watches the board, fires the banners the settings leave switched on, and serves the whole view on `127.0.0.1`.
+- **`cmd/fleetdeck`** — the panel: it assembles every package above into one program, polls the daemon, watches the board, fires the banners the settings leave switched on, and serves the whole view on `127.0.0.1`. The poll loop handles timed refreshes, write notifications and board watches with a single pending signal. Adding and removing a fleet still wait for a synchronous refresh. WebSocket heartbeats and commit queue notifications run independently.
 - **`cmd/fleetdeck-window`** — the native window around the panel, and the app bundle's executable: its logic is Go, its AppKit layer Swift (`macos/Sources/FleetdeckWindowKit`, linked through cgo behind the `*_darwin.h` headers). See [window-and-panel.md](window-and-panel.md).
 - **`cmd/fleetdeck-status`** — the statusline reporter. Claude Code runs it for every session: it prints the status line and, best effort, forwards the same data to the local panel over HTTP, which has no other way to get it.
 

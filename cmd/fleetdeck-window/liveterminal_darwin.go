@@ -7,7 +7,10 @@ package main
 */
 import "C"
 
-import "unsafe"
+import (
+	"strings"
+	"unsafe"
+)
 
 // liveTerminalProbe is what the native live terminal did in a window never put
 // on screen, with no stream behind it: its state after each step, by step,
@@ -33,10 +36,30 @@ func probeLiveTerminalForTest(container unsafe.Pointer) liveTerminalProbe {
 	C.fd_test_turn_run_loop(0.2)
 	run("click:5,0")
 	out.states["clicked"] = run("click:22,0")
+	out.states["sameLanguage"] = run("language:en")
+	out.states["newLanguage"] = run("language:ru")
+	run("language:en")
 	out.states["typed"] = run("type:x")
+	out.states["off"] = run("wheel:1")
+	run("feed:\x1b[?1000h")
+	out.states["half"] = run("wheel:0.5")
+	out.states["shift"] = run("wheel:1,shift")
+	out.states["afterShift"] = run("wheel:0.5")
+	out.states["up"] = run("wheel:1.5")
+	run("feed:\x1b[?1000l")
+	out.states["disabled"] = run("wheel:-1")
+	run("feed:\x1b[?1000h")
+	out.states["down"] = run("wheel:-1")
+	run("feed:\x1b[?1000l")
 	run("step:1")
 	C.fd_test_turn_run_loop(0.4)
 	out.states["stepped"] = run("")
+	run("feed:\x1b[2J\x1b[H漢字 [[T-1 fix]]" + strings.Repeat("\r\nplain", 50))
+	C.fd_test_turn_run_loop(0.2)
+	out.states["plain"] = run("click:14,0")
+	run("scroll:0")
+	run("click:16,0")
+	out.states["history"] = run("click:15,0")
 	run("frame:0,0")
 	C.fd_test_turn_run_loop(0.4)
 	out.states["folded"] = run("")

@@ -3,6 +3,7 @@ package codex
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -31,14 +32,14 @@ const rolloutTail = 4 << 20
 var rolloutCache = struct {
 	sync.Mutex
 	paths    map[string]string
-	readings map[string]rolloutRead
-}{paths: map[string]string{}, readings: map[string]rolloutRead{}}
+	readings map[string]*rolloutRead
+}{paths: map[string]string{}, readings: map[string]*rolloutRead{}}
 
 type rolloutRead struct {
-	size    int64
-	modTime time.Time
-	r       Rollout
-	ok      bool
+	mu   sync.Mutex
+	info os.FileInfo
+	r    Rollout
+	ok   bool
 }
 
 // ReadRollout reads the rollout Codex keeps for threadID under home
@@ -50,19 +51,61 @@ func ReadRollout(home, threadID string) (Rollout, bool) {
 		return Rollout{}, false
 	}
 	path := rolloutPath(home, threadID)
-	fi, err := os.Stat(path)
-	if err != nil {
+	if path == "" {
 		return Rollout{}, false
 	}
 	rolloutCache.Lock()
-	defer rolloutCache.Unlock()
-	if c, hit := rolloutCache.readings[path]; hit && c.size == fi.Size() && c.modTime.Equal(fi.ModTime()) {
+	entry := rolloutCache.readings[path]
+	if entry == nil {
+		entry = &rolloutRead{}
+		rolloutCache.readings[path] = entry
+	}
+	rolloutCache.Unlock()
+	return entry.read(path)
+}
+
+func (c *rolloutRead) read(path string) (Rollout, bool) {
+	// Serialize reads of one journal only. Stat after taking the lock so an
+	// earlier caller cannot publish an old revision over a newer reading.
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	info, err := os.Stat(path)
+	if err != nil {
+		return Rollout{}, false
+	}
+	if sameRollout(c.info, info) {
 		return c.r, c.ok
 	}
-	r, ok := lastTokenCount(path, fi.Size())
-	r.WrittenAt = fi.ModTime()
-	rolloutCache.readings[path] = rolloutRead{size: fi.Size(), modTime: fi.ModTime(), r: r, ok: ok}
+	f, err := os.Open(path)
+	if err != nil {
+		return Rollout{WrittenAt: info.ModTime()}, false
+	}
+	defer func() { _ = f.Close() }()
+	opened, err := f.Stat()
+	if err != nil {
+		return Rollout{WrittenAt: info.ModTime()}, false
+	}
+	return c.readFile(path, f, opened)
+}
+
+func (c *rolloutRead) readFile(path string, f io.ReaderAt, opened os.FileInfo) (Rollout, bool) {
+	r, ok, readErr := lastTokenCount(f, opened.Size())
+	// A writer may have replaced the journal or changed it between blocks.
+	// Never return a count assembled from two revisions, even uncached.
+	current, err := os.Stat(path)
+	if err != nil {
+		return Rollout{WrittenAt: opened.ModTime()}, false
+	}
+	if readErr != nil || !sameRollout(opened, current) {
+		return Rollout{WrittenAt: current.ModTime()}, false
+	}
+	r.WrittenAt = opened.ModTime()
+	c.info, c.r, c.ok = opened, r, ok
 	return r, ok
+}
+
+func sameRollout(a, b os.FileInfo) bool {
+	return a != nil && os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }
 
 // rolloutPath finds a thread's rollout once; Codex files it under the day
@@ -86,55 +129,76 @@ func rolloutPath(home, threadID string) string {
 	return matches[len(matches)-1]
 }
 
-func lastTokenCount(path string, size int64) (Rollout, bool) {
-	f, err := os.Open(path)
-	if err != nil {
-		return Rollout{}, false
-	}
-	defer func() { _ = f.Close() }()
+const rolloutBlock = 64 << 10
+
+// Read disjoint blocks, newest first. Only the unfinished line at the
+// beginning of a block needs to be joined to the next one. Doubling keeps
+// the total copying linear even for a single multi-megabyte line.
+func lastTokenCount(f io.ReaderAt, size int64) (Rollout, bool, error) {
 	start := max(size-rolloutTail, 0)
-	data, err := io.ReadAll(io.NewSectionReader(f, start, size-start))
-	if err != nil {
+	var suffix []byte
+	for block := int64(rolloutBlock); size > start; block *= 2 {
+		n := min(size-start, block)
+		size -= n
+		data := make([]byte, int(n)+len(suffix))
+		read, err := f.ReadAt(data[:n], size)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return Rollout{}, false, err
+		}
+		if int64(read) != n {
+			return Rollout{}, false, io.ErrUnexpectedEOF
+		}
+		copy(data[n:], suffix)
+		for {
+			i := bytes.LastIndexByte(data, '\n')
+			if i < 0 && size > start {
+				break
+			}
+			if r, ok := tokenCount(data[i+1:]); ok {
+				return r, true, nil
+			}
+			if i < 0 {
+				return Rollout{}, false, nil
+			}
+			data = data[:i]
+		}
+		suffix = data
+	}
+	return Rollout{}, false, nil
+}
+
+func tokenCount(line []byte) (Rollout, bool) {
+	if !bytes.Contains(line, []byte(`"token_count"`)) {
 		return Rollout{}, false
 	}
-	marker := []byte(`"token_count"`)
-	for len(data) > 0 {
-		i := bytes.LastIndexByte(data[:len(data)-1], '\n')
-		line := data[i+1:]
-		data = data[:max(i, 0)]
-		if !bytes.Contains(line, marker) {
-			continue
-		}
-		var event struct {
-			Timestamp time.Time `json:"timestamp"`
-			Payload   struct {
-				Type string `json:"type"`
-				Info *struct {
-					Last struct {
-						Total int64 `json:"total_tokens"`
-					} `json:"last_token_usage"`
-					Window int64 `json:"model_context_window"`
-				} `json:"info"`
-				RateLimits *struct {
-					Primary, Secondary *rolloutLimit
-				} `json:"rate_limits"`
-			} `json:"payload"`
-		}
-		if json.Unmarshal(line, &event) != nil || event.Payload.Type != "token_count" || event.Payload.Info == nil || event.Payload.Info.Window <= 0 {
-			continue
-		}
-		r := Rollout{Tokens: event.Payload.Info.Last.Total, Window: event.Payload.Info.Window}
-		if l := event.Payload.RateLimits; l != nil {
-			for _, w := range []*rolloutLimit{l.Primary, l.Secondary} {
-				if w != nil && w.Minutes > 0 {
-					r.Limits = append(r.Limits, w.limit())
-				}
-			}
-			r.LimitsAt = event.Timestamp
-		}
-		return r, true
+	var event struct {
+		Timestamp time.Time `json:"timestamp"`
+		Payload   struct {
+			Type string `json:"type"`
+			Info *struct {
+				Last struct {
+					Total int64 `json:"total_tokens"`
+				} `json:"last_token_usage"`
+				Window int64 `json:"model_context_window"`
+			} `json:"info"`
+			RateLimits *struct {
+				Primary, Secondary *rolloutLimit
+			} `json:"rate_limits"`
+		} `json:"payload"`
 	}
-	return Rollout{}, false
+	if json.Unmarshal(line, &event) != nil || event.Payload.Type != "token_count" || event.Payload.Info == nil || event.Payload.Info.Window <= 0 {
+		return Rollout{}, false
+	}
+	r := Rollout{Tokens: event.Payload.Info.Last.Total, Window: event.Payload.Info.Window}
+	if l := event.Payload.RateLimits; l != nil {
+		for _, w := range []*rolloutLimit{l.Primary, l.Secondary} {
+			if w != nil && w.Minutes > 0 {
+				r.Limits = append(r.Limits, w.limit())
+			}
+		}
+		r.LimitsAt = event.Timestamp
+	}
+	return r, true
 }
 
 type rolloutLimit struct {
