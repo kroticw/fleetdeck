@@ -17,12 +17,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/kroticw/fleetdeck/internal/board"
+	"github.com/kroticw/fleetdeck/internal/codex"
 	"github.com/kroticw/fleetdeck/internal/executor"
 	"github.com/kroticw/fleetdeck/internal/fleet"
 	"github.com/kroticw/fleetdeck/internal/orchestrator"
 	"github.com/kroticw/fleetdeck/internal/server"
 	"github.com/kroticw/fleetdeck/internal/team"
 	"github.com/kroticw/fleetdeck/internal/transcript"
+	"github.com/kroticw/fleetdeck/internal/userenv"
 )
 
 func readSubtask(in io.Reader) (string, error) {
@@ -270,6 +272,16 @@ func teamServices(o runOpts, c *Collector, f fleet.Fleet, d *orchestrator.Dispat
 					return "", executor.ErrUnsupported
 				}
 				entries, e := a.History(ctx, k)
+				if e != nil && a.ID == executor.Codex {
+					row, lookup := findSession(ctx, a, key)
+					if lookup == nil && row.Lifecycle != "live" && row.NativeID != "" {
+						home, homeErr := codexHome(cfg.Codex, userenv.Environ())
+						if homeErr == nil {
+							history, historyErr := codex.LocalHistory(ctx, home, row.NativeID, "")
+							entries, e = history.Entries, historyErr
+						}
+					}
+				}
 				if e != nil {
 					return "", e
 				}

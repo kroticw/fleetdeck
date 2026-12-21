@@ -20,6 +20,7 @@ import (
 )
 
 type Job struct {
+	HistoryPending  bool   `json:"historyPending,omitempty"`
 	PendingDelivery bool   `json:"pendingDelivery,omitempty"`
 	ID              string `json:"id"`
 	Owner           string `json:"owner"`
@@ -239,7 +240,7 @@ func (m *Manager) Do(ctx context.Context, fleet string, s Services, q Request) (
 			}
 			err = m.update(key, j.ID, func(row *Job) error {
 				if row.State == "stopped" || row.State == "unknown" {
-					row.State, row.Result, row.PendingDelivery = "running", "", false
+					row.State, row.Result, row.PendingDelivery, row.HistoryPending = "running", "", false, false
 				}
 				return nil
 			})
@@ -290,7 +291,9 @@ func (m *Manager) Do(ctx context.Context, fleet string, s Services, q Request) (
 					return executor.ErrConflict
 				}
 				saved = *j
-				j.State = "stopping"
+				if j.State != "completed" && j.State != "failed" {
+					j.State = "stopping"
+				}
 				return nil
 			})
 			if err != nil {
@@ -312,7 +315,7 @@ func (m *Manager) Do(ctx context.Context, fleet string, s Services, q Request) (
 			})
 			return Reply{}, errors.Join(err, e)
 		case "wait":
-			if j.State == "running" && s.Status != nil {
+			if (j.State == "running" || j.HistoryPending) && s.Status != nil {
 				state, e := s.Status(ctx, j.Session)
 				if e != nil {
 					return Reply{}, e
@@ -342,7 +345,21 @@ func (m *Manager) Do(ctx context.Context, fleet string, s Services, q Request) (
 					if s.Answer != nil {
 						text, readErr := s.Answer(ctx, j.Session)
 						if readErr != nil {
-							return Reply{}, readErr
+							if !closed {
+								return Reply{}, readErr
+							}
+							// The process is stopped even when its transcript is unavailable.
+							// Keep the answer recoverable on a later wait without resuming it.
+							if !j.HistoryPending {
+								err = m.update(key, j.ID, func(row *Job) error {
+									if row.State == "running" {
+										row.State, row.HistoryPending, row.Result = "stopped", true, "Session stopped. History is unavailable."
+									}
+									j = *row
+									return nil
+								})
+							}
+							return Reply{Jobs: []Job{j}}, err
 						}
 						final, body = FinalAnswer(text)
 					}
@@ -354,7 +371,8 @@ func (m *Manager) Do(ctx context.Context, fleet string, s Services, q Request) (
 					}
 					if final != "" {
 						err = m.update(key, j.ID, func(job *Job) error {
-							if job.State == "running" {
+							if job.State == "running" || job.HistoryPending {
+								job.HistoryPending = false
 								job.State, job.Result, job.PendingDelivery = final, body, false
 							}
 							j = *job

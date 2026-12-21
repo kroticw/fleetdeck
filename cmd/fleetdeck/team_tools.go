@@ -62,23 +62,34 @@ func serveTeamCalls(ctx context.Context, o runOpts, d server.Deps) {
 	}
 }
 
+type teamRPC func(context.Context, string, any, any) error
+
+func connectTeam(ctx context.Context, dir string, key executor.Key) (codexruntime.Record, teamRPC, error) {
+	c, e := codexruntime.Connect(ctx, dir, key)
+	return c.Record, c.Call, e
+}
+
 func claimTeamCall(ctx context.Context, o runOpts, d server.Deps, fleetName, root string, c board.Card, key, job string) {
 	wait, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	client, err := codexruntime.Connect(wait, o.runtimeDir(), executor.Key(key))
+	connect := o.teamConnect
+	if connect == nil {
+		connect = connectTeam
+	}
+	record, rpc, err := connect(wait, o.runtimeDir(), executor.Key(key))
 	if err != nil {
 		return
 	}
 	if job == "" {
 		path, e := filepath.EvalSymlinks(c.Path)
-		if e != nil || client.Record.Role != executor.Worker || client.Record.Card != path {
+		if e != nil || record.Role != executor.Worker || record.Card != path {
 			return
 		}
-	} else if client.Record.Role != executor.Helper {
+	} else if record.Role != executor.Helper {
 		return
 	}
 	var call codexruntime.FleetCall
-	if err = client.Call(wait, "fleet.claim", nil, &call); err != nil || call.Tool == "" {
+	if err = rpc(wait, "fleet.claim", nil, &call); err != nil || call.Tool == "" {
 		return
 	}
 	go func() {
@@ -106,7 +117,7 @@ func claimTeamCall(ctx context.Context, o runOpts, d server.Deps, fleetName, roo
 		}
 		delivery, stop := context.WithTimeout(ctx, 3*time.Second)
 		defer stop()
-		_ = client.Call(delivery, "fleet.reply", reply, nil)
+		_ = rpc(delivery, "fleet.reply", reply, nil)
 		if d.Changed != nil {
 			d.Changed()
 		}

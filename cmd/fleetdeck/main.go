@@ -33,6 +33,7 @@ import (
 
 	"github.com/kroticw/fleetdeck/internal/board"
 	"github.com/kroticw/fleetdeck/internal/buildinfo"
+	"github.com/kroticw/fleetdeck/internal/codexruntime"
 	"github.com/kroticw/fleetdeck/internal/config"
 	"github.com/kroticw/fleetdeck/internal/daemon"
 	"github.com/kroticw/fleetdeck/internal/domains"
@@ -516,6 +517,7 @@ func run(configPath, standSocket string, owner int) error {
 
 // runOpts is what the command line hands the panel.
 type runOpts struct {
+	teamConnect             func(context.Context, string, executor.Key) (codexruntime.Record, teamRPC, error)
 	teams                   *team.Manager
 	teamPort                int
 	teamExe                 string

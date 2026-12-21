@@ -467,7 +467,10 @@ func TestStoppedHistoryFailureCanRecover(t *testing.T) {
 			return "FLEETDECK_RESULT restored", nil
 		}}
 	q := Request{Owner: "a", ID: "j", Action: "wait"}
-	_, _ = m.Do(t.Context(), "board", svc, q)
+	first, err := m.Do(t.Context(), "board", svc, q)
+	if err != nil || len(first.Jobs) != 1 || first.Jobs[0].State != "stopped" {
+		t.Fatal(first, err)
+	}
 	got, err := m.Do(t.Context(), "board", svc, q)
 	if err != nil || got.Jobs[0].Result != "restored" {
 		t.Fatal(got, err)
@@ -485,7 +488,14 @@ func TestCompletedSessionCanResumeAndStopWithoutLosingAnswer(t *testing.T) {
 	}
 	calls := 0
 	svc := Services{Card: func() (board.Card, error) { return board.Card{ID: "task", Session: "a", Stage: "active"}, nil },
-		Resume: func(context.Context, string) error { calls++; return nil }, Stop: func(context.Context, string) error { calls++; return nil }}
+		Resume: func(context.Context, string) error { calls++; return nil }, Stop: func(context.Context, string) error {
+			calls++
+			reopened, e := Open(filepath.Dir(m.path))
+			if e != nil || reopened.View("board", "task").Jobs[0].Result != "answer" {
+				t.Fatal("lost completed answer during stop", e)
+			}
+			return nil
+		}}
 	for _, op := range []string{"resume", "stop"} {
 		if _, e := m.Do(t.Context(), "board", svc, Request{Owner: "a", ID: "j", Action: op}); e != nil {
 			t.Fatal(e)
