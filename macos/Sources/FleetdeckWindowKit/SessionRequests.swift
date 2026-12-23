@@ -12,7 +12,8 @@ final class RequestModel {
     func configure(_ snapshot: Snapshot?) {
         guard !configured, let snapshot else { return }
         configured = true
-        terminalMode = snapshot.executorView != "chat"
+        let launched = snapshot.sessions.first { $0.short == short }?.executorView
+        terminalMode = (launched ?? snapshot.executorView) != "chat"
     }
 
     func observe(_ terminal: LiveTerminal) {

@@ -266,7 +266,7 @@ struct SessionSheetRoot: View {
                             .id(model.short)
                     }
                 }
-                .padding(Design.gap)
+                .padding(model.pending.terminalMode ? 0 : Design.gap)
                 .clipShape(RoundedRectangle(cornerRadius: Design.radius))
             }
             .padding(.horizontal, Design.gapLg)
@@ -331,7 +331,7 @@ private struct StateChip: View {
     var body: some View {
         switch state {
         case .waiting: Badge(text: words, fill: Design.attnSoft, foreground: Design.attn, dot: true)
-        case .idle: Badge(text: words, dot: true)
+        case .idle, .unreported: Badge(text: words, dot: true)
         case .working: Badge(text: words, fill: accent.soft, foreground: accent.color, dot: true)
         }
     }

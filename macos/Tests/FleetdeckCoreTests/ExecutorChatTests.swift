@@ -79,3 +79,13 @@ import Testing
     #expect(ChatCommand.refreshedIndex(1, from: original, to: [original[0], original[2]]) == nil)
     #expect(ChatCommand.refreshedIndex(9, from: original, to: []) == nil)
 }
+
+@Test func idleAndUnreportedTerminalActivityAreNotGeneration() throws {
+    for state in ["idle", "unknown"] {
+        let json = #"{"sessions":[{"short":"antigravity:test","state":"\#(state)"}]}"#
+        let snap = try Snapshot.decode(Data(json.utf8))
+        #expect(SessionHead.of(snap, short: "antigravity:test").state.rawValue != "working")
+        #expect(AuthorState.of("antigravity:test", in: snap).rawValue != "working")
+        #expect(LiveState.of("antigravity:test", in: snap)?.rawValue != "working")
+    }
+}

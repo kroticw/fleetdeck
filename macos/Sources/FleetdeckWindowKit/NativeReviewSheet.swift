@@ -959,7 +959,7 @@ private struct ReviewDock: View {
                     ExecutorChat(short: short, endpoints: api, strings: t, snapshot: model.snapshot,
                                  pending: model.dockRequests, terminal: model.terminal, placed: model.placed)
                         .id(short)
-                        .padding(Design.gapSm)
+                        .padding(model.dockRequests.terminalMode ? 0 : Design.gapSm)
                 } else {
                     VStack(alignment: .leading, spacing: Design.gap) {
                         switch state {

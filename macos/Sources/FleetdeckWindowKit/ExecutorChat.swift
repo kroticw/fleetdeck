@@ -2,8 +2,7 @@ import AppKit
 import FleetdeckCore
 import SwiftUI
 
-/// The owning sheet keeps the terminal and pending requests. Switching modes
-/// never replays a prompt. Antigravity hands off only between turns.
+/// The panel pins the presentation to the running session.
 struct ExecutorChat: View {
     let short: String
     let endpoints: PanelEndpoints
@@ -28,11 +27,7 @@ struct ExecutorChat: View {
     @State private var scrolling = false
     @Environment(\.accent) private var accent
 
-    private var showingTerminal: Bool {
-        guard pending.terminalMode, terminal != nil else { return false }
-        return !agy || controls?.terminal == true ||
-            (controls?.canOpenTerminal == true && !posting && !busy && !waiting && !changing)
-    }
+    private var showingTerminal: Bool { pending.terminalMode && terminal != nil }
     private var waiting: Bool { !pending.requests.isEmpty || pending.answering }
     private var session: Session? { snapshot?.sessions.first { $0.short == short } }
     private var state: SessionHead.State { SessionHead.of(snapshot, short: short).state }
@@ -108,36 +103,16 @@ struct ExecutorChat: View {
 
     var body: some View {
         VStack(spacing: Design.gap) {
-            if let terminal {
-                Picker(strings["chat_title"], selection: $pending.terminalMode) {
-                    Text(strings["chat_title"]).tag(false)
-                    Text(strings["team_terminal"]).tag(true)
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
-                if agy && (showingTerminal || controls?.terminal == true) {
-                    Text(strings["chat_exit_terminal"]).font(.callout).foregroundStyle(Design.textMuted)
-                } else if agy && pending.terminalMode {
-                    Text(strings["chat_wait_terminal"]).font(.callout).foregroundStyle(Design.textMuted)
-                }
-                if showingTerminal {
-                    TerminalHost(terminal: terminal) { view in
-                        if agy && pending.terminalMode && !view.streamError.isEmpty { view.open() }
-                        else { placed(view) }
+            if showingTerminal, let terminal {
+                TerminalHost(terminal: terminal, placed: placed)
+                    .id(ObjectIdentifier(terminal))
+                    .task {
+                        await Task.yield()
+                        guard showingTerminal, !Task.isCancelled else { return }
+                        terminal.window?.makeFirstResponder(terminal.terminal)
                     }
-                        .id(ObjectIdentifier(terminal))
-                        .onDisappear {
-                            if let responder = terminal.window?.firstResponder as? NSView, responder.isDescendant(of: terminal) {
-                                terminal.window?.makeFirstResponder(nil)
-                            }
-                        }
-                        .task {
-                            await Task.yield()
-                            guard showingTerminal, !Task.isCancelled else { return }
-                            terminal.window?.makeFirstResponder(terminal.terminal)
-                        }
-                }
-            }
-            if !showingTerminal {
+                if !agy && waiting { RequestsView(model: pending, inChat: false) }
+            } else if snapshot != nil {
                 if !pending.terminalError.isEmpty {
                     Text(pending.terminalError).font(.callout).foregroundStyle(Design.danger).textSelection(.enabled)
                 }
@@ -145,20 +120,12 @@ struct ExecutorChat: View {
                 composer.frame(maxWidth: 760).padding(.horizontal, Design.gap)
             }
         }
-        .padding(.vertical, Design.gap)
+        .padding(.vertical, showingTerminal ? 0 : Design.gap)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: short) {
             while !Task.isCancelled {
                 pending.pollRequests(nil)
                 try? await Task.sleep(for: .seconds(1))
-            }
-        }
-        .onChange(of: showingTerminal) { _, shown in
-            if shown {
-                pending.terminalError = ""
-                draft.showModels = false
-            } else if !waiting {
-                draft.focus += 1
             }
         }
         .task(id: showingTerminal ? -1 : revision) {
@@ -214,10 +181,6 @@ struct ExecutorChat: View {
                         }
                     }
                     RequestsView(model: pending, inChat: true)
-                    if terminal != nil && needsTerminal {
-                        Button(strings["chat_terminal"]) { pending.terminalMode = true }
-                            .buttonStyle(CapsuleButtonStyle())
-                    }
                     Color.clear.frame(height: 1).id("chat-bottom")
                 }
                 .padding(.top, 10)
@@ -264,14 +227,6 @@ struct ExecutorChat: View {
                     .padding(10)
                 }
             }
-        }
-    }
-
-    private var needsTerminal: Bool {
-        if state == .waiting && pending.requests.isEmpty { return true }
-        return pending.requests.contains {
-            if case .inTerminal = $0.shape(strings) { return true }
-            return false
         }
     }
 
@@ -373,7 +328,7 @@ struct ExecutorChat: View {
                 Spacer(minLength: 0)
                 if agy || short.hasPrefix("codex:") {
                     icon("stop.fill", strings["agy_interrupt"]) { send(interrupt: true) }
-                        .disabled(controls?.terminal == true || posting || stopping || session == nil || (agy ? !busy : state == .idle))
+                        .disabled(posting || stopping || session == nil || (agy ? !busy : state == .idle))
                 }
                 icon("arrow.up", strings["request_send"], primary: true) { send(interrupt: false) }
                     .disabled(!canSend)

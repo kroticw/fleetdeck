@@ -533,7 +533,7 @@ private struct SessionRow: View {
         let why = reason(s, strings: t)
         let (dot, halo): (Color, Color) = switch state {
         case .waiting: (Design.attn, Design.attnSoft)
-        case .stalled, .idle: (Design.textFaint, Design.neutralSoft)
+        case .stalled, .idle, .unreported: (Design.textFaint, Design.neutralSoft)
         case .starting, .working: (accent.color, accent.soft)
         }
         VStack(alignment: .leading, spacing: 0) {

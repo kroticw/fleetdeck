@@ -322,6 +322,7 @@ public struct Session: Decodable, Sendable, Identifiable, Equatable {
     }
 
     public var short: String
+    public var executorView: String?
     public var sessionId: String?
     public var name: String?
     public var label: String?
@@ -360,7 +361,7 @@ public struct Session: Decodable, Sendable, Identifiable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case short, sessionId, name, label, state, tempo, model, cwd, needs, detail, lifecycle, lastState
+        case short, executorView, sessionId, name, label, state, tempo, model, cwd, needs, detail, lifecycle, lastState
         case repo, cardPath, cardId, fleets, silentFor, unansweredFor, inCall, context, costUSD
         case dying, waiting, stalled
     }
@@ -368,6 +369,7 @@ public struct Session: Decodable, Sendable, Identifiable, Equatable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         short = try c.decode(String.self, forKey: .short)
+        executorView = try c.decodeIfPresent(String.self, forKey: .executorView)
         sessionId = try c.decodeIfPresent(String.self, forKey: .sessionId)
         name = try c.decodeIfPresent(String.self, forKey: .name)
         label = try c.decodeIfPresent(String.self, forKey: .label)

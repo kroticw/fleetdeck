@@ -23,9 +23,9 @@ type sheetState struct {
 	Focused       bool   `json:"focused"`
 }
 
-func TestSessionViewIsChosenOncePerOpening(t *testing.T) {
-	if !sheetStep(t, "listed").TerminalMode || !sheetStep(t, "changed preference").TerminalMode || sheetStep(t, "reopened").TerminalMode {
-		t.Fatal("preference must apply on the next opening only")
+func TestSessionViewFollowsTheRunningSession(t *testing.T) {
+	if !sheetStep(t, "listed").TerminalMode || !sheetStep(t, "changed preference").TerminalMode || !sheetStep(t, "reopened").TerminalMode || sheetStep(t, "resumed").TerminalMode {
+		t.Fatal("preference must follow the launch, including across sheet recreation")
 	}
 }
 

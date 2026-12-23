@@ -20,12 +20,13 @@ public func metaLine(model: String?, cwd: String?) -> String {
 /// named by its short id, never by nothing.
 public struct SessionHead: Equatable, Sendable {
     public enum State: String, Sendable {
-        case waiting, idle, working
+        case waiting, idle, working, unreported
 
         /// The key of its words: the panel's own verdict, never recomputed.
         public var wordKey: String {
             switch self {
             case .waiting: "dock_state_waiting"
+            case .unreported: "dock_state_unreported"
             case .idle: "session_state_idle"
             case .working: "dock_state_working"
             }
@@ -44,7 +45,7 @@ public struct SessionHead: Equatable, Sendable {
             return SessionHead(mark: fromShort(short), title: short, state: .working, meta: "", cost: "", context: "")
         }
         let pending = snapshot?.participation(of: short)?.job.needsDelivery == true
-        let state: State = s.isWaiting || pending ? .waiting : s.state == "idle" ? .idle : .working
+        let state: State = s.isWaiting || pending ? .waiting : s.state == "idle" ? .idle : s.state == "unknown" ? .unreported : .working
         return SessionHead(mark: sessionMark(s), title: s.title, state: state, meta: metaLine(model: s.model, cwd: s.cwd),
                            cost: costLabel(s) ?? "", context: contextReading(s.context).map { "\($0.percent)%" } ?? "")
     }

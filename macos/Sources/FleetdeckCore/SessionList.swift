@@ -178,7 +178,7 @@ public func badge(_ s: Session, starting: Bool) -> Badge? {
 }
 
 public enum RowState: String, Sendable {
-    case waiting, stalled, starting, idle, working
+    case waiting, stalled, starting, idle, working, unreported
 
     /// The i18n key the row says its state in.
     public var wordKey: String {
@@ -186,6 +186,7 @@ public enum RowState: String, Sendable {
         case .waiting: "dock_state_waiting"
         case .stalled: "dock_state_stalled"
         case .starting: "session_state_starting"
+        case .unreported: "dock_state_unreported"
         case .idle: "session_state_idle"
         case .working: "dock_state_working"
         }
@@ -196,7 +197,7 @@ public func rowState(_ s: Session, starting: Bool) -> RowState {
     if s.isWaiting { return .waiting }
     if s.stalled { return .stalled }
     if starting { return .starting }
-    return s.state == "idle" ? .idle : .working
+    return s.state == "idle" ? .idle : s.state == "unknown" ? .unreported : .working
 }
 
 public struct RowReason: Equatable, Sendable {

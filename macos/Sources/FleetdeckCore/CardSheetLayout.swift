@@ -70,7 +70,7 @@ public enum CardDock {
     /// The states in which the author has a terminal to show: a live session
     /// that is not the orchestrator (WITH_TERMINAL).
     public static func hasTerminal(_ state: AuthorState) -> Bool {
-        state == .waiting || state == .working || state == .stalled
+        state == .waiting || state == .working || state == .stalled || state == .idle || state == .unreported
     }
 }
 

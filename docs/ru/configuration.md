@@ -57,7 +57,7 @@ fleetdeck настраивается одним YAML-файлом. Эта стр
 | `executors.codex.board_write` | логическое | `false` | дополнительный доступ к доске только при `workspace-write` |
 | `executors.codex.approval_policy` | строка | умолчание Codex | `on-request` или `never`, поддерживаемые обычным TUI |
 | `executors.codex.effort` | строка | умолчание Codex | одна строка с уровнем, который поддерживает модель. Fleetdeck задаёт его через App Server при создании и возобновлении треда |
-| `ui.executor_view` | строка | `terminal` | Начальный вид сессии исполнителя. Допустимы `terminal` и `chat`. |
+| `ui.executor_view` | строка | `terminal` | Режим новых и возобновлённых сессий исполнителей. Допустимы `terminal` и `chat`. Другие значения отклоняются. |
 | `ui.theme` | строка | не задано (как в системе) | `light` или `dark`: `ui.theme "%s" is not one of light, dark (or empty, to follow the system)` |
 | `ui.terminal_font_size` | целое | не задано (12) | `ui.terminal_font_size must be between 9 and 24, got %d` |
 | `ui.accent` | строка | не задано (индиго) | `indigo`, `blue`, `teal`, `violet`, `rose` или `graphite`: `ui.accent "%s" is not one of indigo, blue, teal, violet, rose, graphite` |

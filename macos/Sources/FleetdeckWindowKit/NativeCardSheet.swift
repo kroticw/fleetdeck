@@ -715,10 +715,10 @@ struct StateDot: View {
     var body: some View {
         Group {
             switch state {
-            case .dead, .unknown: Circle().strokeBorder(Design.textFaint, lineWidth: 1.5)
+            case .dead, .unknown, .unreported: Circle().strokeBorder(Design.textFaint, lineWidth: 1.5)
             case .waiting: Circle().fill(Design.attn)
             case .stalled: Circle().fill(Design.danger)
-            case .working: Circle().fill(Design.ok)
+            case .working, .idle: Circle().fill(Design.ok)
             case .orchestrator: Circle().fill(accent.color)
             case .stopped: Circle().fill(Design.textFaint)
             }
@@ -1299,7 +1299,7 @@ private struct MetaRow: View {
                 switch live {
                 case .working: Badge(text: t[live.wordKey], fill: accent.soft, foreground: accent.color, dot: true)
                 case .waiting: Badge(text: t[live.wordKey], fill: Design.attnSoft, foreground: Design.attn, dot: true)
-                case .stalled: Badge(text: t[live.wordKey], dot: true)
+                case .stalled, .idle, .unreported: Badge(text: t[live.wordKey], dot: true)
                 }
             }
         }
@@ -1629,7 +1629,7 @@ private struct DockBody: View {
                     ExecutorChat(short: short, endpoints: api, strings: t, snapshot: model.snapshot,
                                  pending: model.dockRequests, terminal: model.terminal, placed: model.placed)
                         .id(short)
-                        .padding(Design.gapSm)
+                        .padding(model.dockRequests.terminalMode ? 0 : Design.gapSm)
                         .measured(model, "term")
                 } else {
                     Color.clear.measured(model, "term")
