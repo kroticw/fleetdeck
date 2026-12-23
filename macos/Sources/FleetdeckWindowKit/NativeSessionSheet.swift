@@ -582,6 +582,7 @@ public func testNativeSheetRun(_ pointer: UnsafeMutableRawPointer, _ command: Un
     let text = autoreleasepool {
         MainActor.assumeIsolated {
             let made = sheet(pointer)
+            if command == "chat-paste" { return probeChatPaste(made.host) }
             if command == "chat-escape" {
                 return probeChatEscape(made.host, made.model.pending, made.key)
             }

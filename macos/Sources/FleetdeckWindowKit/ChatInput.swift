@@ -168,21 +168,37 @@ final class ChatDraft {
 final class ChatTextView: NSTextView {
     var keyAction: ((NSEvent) -> Bool)?
     var pasteImages: (([Data]) -> Void)?
+    var pasteSource: () -> NSPasteboard = { .general }
+    private static let imageTypes: [NSPasteboard.PasteboardType] = [.png, .init("public.jpeg"), .tiff]
 
     override func keyDown(with event: NSEvent) {
         if !hasMarkedText(), keyAction?(event) == true { return }
         super.keyDown(with: event)
     }
 
+    // AppKit otherwise disables Paste on a plain-text view before paste(_:)
+    // can handle an image. Check advertised types without loading their data.
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard item.action == #selector(NSText.paste(_:)) else { return super.validateMenuItem(item) }
+        guard isEditable else { return false }
+        let board = pasteSource()
+        return board.availableType(from: [.string]) != nil ||
+            (pasteImages != nil && board.availableType(from: Self.imageTypes) != nil)
+    }
+
     override func paste(_ sender: Any?) {
-        let board = NSPasteboard.general
-        if let pasteImages, board.string(forType: .string) == nil {
-            let images = (board.pasteboardItems ?? []).compactMap { item in
-                item.data(forType: .png) ?? item.data(forType: NSPasteboard.PasteboardType("public.jpeg")) ?? item.data(forType: .tiff)
-            }
-            if !images.isEmpty { pasteImages(images); return }
+        guard isEditable else { return }
+        let board = pasteSource()
+        if board.availableType(from: [.string]) != nil {
+            _ = readSelection(from: board, type: .string)
+            return
         }
-        pasteAsPlainText(sender)
+        guard let pasteImages else { return }
+        let images = (board.pasteboardItems ?? []).compactMap { item -> Data? in
+            guard let type = item.availableType(from: Self.imageTypes) else { return nil }
+            return item.data(forType: type)
+        }
+        if !images.isEmpty { pasteImages(images) }
     }
 }
 

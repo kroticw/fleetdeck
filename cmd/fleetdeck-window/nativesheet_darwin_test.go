@@ -87,3 +87,9 @@ func TestChatMenusConsumeEscapeBeforeAllThreeSheets(t *testing.T) {
 		}
 	}
 }
+
+func TestChatPasteRoutesThroughTheEditMenu(t *testing.T) {
+	if got := surfaceResult.sheet.states["chat paste"]; got != "images attached, text inserted" {
+		t.Errorf("ChatTextView did not handle Paste through the menu: %s", got)
+	}
+}
