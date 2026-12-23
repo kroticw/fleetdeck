@@ -288,6 +288,15 @@ public struct RequestChoices: Equatable, Sendable {
 public enum RequestPoll {
     public static let every: TimeInterval = 3
 
+    public static func due(session: String, snapshot: Snapshot?, transfer: TransferView?, shown: Bool, now: Date, last: Date?) -> Bool {
+        // A transfer sheet retains its opening snapshot. A later question
+        // must still be discovered while the source is finishing its turn.
+        let waitingForSource = transfer?.state == "waiting" && transfer?.source == session
+        let waits = waitingForSource || (snapshot == nil && session.hasPrefix("antigravity:"))
+            || !(snapshot?.sessions.first { $0.short == session }?.needs ?? "").isEmpty
+        return due(waits: waits, shown: shown, now: now, last: last)
+    }
+
     public static func due(waits: Bool, shown: Bool, now: Date, last: Date?) -> Bool {
         guard waits || shown else { return false }
         guard let last else { return true }

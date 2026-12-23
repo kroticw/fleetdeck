@@ -67,7 +67,7 @@ struct TransferSheet: View {
                     if row.state == "preview" && !source.isEmpty { preview(row) }
                     if row.state == "waiting" {
                         RequestsView(model: requests)
-                        if row.canInterrupt {
+                        if row.canInterrupt && issue.isEmpty {
                             Button(t["transfer_interrupt"]) { interrupt = true }.buttonStyle(CapsuleButtonStyle(danger: true))
                         }
                     }
@@ -117,7 +117,7 @@ struct TransferSheet: View {
             requests.bind(source, endpoints, t)
             while !Task.isCancelled && result?.state == "waiting" {
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
-                requests.pollRequests(snapshot)
+                requests.pollRequests(snapshot, transfer: result)
                 if !busy { await run("wait") }
             }
         }

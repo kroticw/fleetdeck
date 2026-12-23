@@ -349,6 +349,12 @@ public struct SettingsPage: Decodable, Equatable, Sendable {
         return (false, codex.versionError.isEmpty ? t["set_not_found"] : codex.versionError)
     }
 
+    public func antigravityModelAvailable(helper: Bool) -> Bool {
+        let override = helper ? string("helpers.antigravity.model") : ""
+        let selected = override.isEmpty ? string("executors.antigravity.model") : override
+        return selected.isEmpty || antigravity?.models.contains { $0.id == selected } == true
+    }
+
     public func junieModel(helper: Bool) -> String {
         let id = string(helper ? "helpers.junie.model" : "executors.junie.model")
         return id.isEmpty ? "junie-lite" : id

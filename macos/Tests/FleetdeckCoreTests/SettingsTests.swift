@@ -19,6 +19,7 @@ private func page(_ values: [String: Any] = [:]) throws -> SettingsPage {
     v.merge(values) { _, new in new }
     let json: [String: Any] = [
         "values": v,
+        "antigravity": ["models": [["id": "present"]]],
         "restart": ["agent.command", "agent.config_dir", "daemon.poll_interval", "server.port", "statusline.rate_limits_path", "statusline.wrap"],
         "claude": ["version": "2.1.316", "defaultModel": "opus", "models": ["fable", "opus", "sonnet", "haiku"],
                    "efforts": ["low", "medium", "high", "xhigh", "max"], "defaultPermissionMode": "auto",
@@ -33,6 +34,19 @@ private func page(_ values: [String: Any] = [:]) throws -> SettingsPage {
 
 
 @Suite struct SettingsPageTests {
+    @Test func antigravityHelperChecksInheritedModel() throws {
+        let missing = try page(["executors.antigravity.model": "gone", "helpers.antigravity.model": ""])
+        #expect(!missing.antigravityModelAvailable(helper: true))
+        #expect(!missing.antigravityModelAvailable(helper: false))
+        let override = try page(["executors.antigravity.model": "gone", "helpers.antigravity.model": "present"])
+        #expect(override.antigravityModelAvailable(helper: true))
+        let inherited = try page(["executors.antigravity.model": "present"])
+        #expect(inherited.antigravityModelAvailable(helper: true))
+        let automatic = try page()
+        #expect(automatic.antigravityModelAvailable(helper: true))
+        #expect(automatic.antigravityModelAvailable(helper: false))
+    }
+
     @Test func independentWorkerAndHelperSettings() throws {
         let p = try page(["executors.junie.enabled": true, "helpers.codex.model": "gpt-6-luna", "helpers.junie.model": "junie-lite"])
         #expect(p.defaultExecutors().map(\.value) == ["claude", "codex", "junie"])

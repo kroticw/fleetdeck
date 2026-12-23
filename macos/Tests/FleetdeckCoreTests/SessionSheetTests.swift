@@ -259,3 +259,16 @@ private func requests(_ json: String) -> [CodexRequest] { try! JSONDecoder().dec
     #expect(snap.deliveryWarning("helper", error: "") == "delivery unknown")
     #expect(!snap.canResend("helper"))
 }
+
+@Test func waitingTransferPollsAfterAnEmptyInitialRead() throws {
+    let now = Date()
+    for id in ["antigravity:worker", "codex:worker"] {
+        let snap = snapshot(#"{"sessions":[{"short":"\#(id)","state":"working"}]}"#)
+        let json = #"{"operationId":"one","source":"\#(id)","revision":"r","state":"waiting","target":"","summary":"","warning":"","canInterrupt":false}"#
+        let transfer = try JSONDecoder().decode(TransferView.self, from: Data(json.utf8))
+        let last = now.addingTimeInterval(-3)
+        #expect(!RequestPoll.due(session: id, snapshot: snap, transfer: nil, shown: false, now: now, last: last))
+        #expect(!RequestPoll.due(session: id, snapshot: snap, transfer: transfer, shown: false, now: now, last: now))
+        #expect(RequestPoll.due(session: id, snapshot: snap, transfer: transfer, shown: false, now: now, last: last))
+    }
+}

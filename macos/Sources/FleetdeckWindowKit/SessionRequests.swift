@@ -38,11 +38,12 @@ final class RequestModel {
         if id.hasPrefix("codex:") || id.hasPrefix("antigravity:") { refreshRequests() }
     }
 
-    func pollRequests(_ snapshot: Snapshot?) {
+    func pollRequests(_ snapshot: Snapshot?, transfer: TransferView? = nil) {
         guard reading == nil, !answering, short.hasPrefix("codex:") || short.hasPrefix("antigravity:") else { return }
-        let waits = (snapshot == nil && short.hasPrefix("antigravity:")) || !(snapshot?.sessions.first { $0.short == short }?.needs ?? "").isEmpty
         let shown = !requests.isEmpty || !requestsSaid.isEmpty
-        if RequestPoll.due(waits: waits, shown: shown, now: Date(), last: requestsAt) { refreshRequests() }
+        if RequestPoll.due(session: short, snapshot: snapshot, transfer: transfer, shown: shown, now: Date(), last: requestsAt) {
+            refreshRequests()
+        }
     }
 
     private func refreshRequests() {

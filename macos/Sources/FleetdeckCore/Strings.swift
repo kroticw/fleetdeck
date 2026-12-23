@@ -514,6 +514,7 @@ public struct Strings: Sendable {
         "new_card_desc_caption": ("Description", "Описание"),
         "new_card_repo_caption": ("Repository", "Репозиторий"),
         "new_card_footnote": ("The card lands in new; moving it to active starts its session.", "Карточка встанет в new, сессию поднимет перенос в active."),
+        "new_card_choose_executor": ("The previous executor is unavailable. Choose an executor.", "Прежний исполнитель недоступен. Выберите исполнителя."),
         "new_card_title_required": ("A card needs a title", "У карточки должен быть заголовок"),
         "new_card_not_committed": ("Card created, but not recorded in the board's git history", "Карточка создана, но не записана в историю git доски"),
         "zone_urgent": ("Urgent", "Срочная"),

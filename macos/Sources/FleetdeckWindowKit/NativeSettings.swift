@@ -1120,7 +1120,7 @@ private struct AntigravityCard: View {
         let catalog = page.antigravity?.models ?? []
         let selected = page.string(key)
         let error = [page.antigravity?.versionError, page.antigravity?.modelsError].compactMap { $0 }.first { !$0.isEmpty }
-        let available = selected.isEmpty || catalog.contains { $0.id == selected }
+        let available = page.antigravityModelAvailable(helper: helper)
         Card {
             HStack {
                 Titles(title: "Antigravity", hint: page.antigravity?.version ?? "", heading: true, small: false)

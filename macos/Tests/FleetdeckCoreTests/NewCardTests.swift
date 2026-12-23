@@ -17,6 +17,24 @@ private func opened(_ snap: Snapshot = blankSnap()) -> NewCardForm {
 }
 
 @Suite struct NewCardTests {
+    @Test func antigravityRemovedDuringSubmissionNeedsAVisibleChoice() throws {
+        for current in [blankSnap(), blankSnap(#"{"codexEnabled":true,"defaultExecutor":"codex"}"#)] {
+            var form = opened(blankSnap(#"{"antigravityEnabled":true}"#))
+            form.title = "Keep this draft"
+            form.executor = "antigravity"
+            let first = form.submit(english)
+            let sent = try #require(first)
+            form.failed(sent, Refusal("refused"), snap: current, english)
+            #expect(form.executorOffered)
+            #expect(form.executor.isEmpty)
+            #expect(!form.executors.contains("antigravity"))
+            #expect(form.submit(english) == nil)
+            #expect(form.title == "Keep this draft")
+            form.executor = "claude"
+            #expect(form.submit(english)?.executor == "claude")
+        }
+    }
+
     @Test func antigravityRequiresOptIn() {
         #expect(!opened().executors.contains("antigravity"))
         var form = opened(blankSnap(#"{"antigravityEnabled":true}"#))
