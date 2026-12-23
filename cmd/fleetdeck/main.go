@@ -518,6 +518,7 @@ func run(configPath, standSocket string, owner int) error {
 
 // runOpts is what the command line hands the panel.
 type runOpts struct {
+	views                   *sessionViews
 	teamConnect             func(context.Context, string, executor.Key) (codexruntime.Record, teamRPC, error)
 	teams                   *team.Manager
 	teamPort                int
@@ -684,6 +685,8 @@ func serve(parent context.Context, o runOpts) error {
 	uf := usage.NewFetcher(usage.KeychainToken, usage.Endpoint, usageTTL)
 	collector := NewCollector(cfg, dc, uf, projectsDir(claudeDir))
 	collector.codexState = o.runtimeDir()
+	o.views = loadSessionViews(filepath.Dir(codexStateDir(o.configPath)))
+	collector.views = o.views
 	if o.standSocket == "" && !o.shareSessions {
 		o.junie = junie.New(ctx, filepath.Join(filepath.Dir(codexStateDir(o.configPath)), "junie"), junie.Executable())
 		o.junie.Options = func(role executor.Role) junie.Options {
@@ -704,6 +707,7 @@ func serve(parent context.Context, o runOpts) error {
 			}
 			return current.Antigravity.Enabled, model
 		})
+		o.antigravity.TerminalMode = func() bool { return collector.Config().UI.SessionView() == "terminal" }
 		collector.antigravity = o.antigravity
 		o.teamPort = ln.Addr().(*net.TCPAddr).Port
 		o.teamExe, err = os.Executable()

@@ -166,6 +166,10 @@ func (d *Dispatcher) task(ctx context.Context, res Result, adapter executor.Adap
 	case err == nil && receipt.State == executor.Accepted:
 		res.Steps = append(res.Steps, Step{Name: "task", Note: "delivered to " + key})
 		res.OK = true
+	case adapter.ID == executor.Antigravity && (receipt.State == executor.DeliveryUnknown || receipt.State == executor.Queued || errors.Is(err, executor.ErrDeliveryUnknown)):
+		res.Steps = append(res.Steps, Step{Name: "task", Error: "Antigravity delivery is unconfirmed. Open the session to check pending requests and history. Do not resend the task."})
+	case adapter.ID == executor.Antigravity:
+		res.Steps = append(res.Steps, Step{Name: "task", Error: "Antigravity could not start the task. Check the session and its history."})
 	case receipt.State == executor.DeliveryUnknown || receipt.State == executor.Queued || errors.Is(err, executor.ErrDeliveryUnknown):
 		res.Steps = append(res.Steps, Step{Name: "task", Error: fmt.Sprintf("delivery to %s is not confirmed (operation %s); check the session before sending the task again: %s", key, op, task)})
 	default:

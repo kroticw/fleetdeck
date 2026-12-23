@@ -124,6 +124,7 @@ type reported struct {
 // the others are unaffected. This is where spec section 7's degrade-in-parts rule
 // becomes code.
 type Collector struct {
+	views       *sessionViews
 	antigravity *antigravity.Manager
 	junie       *junie.Manager
 	cfg         config.Config
@@ -696,6 +697,11 @@ func (c *Collector) Collect(ctx context.Context) state.Snapshot {
 	// index-for-index stamping safe — see its own doc comment.
 	for i := range snap.Sessions {
 		snap.Sessions[i].Lifecycle = entries[i].lifecycle
+		if entries[i].view != "" {
+			snap.Sessions[i].ExecutorView = entries[i].view
+		} else if snap.Sessions[i].Short != snap.OrchestratorSession {
+			snap.Sessions[i].ExecutorView = c.views.mode(snap.Sessions[i], snap.ExecutorView)
+		}
 		snap.Sessions[i].LastState = entries[i].lastState
 		if model := entries[i].model; model != nil {
 			snap.Sessions[i].Model = model.Value
@@ -771,6 +777,7 @@ func (c *Collector) Collect(ctx context.Context) state.Snapshot {
 // show it, which of the three states it is in, and — for one that is no
 // longer running — the state it last recorded.
 type listedSession struct {
+	view      string
 	model     *executor.Metric[string]
 	session   daemon.Session
 	lifecycle string

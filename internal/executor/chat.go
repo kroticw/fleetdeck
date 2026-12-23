@@ -24,13 +24,11 @@ type ChatCommand struct {
 	} `json:"input,omitempty"`
 }
 type ChatControls struct {
-	Terminal        bool          `json:"terminal,omitempty"`
-	CanOpenTerminal bool          `json:"canOpenTerminal,omitempty"`
-	Model           string        `json:"model"`
-	Models          []ChatModel   `json:"models"`
-	Commands        []ChatCommand `json:"commands"`
-	Images          bool          `json:"images"`
-	Working         bool          `json:"working"`
-	Changing        bool          `json:"changing"`
-	Started         int64         `json:"started,omitempty"`
+	Model    string        `json:"model"`
+	Models   []ChatModel   `json:"models"`
+	Commands []ChatCommand `json:"commands"`
+	Images   bool          `json:"images"`
+	Working  bool          `json:"working"`
+	Changing bool          `json:"changing"`
+	Started  int64         `json:"started,omitempty"`
 }

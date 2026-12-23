@@ -110,6 +110,14 @@ func executors(o runOpts, cfg config.Config, claude orchestrator.Claude) *execut
 	if o.junie != nil {
 		adapters = append(adapters, o.junie.Adapter())
 	}
+	for i := range adapters {
+		o.views.wrap(&adapters[i], func() string {
+			if o.live != nil {
+				return o.live().UI.SessionView()
+			}
+			return cfg.UI.SessionView()
+		})
+	}
 	r, err := executor.NewRegistry(adapters...)
 	if err != nil {
 		// Two fixed, distinct IDs: this cannot fail.
@@ -199,7 +207,16 @@ func sessionRow(s executor.Session) listedSession {
 	if c := s.Context; c != nil {
 		listed.context = &transcript.Usage{Tokens: int(c.Value.Tokens), Window: int(c.Value.Window)}
 	}
+	if s.Executor == executor.Antigravity {
+		listed.view = "chat"
+		if s.Capabilities.Terminal {
+			listed.view = "terminal"
+		}
+	}
 	row.State = map[string]string{"working": "working", "idle": "idle", "error": "blocked"}[s.Activity]
+	if s.Executor == executor.Antigravity && (s.Activity == "waiting" || s.Activity == "unknown") {
+		row.State = s.Activity
+	}
 	switch s.NeedsHuman {
 	case executor.Yes:
 		row.Needs = new(s.Reason)

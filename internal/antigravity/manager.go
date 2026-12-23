@@ -1,4 +1,4 @@
-// Package antigravity connects Fleetdeck workers to the Antigravity ACP server.
+// Package antigravity connects Fleetdeck workers to interactive agy or the ACP server.
 // Each dialog owns one process. Only the Fleetdeck key is exposed to the board.
 package antigravity
 
@@ -25,12 +25,14 @@ import (
 )
 
 type Manager struct {
-	ctx     context.Context
-	dir     string
-	cli     func() string
-	options func(executor.Role) (bool, string)
-	mu      sync.Mutex
-	live    map[executor.Key]*dialog
+	// TerminalMode is sampled once, on Start or Resume.
+	TerminalMode func() bool
+	ctx          context.Context
+	dir          string
+	cli          func() string
+	options      func(executor.Role) (bool, string)
+	mu           sync.Mutex
+	live         map[executor.Key]*dialog
 }
 
 func New(ctx context.Context, dir string, cli func() string, options func(executor.Role) (bool, string)) *Manager {
@@ -116,7 +118,7 @@ type dialog struct {
 	pending  map[string]request
 	stopping bool
 	owner    *os.File
-	terminal *handoff
+	terminal *interactive
 }
 
 func (m *Manager) path(k executor.Key) string {
@@ -137,6 +139,7 @@ func (m *Manager) read(k executor.Key) (record, error) {
 	if d := m.lookup(k); d != nil {
 		d.mu.Lock()
 		defer d.mu.Unlock()
+		d.expireStatus(time.Now())
 		r := d.record
 		r.Entries = slices.Clone(r.Entries)
 		return r, nil
@@ -150,7 +153,7 @@ func (m *Manager) read(k executor.Key) (record, error) {
 		return r, err
 	}
 	s := &r.Session
-	if s.Key != k || s.NativeID == "" || s.Executor != id || !filepath.IsAbs(s.CWD) {
+	if s.Key != k || (s.NativeID == "" && !s.Capabilities.Terminal) || s.Executor != id || !filepath.IsAbs(s.CWD) {
 		return record{}, executor.ErrNotResumable
 	}
 	if len(r.Pending) > 0 {
@@ -190,6 +193,7 @@ func (m *Manager) list(_ context.Context) ([]executor.Session, error) {
 		k := executor.Key("antigravity:" + uuid)
 		if d := m.lookup(k); d != nil {
 			d.mu.Lock()
+			d.expireStatus(time.Now())
 			sessions = append(sessions, d.Session)
 			d.mu.Unlock()
 			continue
@@ -205,11 +209,17 @@ func (m *Manager) list(_ context.Context) ([]executor.Session, error) {
 
 func (m *Manager) history(_ context.Context, k executor.Key) ([]executor.Entry, error) {
 	r, err := m.read(k)
+	if err == nil {
+		r.refreshTranscript()
+	}
 	return r.history(), err
 }
 
 func (m *Manager) words(_ context.Context, k executor.Key) (executor.Said, error) {
 	r, err := m.read(k)
+	if err == nil {
+		r.refreshTranscript()
+	}
 	w := executor.Said{Name: r.Session.Name, NoFinalAnswer: true}
 	if err == nil && r.Session.Activity == "idle" && len(r.Entries) > 0 {
 		if e := r.Entries[len(r.Entries)-1]; e.Role == "assistant" {
@@ -241,6 +251,9 @@ func (m *Manager) resume(ctx context.Context, k executor.Key) (executor.Session,
 	r, err := m.read(k)
 	if err != nil {
 		return executor.Session{}, err
+	}
+	if r.Session.NativeID == "" {
+		return executor.Session{}, executor.ErrNotResumable
 	}
 	if r.Session.Lifecycle != "stopped" {
 		return executor.Session{}, executor.ErrConflict
@@ -289,6 +302,13 @@ func (m *Manager) launch(ctx context.Context, r record) (executor.Session, error
 	if err = unix.Flock(int(owner.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		m.release(d)
 		return s, executor.ErrConflict
+	}
+	if role == executor.Worker && m.TerminalMode != nil && m.TerminalMode() {
+		if s.NativeID != "" {
+			model = s.ModelID
+		}
+		d.stopping = false
+		return m.reserveTerminal(ctx, d, cli, model)
 	}
 	cmd, err := m.startACP(ctx, d, cli, model)
 	if err != nil {
@@ -346,7 +366,7 @@ func (m *Manager) startACP(ctx context.Context, d *dialog, cli, model string) (*
 	d.Session.NeedsHuman = executor.No
 	d.Session.Reason = ""
 	d.Session.ObservedAt = time.Now()
-	d.Session.Capabilities = executor.Capabilities{Terminal: true, Send: true, Interrupt: true, Stop: true, Resume: true, History: true}
+	d.Session.Capabilities = executor.Capabilities{Send: true, Interrupt: true, Stop: true, Resume: true, History: true}
 	if err = d.save(); err != nil {
 		return nil, err
 	}
@@ -365,21 +385,11 @@ func (m *Manager) release(d *dialog) {
 }
 
 func (m *Manager) run(d *dialog, cmd *exec.Cmd) {
-	for {
-		err := readACP(d, cmd)
-		d.mu.Lock()
-		if d.terminal != nil && !d.stopping && err == nil {
-			cmd, err = m.serveTerminal(d)
-			if err == nil {
-				d.mu.Unlock()
-				continue
-			}
-		}
-		d.finish(err)
-		d.mu.Unlock()
-		m.release(d)
-		return
-	}
+	err := readACP(d, cmd)
+	d.mu.Lock()
+	d.finish(err)
+	d.mu.Unlock()
+	m.release(d)
 }
 
 func readACP(d *dialog, cmd *exec.Cmd) error {
@@ -460,7 +470,15 @@ func (m *Manager) interrupt(_ context.Context, k executor.Key) error {
 	return d.save()
 }
 
-func (m *Manager) send(_ context.Context, k executor.Key, msg executor.Message) (executor.Receipt, error) {
+func (m *Manager) send(ctx context.Context, k executor.Key, msg executor.Message) (executor.Receipt, error) {
+	if d := m.lookup(k); d != nil {
+		d.mu.Lock()
+		tui := d.terminal != nil
+		d.mu.Unlock()
+		if tui {
+			return m.sendTerminal(ctx, d, msg)
+		}
+	}
 	return m.submit(k, msg, nil, false)
 }
 

@@ -31,12 +31,15 @@ func (m *Manager) chatPage(ctx context.Context, k executor.Key, cursor string) (
 		return executor.HistoryPage{Entries: rows}, e
 	}
 	d.mu.Lock()
+	if d.terminal != nil {
+		d.mu.Unlock()
+		rows, e := m.history(ctx, k)
+		return executor.HistoryPage{Entries: rows}, e
+	}
 	defer d.mu.Unlock()
 	c := d.controls
 	c.Model = d.Session.ModelID
-	c.Working = d.turn != "" || d.terminal != nil
-	c.Terminal = d.terminal != nil
-	c.CanOpenTerminal = d.canOpenTerminal()
+	c.Working = d.turn != ""
 	c.Changing = d.change != nil
 	return executor.HistoryPage{Controls: &c, Entries: slices.Clone(d.history())}, nil
 }

@@ -61,6 +61,7 @@ const (
 // SessionView is a daemon session enriched with what the other two sources
 // know about it.
 type SessionView struct {
+	ExecutorView string `json:"executorView,omitempty"`
 	daemon.Session
 	Context   *transcript.Usage `json:"context,omitempty"`
 	CardPath  string            `json:"cardPath,omitempty"`
