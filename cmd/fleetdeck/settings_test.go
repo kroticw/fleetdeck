@@ -163,3 +163,21 @@ func TestJunieHelperTrustRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAntigravityOptInAndModelSettings(t *testing.T) {
+	s, p := settingsFixture(t)
+	if s.collector.Config().Antigravity.Enabled {
+		t.Fatal("enabled on upgrade")
+	}
+	if _, err := s.write(t.Context(), map[string]any{"default_executor": "antigravity"}); err == nil {
+		t.Fatal("disabled default accepted")
+	}
+	_, err := s.write(t.Context(), map[string]any{"default_executor": "antigravity", "executors.antigravity.enabled": true, "executors.antigravity.model": "primary", "helpers.antigravity.model": "secondary"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := config.Load(p)
+	if err != nil || c.DefaultExecutor != executor.Antigravity || !c.Antigravity.Enabled || c.Antigravity.Model != "primary" || c.Helpers.Antigravity.Model != "secondary" {
+		t.Fatalf("settings lost: %v %v", c.Antigravity, err)
+	}
+}

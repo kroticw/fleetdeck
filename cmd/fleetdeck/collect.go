@@ -14,6 +14,7 @@ import (
 
 	"github.com/kroticw/fleetdeck/internal/executor"
 
+	"github.com/kroticw/fleetdeck/internal/antigravity"
 	"github.com/kroticw/fleetdeck/internal/board"
 	"github.com/kroticw/fleetdeck/internal/config"
 	"github.com/kroticw/fleetdeck/internal/daemon"
@@ -123,9 +124,10 @@ type reported struct {
 // the others are unaffected. This is where spec section 7's degrade-in-parts rule
 // becomes code.
 type Collector struct {
-	junie *junie.Manager
-	cfg   config.Config
-	cfgMu sync.RWMutex // guards cfg; everything else in Collector has its own mutex already
+	antigravity *antigravity.Manager
+	junie       *junie.Manager
+	cfg         config.Config
+	cfgMu       sync.RWMutex // guards cfg; everything else in Collector has its own mutex already
 
 	daemon      *daemon.Client
 	usage       *usage.Fetcher
@@ -655,6 +657,16 @@ func (c *Collector) Collect(ctx context.Context) state.Snapshot {
 	snap.LimitsLabels = cfg.UsageLabels
 	if c.domains != nil {
 		snap.Domains = c.domains.List()
+	}
+	if c.antigravity != nil {
+		snap.AntigravityEnabled = cfg.Antigravity.Enabled
+		sessions, err := c.antigravity.Adapter().List(ctx)
+		if err != nil {
+			snap.BoardError = err.Error()
+		}
+		for _, s := range sessions {
+			entries = append(entries, sessionRow(s))
+		}
 	}
 	if c.junie != nil {
 		snap.TeamEnabled = true

@@ -34,9 +34,9 @@ func (d Deps) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for key := range values {
-		if strings.HasPrefix(key, "helpers.") || strings.HasPrefix(key, "executors.junie.") {
+		if strings.HasPrefix(key, "helpers.") || strings.HasPrefix(key, "executors.junie.") || strings.HasPrefix(key, "executors.antigravity.") {
 			if d.OperatorPID < 1 || d.callerPID(r) != d.OperatorPID {
-				fail(w, http.StatusForbidden, "only the owning window can change helper and Junie settings")
+				fail(w, http.StatusForbidden, "only the owning window can change helper, Junie and Antigravity settings")
 				return
 			}
 			break

@@ -16,6 +16,13 @@ func (d Deps) handleSessionRequests(w http.ResponseWriter, r *http.Request) {
 		unavailable(w, "Codex")
 		return
 	}
+	if id, _, _ := executor.ParseKey(r.PathValue("id")); id == executor.Antigravity {
+		if d.OperatorPID < 1 || d.callerPID(r) != d.OperatorPID {
+			fail(w, http.StatusForbidden, "only the owning window can inspect Antigravity requests")
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	list, err := d.SessionRequests(r.Context(), r.PathValue("id"))
 	if err != nil {
 		requestFailure(w, err)
@@ -29,6 +36,10 @@ func (d Deps) handleSessionRequests(w http.ResponseWriter, r *http.Request) {
 func (d Deps) handleRespondRequest(w http.ResponseWriter, r *http.Request) {
 	if d.RespondRequest == nil {
 		unavailable(w, "Codex")
+		return
+	}
+	if id, _, _ := executor.ParseKey(r.PathValue("id")); id == executor.Antigravity && (d.OperatorPID < 1 || d.callerPID(r) != d.OperatorPID) {
+		fail(w, http.StatusForbidden, "only the owning window can answer Antigravity")
 		return
 	}
 	var a codexruntime.Answer
@@ -68,5 +79,54 @@ func (d Deps) handleHandOver(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	d.HandOver()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (d Deps) handleConversation(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if provider, _, err := executor.ParseKey(id); err != nil || provider != executor.Antigravity || d.Conversation == nil {
+		unavailable(w, "Antigravity")
+		return
+	}
+	if d.OperatorPID < 1 || d.callerPID(r) != d.OperatorPID {
+		fail(w, http.StatusForbidden, "only the owning window can access this conversation")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodGet {
+		entries, err := d.Conversation(r.Context(), id)
+		if err != nil {
+			requestFailure(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, entries)
+		return
+	}
+	var q struct {
+		Text      string
+		Interrupt bool
+	}
+	if !decodeBodyLimit(w, r, &q, 128<<10) {
+		return
+	}
+	var err error
+	switch {
+	case q.Interrupt && q.Text == "" && d.InterruptTurn != nil:
+		err = d.InterruptTurn(r.Context(), id)
+	case !q.Interrupt && q.Text != "" && d.SendToSession != nil:
+		err = d.SendToSession(r.Context(), id, q.Text)
+	default:
+		fail(w, http.StatusBadRequest, "expected a message or interruption")
+		return
+	}
+	if err != nil {
+		if errors.Is(err, executor.ErrConflict) {
+			fail(w, http.StatusConflict, "Antigravity is busy or this turn has ended")
+			return
+		}
+		requestFailure(w, err)
+		return
+	}
+	d.changed()
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -24,6 +24,8 @@ class ExecutorTest(unittest.TestCase):
             ("codex", key, True),
             ("junie", key.replace("codex:", "junie:"), True),
             ("junie", key, False),
+            ("antigravity", key.replace("codex:", "antigravity:"), True),
+            ("antigravity", key, False),
             ("codex", "abc12345", False),
             ("claude", key, False),
             ("other", "abc12345", False),

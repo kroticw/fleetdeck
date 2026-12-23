@@ -104,6 +104,9 @@ func executors(o runOpts, cfg config.Config, claude orchestrator.Claude) *execut
 		}
 		adapters = append(adapters, a)
 	}
+	if o.antigravity != nil {
+		adapters = append(adapters, o.antigravity.Adapter())
+	}
 	if o.junie != nil {
 		adapters = append(adapters, o.junie.Adapter())
 	}
@@ -117,12 +120,12 @@ func executors(o runOpts, cfg config.Config, claude orchestrator.Claude) *execut
 
 // Claude retains its legacy unprefixed session keys.
 func isClaude(id string) bool {
-	return !strings.HasPrefix(id, "codex:") && !strings.HasPrefix(id, "junie:")
+	return !strings.HasPrefix(id, "codex:") && !strings.HasPrefix(id, "junie:") && !strings.HasPrefix(id, "antigravity:")
 }
 
 // startsAny reports whether some executor here can start a session.
 func startsAny(r *executor.Registry) bool {
-	for _, id := range []executor.ID{executor.Claude, executor.Codex, executor.Junie} {
+	for _, id := range []executor.ID{executor.Claude, executor.Codex, executor.Junie, executor.Antigravity} {
 		if a, err := r.ForID(id); err == nil && a.Start != nil && a.Send != nil {
 			return true
 		}

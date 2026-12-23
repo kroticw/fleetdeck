@@ -29,7 +29,10 @@ fleetdeck настраивается одним YAML-файлом. Эта стр
 | `workers.permission_mode` | строка | не задано (`auto`) | не один из режимов CLI: `workers.permission_mode "%s" is not one of acceptEdits, auto, bypassPermissions, manual, dontAsk, plan` |
 | `workers.sandbox` | булево | `false` (исполнитель работает **без** песочницы) | не проверяется (должно быть булевым) |
 | `workers.effort` | строка | не задано (умолчание CLI) | не один из уровней CLI: `workers.effort "%s" is not one of low, medium, high, xhigh, max` |
-| `default_executor` | строка | `claude` | Для новых карточек доступны claude, codex и junie. Выключенного исполнителя выбрать нельзя. |
+| `default_executor` | строка | `claude` | Для новых карточек доступны claude, codex, junie и antigravity. Выключенного исполнителя выбрать нельзя. |
+| `executors.antigravity.enabled` | логическое | `false` | Включает запуск и возобновление через `agy acp`. |
+| `executors.antigravity.model` | строка | пусто | Идентификатор из `agy models`. Пустое значение оставляет выбор за Antigravity. |
+| `helpers.antigravity.model` | строка | пусто | Если пусто, помощник наследует модель исполнителя. |
 | `executors.junie.enabled` | логическое | `true` | Разрешает запуск и возобновление сессий Junie. |
 | `executors.junie.model` | строка | `junie-lite` | При запуске модель должна быть в каталоге Junie. Автоматической замены нет. |
 | `executors.junie.effort` | строка | `Auto` | Неподдерживаемое значение блокирует запуск. |

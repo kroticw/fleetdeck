@@ -37,8 +37,8 @@ The fields below and their allowed values are the schema enforced by the board's
 | `stage` | string | yes | one of `new`, `active`, `review`, `done`, `blocked` |
 | `progress` | integer | yes | one of `0`, `10`, `20`, `40`, `60`, `80`, `100` |
 | `created` | string | yes | a date in `YYYY-MM-DD` format |
-| `session` | string | required once `stage` is `active`, `review`, `done`, or `blocked` | Claude: 6 to 12 hexadecimal characters; Codex: `codex:<Fleetdeck runtime UUID>` · Junie Lite `junie:<Fleetdeck runtime UUID>` |
-| `executor` | string | no for legacy cards | `claude`, `codex` or `junie`; missing means `claude`; new cards always write it explicitly |
+| `session` | string | required once `stage` is `active`, `review`, `done`, or `blocked` | Claude: 6 to 12 hexadecimal characters; Codex: `codex:<Fleetdeck runtime UUID>` · Junie Lite `junie:<Fleetdeck runtime UUID>` · Antigravity `antigravity:<Fleetdeck runtime UUID>` |
+| `executor` | string | no for legacy cards | `claude`, `codex`, `junie` or `antigravity`; missing means `claude`; new cards always write it explicitly |
 | `repo` | string | no | any string; not otherwise validated |
 | `worktree` | string | no | the absolute path of the working tree the agent works in; written by the agent, read by the panel's review |
 
@@ -54,6 +54,14 @@ A number is handed out in exactly two places, and both claim it the same way —
 
 A card with no `id` is one created by hand past both paths, or inherited from a board older than the numbers: the validator rejects it, while the panel reads and shows it anyway, saying in words that the card has no number rather than leaving a blank where one would be. Cards created before the scheme existed are given their numbers by `scripts/backfill_ids.py`. A card whose frontmatter does not parse says nothing about its number at all — nothing is known about it.
 
+## Updating an existing board for Antigravity
+
+Updating Fleetdeck leaves existing board scripts in place. Before allowing Antigravity assignments, pause new assignments and run `python3 -B scripts/validate_cards.py cards` from the board root. Check that the validator found cards. Save both scripts and their checksums outside the board. Compare `scripts/new_card.py` and `scripts/validate_cards.py` with their counterparts under `plugin/templates/board/scripts` in the compatible Fleetdeck checkout. Carry local customizations forward and test both scripts on a separate board with synthetic cards for all four executors.
+
+Replace the two scripts together during the pause and repeat the validation. Leave card identities, session keys, the archive and the ID registry intact. Enable Antigravity only after every panel using the board can read its keys.
+
+For rollback, pause new assignments and check the cards, archive and document headers for executors and keys unsupported by the saved scripts. If any remain, keep the compatible scripts and panel until those records can be migrated safely. Otherwise restore both originals, verify their checksums and compare validation with the baseline.
+
 ## Cross-field rules
 
 Two rules connect `stage`, `progress`, and `session` to each other, and both are enforced on both the panel's writing code and the validator script:
@@ -65,7 +73,7 @@ Two rules connect `stage`, `progress`, and `session` to each other, and both are
 
 The board splits ownership by who is writing:
 
-- Ordinary field edits cover four fields: `stage`, `progress`, `session` and `repo`. Its write path accepts no other field name — asking it to write `zone` or `created` is refused as an unwritable field, reported as `field is not writable: <field>`. `session` accepts a Claude short id of 6 to 12 hexadecimal characters or a key of the form `codex:<Fleetdeck runtime UUID>` or `junie:<Fleetdeck runtime UUID>`, and must match the card’s `executor`; emptying it is not offered. `repo` is a path from the home directory, the checkout a worker the panel starts works in; a `~/` or `$HOME/` in front is dropped. Empty is the home directory itself: `~`, `~/` and `$HOME` are written as `repo: ""`, since a bare `~` is YAML's null. A path that is absolute or climbs out of the home directory is refused, and so is one that names no folder there; the page says the refusal in its own words, by the refusal's code. A write may also name the value it expects the field to hold, and is then refused with `the card has moved on since this write was made` when the card holds something else: a hand dragging a card acts on a snapshot up to a second old.
+- Ordinary field edits cover four fields: `stage`, `progress`, `session` and `repo`. Its write path accepts no other field name — asking it to write `zone` or `created` is refused as an unwritable field, reported as `field is not writable: <field>`. `session` accepts a Claude short id of 6 to 12 hexadecimal characters or a key of the form `codex:<Fleetdeck runtime UUID>`, `junie:<Fleetdeck runtime UUID>` or `antigravity:<Fleetdeck runtime UUID>`, and must match the card’s `executor`; emptying it is not offered. `repo` is a path from the home directory, the checkout a worker the panel starts works in; a `~/` or `$HOME/` in front is dropped. Empty is the home directory itself: `~`, `~/` and `$HOME` are written as `repo: ""`, since a bare `~` is YAML's null. A path that is absolute or climbs out of the home directory is refused, and so is one that names no folder there; the page says the refusal in its own words, by the refusal's code. A write may also name the value it expects the field to hold, and is then refused with `the card has moved on since this write was made` when the card holds something else: a hand dragging a card acts on a snapshot up to a second old.
 - A transfer checks the previous owner and file revision, then writes `executor` and `session` together. All other fields, the log and review files stay in place. Use one YAML field per line. Fleetdeck checks the resulting owner and refuses to save an invalid mapping. Reopen the current card after a conflict. If the file was saved but the Git commit is queued or failed, retry only the commit. Do not start a second worker.
 - The body of the card — its heading, its context section, and its log — belongs to the agents working on the task. The panel never edits the body.
 - The `session` field is filled in by whoever starts a session for the card, before the session is told about the card: the orchestrator, or the panel when a card is dropped into the board's active column. The panel starts the session with no prompt, writes its short id into the card, sets the stage to `active`, and only then sends it one line naming the card; an agent told to work a card before its id is on it writes its own copy of the field.

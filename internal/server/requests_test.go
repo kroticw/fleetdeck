@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -64,5 +66,57 @@ func TestAPanelToldToHandOverSaysSo(t *testing.T) {
 	d.HandOver = nil
 	if rec := do(d, http.MethodPost, "/api/handover", `{}`); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("no handover: %d", rec.Code)
+	}
+}
+
+func TestAntigravityChatRequiresOwningWindow(t *testing.T) {
+	const key = "antigravity:01a1a6d4-90a4-70f3-9130-a59ec873d0ba"
+	pid := 12
+	d, _ := testDeps()
+	d.OperatorPID = 12
+	d.TeamPID = func(context.Context, string, string) int { return pid }
+	d.Conversation = func(_ context.Context, id string) ([]executor.Entry, error) {
+		if id != key {
+			t.Fatal(id)
+		}
+		return []executor.Entry{{Role: "assistant", Text: "hello"}}, nil
+	}
+	var sent, interrupted int
+	d.SendToSession = func(_ context.Context, id, text string) error {
+		if id != key || text != "next" {
+			t.Fatal(id, text)
+		}
+		sent++
+		return nil
+	}
+	d.InterruptTurn = func(_ context.Context, id string) error {
+		if id != key {
+			t.Fatal(id)
+		}
+		interrupted++
+		return nil
+	}
+	for _, tc := range []struct {
+		caller int
+		body   string
+		want   int
+	}{
+		{1, "", 403}, {1, `{"text":"next"}`, 403}, {12, "", 200}, {12, `{"text":"next"}`, 204}, {12, `{"interrupt":true}`, 204}, {12, `{"interrupt":true,"text":"next"}`, 400}} {
+		pid = tc.caller
+		method := "POST"
+		if tc.body == "" {
+			method = "GET"
+		}
+		req := httptest.NewRequest(method, "/api/sessions/"+key+"/conversation", strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, &net.TCPAddr{Port: 1234}))
+		rec := httptest.NewRecorder()
+		New(d).ServeHTTP(rec, req)
+		if rec.Code != tc.want || (tc.want == 200 && !strings.Contains(rec.Body.String(), "hello")) {
+			t.Fatalf("%v: %d %s", tc, rec.Code, rec.Body.String())
+		}
+	}
+	if sent != 1 || interrupted != 1 {
+		t.Fatal(sent, interrupted)
 	}
 }

@@ -29,7 +29,10 @@ fleetdeck is configured with a single YAML file. This page lists every key it re
 | `workers.permission_mode` | string | unset (`auto`) | not one of the CLI's modes: `workers.permission_mode "%s" is not one of acceptEdits, auto, bypassPermissions, manual, dontAsk, plan` |
 | `workers.sandbox` | boolean | `false` (the worker runs **without** the sandbox) | not validated (must be a boolean) |
 | `workers.effort` | string | unset (the CLI's default) | not one of the CLI's levels: `workers.effort "%s" is not one of low, medium, high, xhigh, max` |
-| `default_executor` | string | `claude` | Choose claude, codex or junie for new cards. A disabled default is rejected. |
+| `default_executor` | string | `claude` | Choose claude, codex, junie or antigravity for new cards. A disabled default is rejected. |
+| `executors.antigravity.enabled` | boolean | `false` | Enable start and resume through `agy acp`. |
+| `executors.antigravity.model` | string | empty | Use an ID from `agy models`. Leave empty to use the CLI default. |
+| `helpers.antigravity.model` | string | empty | An empty value inherits the worker model. |
 | `executors.junie.enabled` | boolean | `true` | Allows Junie to start and resume sessions. |
 | `executors.junie.model` | string | `junie-lite` | Must appear in the Junie catalog at launch. No automatic replacement. |
 | `executors.junie.effort` | string | `Auto` | An unsupported effort prevents launch. |

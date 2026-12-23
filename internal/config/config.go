@@ -144,6 +144,7 @@ type Config struct {
 	DefaultExecutor executor.ID
 	Codex           CodexConfig
 	Junie           JunieConfig
+	Antigravity     AntigravityConfig
 	Helpers         Helpers
 
 	// Name names the fleet the top-level board, docs and orchestrator keys
@@ -323,8 +324,9 @@ type file struct {
 	Helpers         Helpers     `yaml:"helpers,omitempty"`
 	DefaultExecutor executor.ID `yaml:"default_executor,omitempty"`
 	Executors       struct {
-		Codex CodexConfig `yaml:"codex,omitempty"`
-		Junie JunieConfig `yaml:"junie,omitempty"`
+		Codex       CodexConfig       `yaml:"codex,omitempty"`
+		Junie       JunieConfig       `yaml:"junie,omitempty"`
+		Antigravity AntigravityConfig `yaml:"antigravity,omitempty"`
 	} `yaml:"executors,omitempty"`
 	UI UI `yaml:"ui,omitempty"`
 }
@@ -439,6 +441,7 @@ func configToFile(c Config) file {
 	}
 	f.Executors.Codex = c.Codex
 	f.Executors.Junie = c.Junie
+	f.Executors.Antigravity = c.Antigravity
 	f.Helpers = c.Helpers
 	f.UI = c.UI
 	for _, fl := range c.Fleets {
@@ -462,6 +465,7 @@ func fileToConfig(f file) Config {
 		DefaultExecutor:     selected,
 		Codex:               f.Executors.Codex,
 		Junie:               f.Executors.Junie,
+		Antigravity:         f.Executors.Antigravity,
 		Helpers:             f.Helpers,
 		BoardPath:           f.Board.Path,
 		DocsPaths:           f.Docs.Paths,

@@ -199,7 +199,7 @@ func (m *Manager) Do(ctx context.Context, fleet string, s Services, q Request) (
 	}
 	if q.Action == "stopWorker" {
 		provider, _, err := executor.ParseKey(c.Session)
-		if err != nil || provider != executor.Junie || c.Executor != "junie" || c.Stage == "done" || s.Stop == nil {
+		if err != nil || (provider != executor.Junie && provider != executor.Antigravity) || c.Executor != string(provider) || c.Stage == "done" || s.Stop == nil {
 			return Reply{}, executor.ErrConflict
 		}
 		return Reply{}, s.Stop(ctx, c.Session)
@@ -425,11 +425,12 @@ func (m *Manager) delegate(ctx context.Context, key string, c board.Card, s Serv
 		})
 	}
 	j.Worktree, j.Base, err = s.Checkout(ctx, c, j.ID)
-	if err == nil {
+	stillAllowed := func() bool {
 		current, e := s.Card()
-		if e != nil || current.ID != c.ID || current.Session != c.Session || current.Stage != "active" || current.Worktree != c.Worktree || !slices.Contains(m.view(key).Allowed, q.Provider) {
-			err = board.ErrStale
-		}
+		return e == nil && current.ID == c.ID && current.Session == c.Session && current.Stage == "active" && current.Worktree == c.Worktree && slices.Contains(m.view(key).Allowed, q.Provider)
+	}
+	if err == nil && !stillAllowed() {
+		err = board.ErrStale
 	}
 	if err == nil {
 		err = save()
@@ -443,6 +444,19 @@ func (m *Manager) delegate(ctx context.Context, key string, c board.Card, s Serv
 			j.State = "unknown"
 		}
 		return Reply{}, errors.Join(err, save())
+	}
+	// Startup may take long enough for a transfer or permission change.
+	if !stillAllowed() {
+		j.State, j.Result = "unknown", board.ErrStale.Error()
+		if s.Stop != nil {
+			stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+			defer cancel()
+			err = s.Stop(stop, j.Session)
+			if err == nil {
+				j.State = "stopped"
+			}
+		}
+		return Reply{}, errors.Join(board.ErrStale, err, save())
 	}
 	j.State = "running"
 	if err = save(); err != nil {

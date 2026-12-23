@@ -31,6 +31,7 @@ import (
 
 	"github.com/kroticw/fleetdeck/internal/executor"
 
+	"github.com/kroticw/fleetdeck/internal/antigravity"
 	"github.com/kroticw/fleetdeck/internal/board"
 	"github.com/kroticw/fleetdeck/internal/buildinfo"
 	"github.com/kroticw/fleetdeck/internal/codexruntime"
@@ -521,6 +522,7 @@ type runOpts struct {
 	teams                   *team.Manager
 	teamPort                int
 	teamExe                 string
+	antigravity             *antigravity.Manager
 	junie                   *junie.Manager
 	configPath, standSocket string
 	shareSessions           bool
@@ -694,6 +696,15 @@ func serve(parent context.Context, o runOpts) error {
 			return choice
 		}
 		collector.junie = o.junie
+		o.antigravity = antigravity.New(ctx, filepath.Join(filepath.Dir(codexStateDir(o.configPath)), "antigravity"), antigravity.Executable, func(role executor.Role) (bool, string) {
+			current := collector.Config()
+			model := current.Antigravity.Model
+			if role == executor.Helper && current.Helpers.Antigravity.Model != "" {
+				model = current.Helpers.Antigravity.Model
+			}
+			return current.Antigravity.Enabled, model
+		})
+		collector.antigravity = o.antigravity
 		o.teamPort = ln.Addr().(*net.TCPAddr).Port
 		o.teamExe, err = os.Executable()
 		if err != nil {
@@ -1312,6 +1323,23 @@ func deps(p *panel, dc *daemon.Client, collector *Collector, cfg config.Config, 
 				return nil, err
 			}
 			return t, nil
+		},
+		Conversation: func(ctx context.Context, session string) ([]executor.Entry, error) {
+			a, k, err := reg.ForKey(session)
+			if err != nil || a.ID != executor.Antigravity || a.History == nil {
+				return nil, executor.ErrUnsupported
+			}
+			return a.History(ctx, k)
+		},
+		InterruptTurn: func(ctx context.Context, session string) error {
+			a, k, err := reg.ForKey(session)
+			if err != nil || a.ID != executor.Antigravity || a.Interrupt == nil {
+				return executor.ErrUnsupported
+			}
+			if o.transferBlocks(session) {
+				return executor.ErrConflict
+			}
+			return a.Interrupt(ctx, k)
 		},
 		SessionRequests: func(rctx context.Context, session string) ([]executor.PendingRequest, error) {
 			a, key, err := reg.ForKey(session)

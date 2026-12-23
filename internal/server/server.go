@@ -27,6 +27,7 @@ import (
 	"github.com/kroticw/fleetdeck/internal/board"
 	"github.com/kroticw/fleetdeck/internal/buildinfo"
 	"github.com/kroticw/fleetdeck/internal/domains"
+	"github.com/kroticw/fleetdeck/internal/executor"
 	"github.com/kroticw/fleetdeck/internal/orchestrator"
 	"github.com/kroticw/fleetdeck/internal/state"
 	"github.com/kroticw/fleetdeck/internal/team"
@@ -267,7 +268,9 @@ type Deps struct {
 	// next: what this panel owns is left for it rather than put out.
 	HandOver func()
 
-	// SessionRequests lists what a Codex session waits on, and RespondRequest
+	Conversation  func(context.Context, string) ([]executor.Entry, error)
+	InterruptTurn func(context.Context, string) error
+	// SessionRequests lists what a session waits on, and RespondRequest
 	// answers one. Nil on a panel without Codex.
 	SessionRequests func(ctx context.Context, session string) ([]codexruntime.PendingRequest, error)
 	RespondRequest  func(ctx context.Context, session string, answer codexruntime.Answer) error
@@ -415,6 +418,8 @@ func (d Deps) routes() *http.ServeMux {
 	mux.HandleFunc("POST /api/orchestrator", d.handleAppoint)
 	mux.HandleFunc("GET /ws", d.handleWS)
 	mux.HandleFunc("POST /api/handover", d.handleHandOver)
+	mux.HandleFunc("GET /api/sessions/{id}/conversation", d.handleConversation)
+	mux.HandleFunc("POST /api/sessions/{id}/conversation", d.handleConversation)
 	mux.HandleFunc("GET /api/sessions/{id}/requests", d.handleSessionRequests)
 	mux.HandleFunc("POST /api/sessions/{id}/requests/respond", d.handleRespondRequest)
 	mux.HandleFunc("GET /api/sessions/{id}/pty", d.handlePTY)

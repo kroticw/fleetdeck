@@ -1,0 +1,218 @@
+package antigravity
+
+import (
+	"cmp"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/kroticw/fleetdeck/internal/executor"
+)
+
+type frame struct {
+	JSONRPC string `json:"jsonrpc"`
+	ID      any    `json:"id,omitempty"`
+	Method  string `json:"method,omitempty"`
+	Params  any    `json:"params,omitempty"`
+	Result  any    `json:"result,omitempty"`
+	Error   any    `json:"error,omitempty"`
+}
+
+type params struct {
+	SessionID string `json:"sessionId,omitempty"`
+	Prompt    []any  `json:"prompt,omitempty"`
+	Type      string `json:"type,omitempty"`
+	Text      string `json:"text,omitempty"`
+}
+
+type packet struct {
+	ID     json.RawMessage
+	Method string
+	Params struct {
+		SessionID string
+		Update    struct {
+			SessionUpdate, Title, Status, Kind string
+			Content                            json.RawMessage
+		}
+		Mode, Message   string
+		RequestedSchema struct{ Properties map[string]property }
+		Options         []struct{ Kind, OptionID, Name string }
+		ToolCall        struct {
+			Title, Kind string
+			RawInput    json.RawMessage
+		}
+	}
+	Error *struct {
+		Code    int
+		Message string
+	}
+	Result struct {
+		ProtocolVersion       int
+		StopReason, SessionID string
+		Models                struct {
+			CurrentModelID  string
+			AvailableModels []struct{ ModelID, Name string }
+		}
+	}
+}
+
+func (d *dialog) write(f frame) error {
+	f.JSONRPC = "2.0"
+	return json.NewEncoder(d.input).Encode(f)
+}
+
+func (d *dialog) call(method string, p any) (packet, error) {
+	id := rand.Text()
+	if err := d.write(frame{ID: id, Method: method, Params: p}); err != nil {
+		return packet{}, err
+	}
+	for d.output.Scan() {
+		var a packet
+		if err := json.Unmarshal(d.output.Bytes(), &a); err != nil {
+			return a, err
+		}
+		if a.Method != "" {
+			if len(a.ID) > 0 {
+				return a, fmt.Errorf("during startup Antigravity requests %s. Check workspace trust and login in agy", a.Method)
+			}
+			d.update(a)
+			continue
+		}
+		if string(a.ID) != fmt.Sprintf("%q", id) {
+			return a, errors.New("unexpected ACP startup response")
+		}
+		if a.Error != nil {
+			return a, fmt.Errorf("agy %s: %s (%d). Check agy login and workspace access", method, a.Error.Message, a.Error.Code)
+		}
+		return a, nil
+	}
+	return packet{}, errors.New("agy acp stopped during startup. Check agy login and ACP support")
+}
+
+func (d *dialog) initialize(model string) error {
+	a, err := d.call("initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{"elicitation": map[string]any{"form": struct{}{}}}})
+	if err != nil {
+		return err
+	}
+	if a.Result.ProtocolVersion != 1 {
+		return errors.New("unsupported Antigravity ACP version")
+	}
+	s := &d.Session
+	p := map[string]any{"cwd": s.CWD, "mcpServers": []any{}}
+	method := "session/new"
+	old := d.Entries
+	if s.NativeID != "" {
+		method = "session/load"
+		p["sessionId"] = s.NativeID
+		d.Entries = nil
+		model = s.ModelID
+	}
+	a, err = d.call(method, p)
+	if err != nil {
+		return err
+	}
+	if s.NativeID != "" {
+		if a.Result.SessionID != "" && s.NativeID != a.Result.SessionID {
+			return executor.ErrNotResumable
+		}
+		if len(d.Entries) == 0 {
+			d.Entries = old
+		}
+	} else {
+		s.NativeID = a.Result.SessionID
+		if s.NativeID == "" {
+			return executor.ErrNotResumable
+		}
+	}
+	models := a.Result.Models
+	s.ModelID = cmp.Or(model, models.CurrentModelID)
+	label := s.ModelID
+	if model != "" && model != models.CurrentModelID {
+		found := false
+		for _, v := range models.AvailableModels {
+			if v.ModelID == model {
+				found = true
+				label = v.Name
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("selected Antigravity model %q unavailable for this account", model)
+		}
+		if _, err = d.call("session/set_model", map[string]string{"sessionId": s.NativeID, "modelId": model}); err != nil {
+			return err
+		}
+	}
+	s.Model = &executor.Metric[string]{Value: label, Source: "ACP", ObservedAt: time.Now()}
+	return nil
+}
+
+func (d *dialog) appendEntry(role, text string) {
+	now := time.Now()
+	d.Entries = append(d.Entries, executor.Entry{ID: rand.Text(), Role: role, Text: text, At: &now})
+}
+
+func (d *dialog) update(a packet) {
+	if a.Method != "session/update" || a.Params.SessionID != d.Session.NativeID {
+		return
+	}
+	u := a.Params.Update
+	switch u.SessionUpdate {
+	case "user_message_chunk", "agent_message_chunk":
+		var c struct{ Type, Text string }
+		if json.Unmarshal(u.Content, &c) != nil || c.Type != "text" || c.Text == "" {
+			return
+		}
+		role := "assistant"
+		if u.SessionUpdate == "user_message_chunk" {
+			role = "user"
+		}
+		if n := len(d.Entries); n > 0 && d.Entries[n-1].Role == role {
+			d.Entries[n-1].Text += c.Text
+			return
+		}
+		d.appendEntry(role, c.Text)
+	case "tool_call", "tool_call_update":
+		if u.Title != "" || u.Status == "failed" {
+			d.appendEntry("tool", strings.TrimSpace(cmp.Or(u.Kind, "tool")+" "+u.Status))
+		}
+	}
+}
+
+func (d *dialog) receive() error {
+	var a packet
+	if err := json.Unmarshal(d.output.Bytes(), &a); err != nil {
+		return err
+	}
+	if a.Method != "" {
+		if len(a.ID) > 0 {
+			return d.ask(a)
+		}
+		d.update(a)
+		return nil
+	}
+	if d.turn == "" || string(a.ID) != fmt.Sprintf("%q", d.turn) {
+		return errors.New("unexpected ACP turn response")
+	}
+	d.expire()
+	clear(d.pending)
+	d.waiting()
+	d.turn = ""
+	d.Session.Activity = "idle"
+	switch {
+	case a.Error != nil:
+		d.Session.Activity = "error"
+		d.appendEntry("error", a.Error.Message)
+	case a.Result.StopReason != "end_turn":
+		d.appendEntry("error", "Antigravity: "+a.Result.StopReason)
+	}
+	// A helper can finish on a denied tool call with no reply. Mark this
+	// terminal for team waiters, which otherwise keep polling an idle job.
+	if d.Session.Role == string(executor.Helper) && (len(d.Entries) == 0 || d.Entries[len(d.Entries)-1].Role != "assistant") {
+		d.Session.Activity = "error"
+	}
+	return d.save()
+}

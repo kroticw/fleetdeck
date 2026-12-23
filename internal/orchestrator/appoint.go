@@ -115,7 +115,7 @@ func (a *Appointer) Appoint(ctx context.Context, req Request) (Result, error) {
 		id = source
 		req.Session = string(key)
 	}
-	if parseErr != nil || id == executor.Junie {
+	if parseErr != nil || id == executor.Junie || id == executor.Antigravity {
 		return Result{}, ErrBadRequest
 	}
 	switch {

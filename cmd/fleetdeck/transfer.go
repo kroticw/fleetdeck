@@ -361,6 +361,16 @@ func transferOps(o runOpts, c *Collector, dc *daemon.Client, f fleet.Fleet, w *o
 			d.Summary = strings.ReplaceAll(transferText(d.Summary), "\n", " | ")
 		}
 		d.Checkout = d.Revision
+		if r.Executor == "antigravity" {
+			if r.Kind == "card" && o.teams != nil {
+				d.Summary += "\nUse only operator-approved helpers. The session key for the fleetdeck team command is the new session field in the card. Read it after transfer.\n" + o.teamBrief(f.Name, d.Owner.ID, "<new session key>")
+			}
+			current := c.Config().Antigravity
+			if !current.Enabled {
+				return d, executor.ErrUnavailable
+			}
+			d.Revision = fmt.Sprintf("%s|%q", d.Revision, current.Model)
+		}
 		if r.Executor == "junie" {
 			current := c.Config().Junie
 			if !current.Active() {
@@ -516,7 +526,7 @@ func transferOps(o runOpts, c *Collector, dc *daemon.Client, f fleet.Fleet, w *o
 			return nil
 		},
 		Reconcile: func(_ context.Context, id, key string) (executor.DeliveryState, error) {
-			if isClaude(key) || strings.HasPrefix(key, "junie:") {
+			if !strings.HasPrefix(key, "codex:") {
 				return executor.DeliveryUnknown, nil
 			}
 			store, err := codexruntime.OpenStore(o.runtimeDir())
@@ -561,6 +571,10 @@ func checkClaims(fleets []fleet.Fleet, key, name, path string) error {
 
 func transferWorkdir(o runOpts, fallback func(context.Context, board.Card) (string, error)) func(context.Context, board.Card) (string, error) {
 	return func(ctx context.Context, card board.Card) (string, error) {
+		if strings.HasPrefix(card.Session, "antigravity:") && o.antigravity != nil && card.Worktree == "" {
+			row, err := findSession(ctx, o.antigravity.Adapter(), card.Session)
+			return row.CWD, err
+		}
 		if strings.HasPrefix(card.Session, "junie:") && o.junie != nil && card.Worktree == "" {
 			row, err := findSession(ctx, o.junie.Adapter(), card.Session)
 			if err != nil {
