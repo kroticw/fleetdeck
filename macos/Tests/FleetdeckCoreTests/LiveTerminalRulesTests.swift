@@ -198,3 +198,12 @@ private func cells(_ text: String) -> [TerminalCell] {
     #expect(TerminalPalette(themeChoice: "", systemDark: true, snapshot: snap) == dark)
     #expect(TerminalPalette(themeChoice: "", systemDark: false, snapshot: snap) == light)
 }
+
+@Test func agyExpansionUsesControlOAcrossLayouts() {
+    for character in ["o", "O", "щ"] {
+        #expect(TerminalShortcut.expand(session: "antigravity:probe", key: character, physicalO: true, controlOnly: true) == 0x0f)
+    }
+    #expect(TerminalShortcut.expand(session: "codex:probe", key: "o", physicalO: true, controlOnly: true) == nil)
+    #expect(TerminalShortcut.expand(session: "antigravity:probe", key: "0", physicalO: false, controlOnly: true) == nil)
+    #expect(TerminalShortcut.expand(session: "antigravity:probe", key: "o", physicalO: true, controlOnly: false) == nil)
+}
