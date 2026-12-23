@@ -35,6 +35,11 @@ func New(ctx context.Context, dir string, cli func() string, options func(execut
 	return &Manager{ctx: ctx, dir: dir, cli: cli, options: options, live: make(map[executor.Key]*dialog)}
 }
 
+// Installed checks the same executable lookup as launch without starting a session.
+func (m *Manager) Installed() bool {
+	return m != nil && m.cli != nil && m.cli() != ""
+}
+
 func (m *Manager) Adapter() executor.Adapter {
 	return executor.Adapter{ID: executor.Antigravity, Start: m.start, Resume: m.resume, List: m.list, History: m.history, Send: m.send, LastWords: m.words, Stop: m.stop, Interrupt: m.interrupt, Requests: m.requests, Respond: m.respond}
 }

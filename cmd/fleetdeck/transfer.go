@@ -118,13 +118,30 @@ func cardDraft(ctx context.Context, f fleet.Fleet, r orchestrator.TransferReques
 	return nil
 }
 
+type transferBackend struct {
+	registry *executor.Registry
+	rpc      func(context.Context, executor.Key, string, any, any) error
+}
+
 func transferOps(o runOpts, c *Collector, dc *daemon.Client, f fleet.Fleet, w *orchestrator.Appointer, worker *orchestrator.Dispatcher) orchestrator.TransferOps {
+	cfg := fleetConfig(c.Config(), f)
+	registry := executors(o, cfg, orchestrator.Claude{List: dc.ListSessions, Send: dc.SendText, SendFirst: dc.SendFirst, Stop: claudeStopper(o, cfg.Agent)})
+	rpc := func(ctx context.Context, key executor.Key, method string, params, out any) error {
+		client, e := codexruntime.Connect(ctx, o.runtimeDir(), key)
+		if e != nil {
+			return e
+		}
+		return client.Call(ctx, method, params, out)
+	}
+	return (transferBackend{registry: registry, rpc: rpc}).operations(o, c, dc, f, w, worker)
+}
+
+func (b transferBackend) operations(o runOpts, c *Collector, dc *daemon.Client, f fleet.Fleet, w *orchestrator.Appointer, worker *orchestrator.Dispatcher) orchestrator.TransferOps {
+	registry, rpc := b.registry, b.rpc
 	var standDir string
 	if o.standSocket != "" {
 		standDir = os.Getenv("FLEETDECK_STAND_RECOVERY_DIR")
 	}
-	cfg := fleetConfig(c.Config(), f)
-	registry := executors(o, cfg, orchestrator.Claude{List: dc.ListSessions, Send: dc.SendText, SendFirst: dc.SendFirst, Stop: claudeStopper(o, cfg.Agent)})
 	currentOwner := func(r orchestrator.TransferRequest) (string, error) {
 		// Confirmation by ID uses the stored kind, not the incoming body.
 		if o.shareSessions && r.Kind == "orchestrator" {
@@ -151,12 +168,14 @@ func transferOps(o runOpts, c *Collector, dc *daemon.Client, f fleet.Fleet, w *o
 		}
 		return current.Orchestrator, nil
 	}
-	rpc := func(ctx context.Context, key executor.Key, method string, params, out any) error {
-		client, e := codexruntime.Connect(ctx, o.runtimeDir(), key)
-		if e != nil {
-			return e
+	checkAntigravityTarget := func(enabled bool) error {
+		if !enabled {
+			return executor.ErrUnavailable
 		}
-		return client.Call(ctx, method, params, out)
+		if !o.antigravity.Installed() {
+			return fmt.Errorf("%w: agy not found in PATH", executor.ErrUnavailable)
+		}
+		return nil
 	}
 	inspect := func(ctx context.Context, r orchestrator.TransferRequest) (orchestrator.Draft, error) {
 		d := orchestrator.Draft{Activity: "idle"}
@@ -172,7 +191,13 @@ func transferOps(o runOpts, c *Collector, dc *daemon.Client, f fleet.Fleet, w *o
 				return d, e
 			}
 		}
-		if r.Executor == "codex" && !codexAllowed(o, c.Config()) {
+		cfg := fleetConfig(c.Config(), f)
+		if r.Executor == "antigravity" {
+			if err := checkAntigravityTarget(cfg.Antigravity.Enabled); err != nil {
+				return d, err
+			}
+		}
+		if r.Executor == "codex" && !codexAllowed(o, cfg) {
 			return d, executor.ErrUnavailable
 		}
 		if r.TargetSession != "" {
@@ -232,6 +257,13 @@ func transferOps(o runOpts, c *Collector, dc *daemon.Client, f fleet.Fleet, w *o
 			if d.Activity == "working" && a.ID == executor.Codex {
 				var turns []string
 				if rpc(ctx, k, "transfer.turn", nil, &turns) == nil && len(turns) == 1 {
+					// The target may be disabled while Codex reports its current turn.
+					// This also runs on the last inspection before an interrupt.
+					if r.Executor == "antigravity" {
+						if err := checkAntigravityTarget(c.Config().Antigravity.Enabled); err != nil {
+							return d, err
+						}
+					}
 					d.Turn = turns[0]
 					d.Revision = fmt.Sprintf("%x", sha256.Sum256([]byte(d.Turn)))
 					d.CanInterrupt = true
@@ -365,11 +397,7 @@ func transferOps(o runOpts, c *Collector, dc *daemon.Client, f fleet.Fleet, w *o
 			if r.Kind == "card" && o.teams != nil {
 				d.Summary += "\nUse only operator-approved helpers. The session key for the fleetdeck team command is the new session field in the card. Read it after transfer.\n" + o.teamBrief(f.Name, d.Owner.ID, "<new session key>")
 			}
-			current := c.Config().Antigravity
-			if !current.Enabled {
-				return d, executor.ErrUnavailable
-			}
-			d.Revision = fmt.Sprintf("%s|%q", d.Revision, current.Model)
+			d.Revision = fmt.Sprintf("%s|%q", d.Revision, cfg.Antigravity.Model)
 		}
 		if r.Executor == "junie" {
 			current := c.Config().Junie
@@ -571,18 +599,24 @@ func checkClaims(fleets []fleet.Fleet, key, name, path string) error {
 
 func transferWorkdir(o runOpts, fallback func(context.Context, board.Card) (string, error)) func(context.Context, board.Card) (string, error) {
 	return func(ctx context.Context, card board.Card) (string, error) {
-		if strings.HasPrefix(card.Session, "antigravity:") && o.antigravity != nil && card.Worktree == "" {
-			row, err := findSession(ctx, o.antigravity.Adapter(), card.Session)
-			return row.CWD, err
+		if card.Worktree != "" {
+			return fallback(ctx, card)
 		}
-		if strings.HasPrefix(card.Session, "junie:") && o.junie != nil && card.Worktree == "" {
-			row, err := findSession(ctx, o.junie.Adapter(), card.Session)
-			if err != nil {
-				return "", err
-			}
-			return row.CWD, nil
+		provider, key, err := executor.ParseKey(card.Session)
+		if err != nil {
+			return fallback(ctx, card)
 		}
-		return fallback(ctx, card)
+		var adapter executor.Adapter
+		switch {
+		case provider == executor.Antigravity && o.antigravity != nil:
+			adapter = o.antigravity.Adapter()
+		case provider == executor.Junie && o.junie != nil:
+			adapter = o.junie.Adapter()
+		default:
+			return fallback(ctx, card)
+		}
+		row, err := findSession(ctx, adapter, string(key))
+		return row.CWD, err
 	}
 }
 
