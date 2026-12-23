@@ -337,6 +337,7 @@ final class ReviewSheetModel {
         stopTerminal()
         guard let endpoints else { return }
         attachedShort = author
+        if author.hasPrefix("antigravity:") { return }
         let made = LiveTerminal(endpoints: endpoints, short: author, reconnect: false, fontKey: dockFontKey,
                                 strings: strings, palette: TerminalPalette(themeChoice: themeChoice, snapshot: snapshot))
         made.openCard = { [weak self] path in self?.call("fleetdeckOpen", ["kind": "card", "path": path]) }
@@ -949,7 +950,9 @@ private struct ReviewDock: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Design.surfaceHover)
             Group {
-                if CardDock.hasTerminal(state), let terminal = model.terminal {
+                if CardDock.hasTerminal(state), let short = model.author, short.hasPrefix("antigravity:"), let api = model.endpoints {
+                    AntigravityChat(short: short, endpoints: api, strings: t, showRequests: true).id(short)
+                } else if CardDock.hasTerminal(state), let terminal = model.terminal {
                     TerminalHost(terminal: terminal) { model.placed($0) }
                         .id(ObjectIdentifier(terminal))
                         .padding(Design.gapSm)

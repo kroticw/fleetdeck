@@ -361,7 +361,7 @@ final class CardSheetModel {
 
     func assignExecutor(_ value: String) {
         guard let client, let snapshot, pending["executor"] == nil,
-              card?.executorChange(to: value, codexEnabled: snapshot.codexEnabled, junieEnabled: snapshot.junieEnabled) == .assign else { return }
+              card?.executorChange(to: value, codexEnabled: snapshot.codexEnabled, junieEnabled: snapshot.junieEnabled, antigravityEnabled: snapshot.antigravityEnabled) == .assign else { return }
         let path = current
         nextToken += 1
         let token = nextToken
@@ -525,6 +525,7 @@ final class CardSheetModel {
         guard let endpoints else { return }
         attachedShort = author.short
         dockRequests.bind(author.short, endpoints, strings)
+        if author.short.hasPrefix("antigravity:") { return }
         // No reconnect, as the page's xterm: folding and opening attaches anew.
         let made = LiveTerminal(endpoints: endpoints, short: author.short, reconnect: false, fontKey: dockFontKey,
                                 strings: strings, palette: TerminalPalette(themeChoice: themeChoice, snapshot: snapshot))
@@ -1006,19 +1007,19 @@ private struct CardPane: View {
 
     private func executorField(_ t: Strings) -> some View {
         field(t["new_card_executor"]) {
-            choice("executor", ["claude", "codex", "junie"], .executor)
-                .disabled(model.pending["executor"] != nil || !["claude", "codex", "junie"].contains { canChoose($0) })
+            choice("executor", ["claude", "codex", "junie"] + (model.snapshot?.antigravityEnabled == true ? ["antigravity"] : []), .executor)
+                .disabled(model.pending["executor"] != nil || !["claude", "codex", "junie", "antigravity"].contains { canChoose($0) })
                 .accessibilityLabel(t["new_card_executor"])
         }
     }
 
     private func canChoose(_ target: String) -> Bool {
-        model.card?.executorChange(to: target, codexEnabled: model.snapshot?.codexEnabled == true, junieEnabled: model.snapshot?.junieEnabled == true) != nil
+        model.card?.executorChange(to: target, codexEnabled: model.snapshot?.codexEnabled == true, junieEnabled: model.snapshot?.junieEnabled == true, antigravityEnabled: model.snapshot?.antigravityEnabled == true) != nil
     }
 
     private func chooseExecutor(_ target: String) {
         guard let card = model.card, let snapshot = model.snapshot,
-              let action = card.executorChange(to: target, codexEnabled: snapshot.codexEnabled, junieEnabled: snapshot.junieEnabled) else { return }
+              let action = card.executorChange(to: target, codexEnabled: snapshot.codexEnabled, junieEnabled: snapshot.junieEnabled, antigravityEnabled: snapshot.antigravityEnabled) else { return }
         switch action {
         case .assign: model.assignExecutor(target)
         case .transfer: transfer = WorkerTransfer(card: card, snapshot: snapshot, target: target)
@@ -1044,6 +1045,7 @@ private struct CardPane: View {
         let shown = model.shown(field)
         func title(_ value: String) -> String {
             guard id == .executor else { return value }
+            if value == "antigravity" { return "Antigravity" }
             return value == "junie" ? (model.snapshot?.junieLabel(helper: false) ?? "Junie") : (value == "codex" ? "Codex" : "Claude Code")
         }
         return Menu {
@@ -1101,20 +1103,21 @@ struct HelperChoices: View {
     let selected: [String]
     let codex: Bool
     let junie: Bool
+    let antigravity: Bool
     let junieLabel: String
     let pick: (String) -> Void
     @Environment(\.accent) private var accent
 
     var body: some View {
         Flow(spacing: 6) {
-            ForEach(["claude", "codex", "junie"], id: \.self) { id in
+            ForEach(["claude", "codex", "junie"] + (antigravity || selected.contains("antigravity") ? ["antigravity"] : []), id: \.self) { id in
                 let on = selected.contains(id)
-                let enabled = id == "claude" || (id == "codex" ? codex : junie)
+                let enabled = id == "claude" || (id == "codex" ? codex : (id == "antigravity" ? antigravity : junie))
                 Button { pick(id) } label: {
                     HStack(spacing: 6) {
                         Image(systemName: on ? "checkmark.circle.fill" : "circle")
                             .foregroundStyle(on ? accent.color : Design.textFaint)
-                        Text(id == "claude" ? "Claude Code" : (id == "codex" ? "Codex" : junieLabel))
+                        Text(id == "junie" ? junieLabel : (id == "antigravity" ? "Antigravity" : (id == "codex" ? "Codex" : "Claude Code")))
                             .font(Design.ui(Design.fsSm, .medium))
                             .foregroundStyle(on ? accent.strong : Design.textMuted)
                     }
@@ -1144,7 +1147,7 @@ private struct TeamSection: View {
             if card.stage != "done", let snap = model.snapshot {
                 Text(t["team_title"].uppercased())
                     .font(Design.ui(Design.fs2xs, .semibold)).tracking(0.8).foregroundStyle(Design.textFaint)
-                HelperChoices(selected: allowed, codex: snap.codexEnabled, junie: snap.junieEnabled,
+                HelperChoices(selected: allowed, codex: snap.codexEnabled, junie: snap.junieEnabled, antigravity: snap.antigravityEnabled,
                               junieLabel: snap.junieLabel(helper: true)) { id in
                     model.changeTeam(allowed.contains(id) ? "deny" : "allow", provider: id)
                 }
@@ -1284,7 +1287,7 @@ private struct MetaRow: View {
                     Text(session).font(Design.mono(Design.fsXs)).frame(height: 24)
                 }
             }
-            if card.workerExecutor == "junie", !session.isEmpty, !standing.orphan, !standing.stopped,
+            if ["junie", "antigravity"].contains(card.workerExecutor), !session.isEmpty, !standing.orphan, !standing.stopped,
                card.stage != "done", model.snapshot?.teamEnabled == true {
                 Button(t["team_stop"]) { model.changeTeam("stopWorker") }
                     .buttonStyle(ChipButtonStyle()).disabled(model.updatingTeam)
@@ -1623,7 +1626,9 @@ private struct DockBody: View {
         let state = model.authorState ?? .unknown
         Group {
             if CardDock.hasTerminal(state) {
-                if let terminal = model.terminal {
+                if let short = model.author?.short, short.hasPrefix("antigravity:"), let api = model.endpoints {
+                    AntigravityChat(short: short, endpoints: api, strings: t).id(short)
+                } else if let terminal = model.terminal {
                     TerminalHost(terminal: terminal) { model.placed($0) }
                         .id(ObjectIdentifier(terminal))
                         .padding(Design.gapSm)

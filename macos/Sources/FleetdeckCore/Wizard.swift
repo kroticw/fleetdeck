@@ -199,7 +199,7 @@ public func canAppoint(_ session: Session, in snapshot: Snapshot) -> Bool {
     !session.short.isEmpty && session.short != snapshot.orchestratorSession && !session.dying &&
         (session.lifecycle ?? "live") == "live" && session.state == "idle" &&
         (session.needs ?? "").isEmpty && (session.cardPath ?? "").isEmpty && session.fleets.isEmpty &&
-        !session.short.hasPrefix("junie:") && (!session.short.hasPrefix("codex:") || snapshot.codexEnabled)
+        !session.short.hasPrefix("antigravity:") && !session.short.hasPrefix("junie:") && (!session.short.hasPrefix("codex:") || snapshot.codexEnabled)
 }
 
 /// The list's rows.

@@ -346,6 +346,7 @@ public struct PanelEndpoints: Equatable, Sendable {
 
     /// GET: what a Codex session waits on; POST {token, decision|answers} to
     /// requests/respond answers one.
+    public func conversation(id: String) -> URL { session(id, "conversation") }
     public func requests(id: String) -> URL { session(id, "requests") }
     public func respond(id: String) -> URL { session(id, "requests/respond") }
 

@@ -44,6 +44,9 @@ public enum SettingKind: Sendable {
 
 /// Every key the settings write, with its kind: the server's own list.
 public let settingKinds: [String: SettingKind] = [
+    "executors.antigravity.enabled": .bool,
+    "executors.antigravity.model": .string,
+    "helpers.antigravity.model": .string,
     "executors.junie.enabled": .bool,
     "executors.junie.model": .string,
     "executors.junie.effort": .string,
@@ -235,6 +238,7 @@ public struct SettingsPage: Decodable, Equatable, Sendable {
     public var restart: [String]
     public var claude: ClaudeChoices
     public var codex: CodexChoices
+    public var antigravity: CodexChoices?
     public var junie: CodexChoices?
 
     public static func decode(_ data: Data) throws -> SettingsPage {
@@ -362,6 +366,7 @@ public struct SettingsPage: Decodable, Equatable, Sendable {
 
     public func defaultExecutors() -> [SettingOption] {
         var options = [SettingOption("claude", "Claude Code"), SettingOption("codex", "Codex", disabled: !bool("executors.codex.enabled"))]
+        if bool("executors.antigravity.enabled") { options.append(SettingOption("antigravity", "Antigravity")) }
         if values["executors.junie.enabled"] != nil {
             options.append(SettingOption("junie", "Junie", disabled: !bool("executors.junie.enabled")))
         }

@@ -84,6 +84,7 @@ final class SessionSheetModel {
         caller.origin = endpoints?.origin
         guard let endpoints else { return }
         fontWriter = TerminalFontWriter(endpoints: endpoints)
+        pending.bind(short, endpoints, strings)
         let url = endpoints.snapshot.appending(queryItems: [URLQueryItem(name: "participant", value: short)])
         feed.start(url, apply: { [weak self] snap in
             guard !Task.isCancelled else { return }
@@ -91,6 +92,7 @@ final class SessionSheetModel {
         }, lost: {})
         // No reconnect: a stream that ended says why and stays ended, as the
         // page's sheet did; opening the session again opens a new one.
+        if short.hasPrefix("antigravity:") { return }
         let made = LiveTerminal(endpoints: endpoints, short: short, reconnect: false, fontKey: screenFontKey,
                                 strings: strings, palette: TerminalPalette(themeChoice: themeChoice, snapshot: snapshot))
         made.openCard = { [weak self] path in self?.openCard(path) }
@@ -98,7 +100,6 @@ final class SessionSheetModel {
         made.onReady = { [weak self] in self?.attached = true }
         terminal = made
         terminalOpened = false
-        pending.bind(short, endpoints, strings)
     }
 
     func stop() {
@@ -196,7 +197,7 @@ final class SessionSheetModel {
         }
     }
 
-    nonisolated static func post(_ url: URL, _ body: RequestAnswer) async -> Refusal? {
+    nonisolated static func post<T: Encodable & Sendable>(_ url: URL, _ body: T) async -> Refusal? {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 30
@@ -261,7 +262,9 @@ struct SessionSheetRoot: View {
                 }
                 VStack(spacing: 0) {
                     RequestPanel(model: model.pending)
-                    if let terminal = model.terminal {
+                    if model.short.hasPrefix("antigravity:"), let api = model.endpoints {
+                        AntigravityChat(short: model.short, endpoints: api, strings: model.strings).id(model.short)
+                    } else if let terminal = model.terminal {
                         TerminalHost(terminal: terminal) { model.placed($0) }
                             .id(ObjectIdentifier(terminal))
                     }

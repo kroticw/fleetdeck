@@ -17,6 +17,15 @@ private func opened(_ snap: Snapshot = blankSnap()) -> NewCardForm {
 }
 
 @Suite struct NewCardTests {
+    @Test func antigravityRequiresOptIn() {
+        #expect(!opened().executors.contains("antigravity"))
+        var form = opened(blankSnap(#"{"antigravityEnabled":true}"#))
+        #expect(form.executors.contains("antigravity"))
+        form.title = "Test"
+        form.executor = "antigravity"
+        #expect(form.submit(english)?.executor == "antigravity")
+    }
+
     @Test func theFormIsClosedUntilOpened() {
         #expect(!NewCardForm().isOpen)
         #expect(opened().isOpen)

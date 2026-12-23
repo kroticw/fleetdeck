@@ -35,12 +35,12 @@ final class RequestModel {
         reset()
         short = id
         endpoints = api
-        if id.hasPrefix("codex:") { refreshRequests() }
+        if id.hasPrefix("codex:") || id.hasPrefix("antigravity:") { refreshRequests() }
     }
 
     func pollRequests(_ snapshot: Snapshot?) {
-        guard reading == nil, !answering, short.hasPrefix("codex:") else { return }
-        let waits = !(snapshot?.sessions.first { $0.short == short }?.needs ?? "").isEmpty
+        guard reading == nil, !answering, short.hasPrefix("codex:") || short.hasPrefix("antigravity:") else { return }
+        let waits = (snapshot == nil && short.hasPrefix("antigravity:")) || !(snapshot?.sessions.first { $0.short == short }?.needs ?? "").isEmpty
         let shown = !requests.isEmpty || !requestsSaid.isEmpty
         if RequestPoll.due(waits: waits, shown: shown, now: Date(), last: requestsAt) { refreshRequests() }
     }
@@ -165,7 +165,7 @@ private struct RequestRow: View {
                     Text(q.header.flatMap { $0.isEmpty ? nil : $0 } ?? t["request_question"]).font(.callout.bold())
                     if let asked = q.question { Text(asked).font(.callout) }
                     buttons {
-                        if q.options.isEmpty {
+                        if q.options.isEmpty || q.isOther {
                             TextField(t["request_question"], text: Binding(get: { drafts[q.id, in: request] }, set: { drafts[q.id, in: request] = $0 }))
                         }
                         ForEach(q.options, id: \.self) { option in

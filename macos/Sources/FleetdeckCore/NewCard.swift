@@ -61,6 +61,7 @@ public struct NewCardForm: Sendable {
     public mutating func open(_ snap: Snapshot?, keepExecutor: Bool = false) {
         executors = snap?.codexEnabled == true ? newCardExecutors : ["claude"]
         if snap?.junieEnabled == true { executors.append("junie") }
+        if snap?.antigravityEnabled == true { executors.append("antigravity") }
         executorOffered = executors.count > 1
         if !keepExecutor {
             let preferred = snap?.defaultExecutor ?? "claude"

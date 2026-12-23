@@ -53,6 +53,7 @@ public struct Snapshot: Decodable, Sendable, Equatable {
 
     public var teamEnabled: Bool
     public var junieModel, junieHelperModel: String
+    public var antigravityEnabled: Bool
     public var junieEnabled: Bool
     public func junieLabel(helper: Bool) -> String {
         let id = helper ? junieHelperModel : junieModel
@@ -97,7 +98,7 @@ public struct Snapshot: Decodable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case sessions, cards, starting, domains, orchestratorSession, fleet, fleets
-        case orphanCards, stoppedCards, boardError, boardCommits, canStartWork, teams, teamEnabled, junieModel, junieHelperModel, junieEnabled, codexEnabled, defaultExecutor
+        case orphanCards, stoppedCards, boardError, boardCommits, canStartWork, teams, teamEnabled, junieModel, junieHelperModel, junieEnabled, antigravityEnabled, codexEnabled, defaultExecutor
         case docsRevision, limits, limitsSource, limitsLabels, codexLimits, providers, usageError, usageErrorKind, build, at
         case daemonError, jobsError, language, theme, glass
         case terminalFontSize, accent, terminalBackground
@@ -118,6 +119,7 @@ public struct Snapshot: Decodable, Sendable, Equatable {
         teamEnabled = try c.decodeIfPresent(Bool.self, forKey: .teamEnabled) ?? false
         junieModel = try c.decodeIfPresent(String.self, forKey: .junieModel) ?? ""
         junieHelperModel = try c.decodeIfPresent(String.self, forKey: .junieHelperModel) ?? ""
+        antigravityEnabled = try c.decodeIfPresent(Bool.self, forKey: .antigravityEnabled) ?? false
         junieEnabled = try c.decodeIfPresent(Bool.self, forKey: .junieEnabled) ?? false
         codexEnabled = try c.decodeIfPresent(Bool.self, forKey: .codexEnabled) ?? false
         defaultExecutor = try c.decodeIfPresent(String.self, forKey: .defaultExecutor)

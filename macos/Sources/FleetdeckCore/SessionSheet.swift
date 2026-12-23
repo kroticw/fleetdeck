@@ -171,14 +171,16 @@ public struct CodexRequest: Decodable, Equatable, Sendable {
         public var header: String?
         public var question: String?
         public var options: [String]
+        public var isOther: Bool
 
-        enum CodingKeys: String, CodingKey { case id, header, question, options }
+        enum CodingKeys: String, CodingKey { case id, header, question, options, isOther }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
             header = try c.decodeIfPresent(String.self, forKey: .header)
             question = try c.decodeIfPresent(String.self, forKey: .question)
+            isOther = try c.decodeIfPresent(Bool.self, forKey: .isOther) ?? false
             options = try c.decodeIfPresent([String].self, forKey: .options) ?? []
         }
     }
