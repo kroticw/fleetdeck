@@ -150,16 +150,18 @@ type Receipt struct {
 }
 
 type HistoryPage struct {
-	Entries []Entry `json:"entries"`
-	Next    string  `json:"next,omitempty"`
+	Controls *ChatControls `json:"controls,omitempty"`
+	Entries  []Entry       `json:"entries"`
+	Next     string        `json:"next,omitempty"`
 }
 
 type Entry struct {
-	ToolSteps []string   `json:"toolSteps,omitempty"`
-	ID        string     `json:"id"`
-	Role      string     `json:"role"`
-	Text      string     `json:"text"`
-	At        *time.Time `json:"at,omitempty"`
+	ImageCount int        `json:"imageCount,omitempty"`
+	ToolSteps  []string   `json:"toolSteps,omitempty"`
+	ID         string     `json:"id"`
+	Role       string     `json:"role"`
+	Text       string     `json:"text"`
+	At         *time.Time `json:"at,omitempty"`
 }
 
 type Said struct {

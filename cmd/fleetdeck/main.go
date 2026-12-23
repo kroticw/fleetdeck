@@ -1325,6 +1325,21 @@ func deps(p *panel, dc *daemon.Client, collector *Collector, cfg config.Config, 
 			}
 			return t, nil
 		},
+		AntigravityChat: func(ctx context.Context, key executor.Key, q executor.ChatAction) error {
+			if o.antigravity == nil {
+				return executor.ErrUnsupported
+			}
+			if o.transfers != nil {
+				if !o.transfers.Gate.TryRLock() {
+					return executor.ErrConflict
+				}
+				defer o.transfers.Gate.RUnlock()
+			}
+			if o.transferBlocks(string(key)) {
+				return executor.ErrConflict
+			}
+			return o.antigravity.Chat(ctx, key, q)
+		},
 		Conversation: func(ctx context.Context, session, cursor string) (executor.HistoryPage, error) {
 			a, k, err := reg.ForKey(session)
 			if err != nil {

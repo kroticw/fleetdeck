@@ -83,7 +83,7 @@ func (d Deps) handleHandOver(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (d Deps) handleConversation(w http.ResponseWriter, r *http.Request) {
-	_, key, parseErr := executor.ParseKey(r.PathValue("id"))
+	provider, key, parseErr := executor.ParseKey(r.PathValue("id"))
 	id := string(key)
 	if parseErr != nil || d.Conversation == nil {
 		unavailable(w, "session chat")
@@ -113,15 +113,30 @@ func (d Deps) handleConversation(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	var q struct {
-		Text      string
-		Interrupt bool
+	var q executor.ChatAction
+	limit := int64(128 << 10)
+	if provider == executor.Antigravity {
+		limit = 9 << 20 // 6 MiB expands to 8 MiB in base64, plus the envelope.
 	}
-	if !decodeBodyLimit(w, r, &q, 128<<10) {
+	if !decodeBodyLimit(w, r, &q, limit) {
+		return
+	}
+	rich := q.Model != "" || len(q.Images) > 0
+	if rich && (provider != executor.Antigravity || d.AntigravityChat == nil || q.Interrupt) {
+		fail(w, http.StatusBadRequest, "invalid chat action")
 		return
 	}
 	var err error
 	switch {
+	case provider == executor.Antigravity && !q.Interrupt && d.AntigravityChat != nil:
+		if _, ok := d.forFleet(w, r); !ok {
+			return
+		}
+		err = d.AntigravityChat(r.Context(), key, q)
+		if errors.Is(err, executor.ErrUnsupported) {
+			fail(w, http.StatusBadRequest, "this command, model or attachment is unavailable in this session")
+			return
+		}
 	case q.Interrupt && q.Text == "" && d.InterruptTurn != nil:
 		err = d.InterruptTurn(r.Context(), id)
 	case !q.Interrupt && q.Text != "":

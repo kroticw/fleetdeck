@@ -268,8 +268,9 @@ type Deps struct {
 	// next: what this panel owns is left for it rather than put out.
 	HandOver func()
 
-	Conversation  func(context.Context, string, string) (executor.HistoryPage, error)
-	InterruptTurn func(context.Context, string) error
+	AntigravityChat func(context.Context, executor.Key, executor.ChatAction) error
+	Conversation    func(context.Context, string, string) (executor.HistoryPage, error)
+	InterruptTurn   func(context.Context, string) error
 	// SessionRequests lists what a session waits on, and RespondRequest
 	// answers one. Nil on a panel without Codex.
 	SessionRequests func(ctx context.Context, session string) ([]codexruntime.PendingRequest, error)

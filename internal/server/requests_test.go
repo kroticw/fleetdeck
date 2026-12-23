@@ -200,3 +200,44 @@ func TestChatOlderPage(t *testing.T) {
 		t.Fatal(rec.Code, rec.Body)
 	}
 }
+
+func TestChatControlsOwnerAndScope(t *testing.T) {
+	d, _ := testDeps()
+	d.OperatorPID = 18
+	pid := 0
+	d.TeamPID = func(context.Context, string, string) int { return pid }
+	d.Conversation = func(context.Context, string, string) (executor.HistoryPage, error) {
+		return executor.HistoryPage{}, nil
+	}
+	const key = "antigravity:01a1a6d4-90a4-70f3-9130-a59ec873d0ba"
+	n := 0
+	d.AntigravityChat = func(_ context.Context, k executor.Key, q executor.ChatAction) error {
+		if string(k) != key || (q.Text == "" && q.Model == "" && len(q.Images) == 0) {
+			t.Fatal("wrong session or empty action")
+		}
+		n++
+		return nil
+	}
+	for _, tc := range []struct {
+		id, body  string
+		pid, code int
+	}{
+		{key, `{"model":"m"}`, 0, 403}, {key, `{"images":[{"data":"YQ=="}]}`, 8, 403},
+		{"abcd12", `{"model":"m"}`, 18, 400}, {key, `{"model":"m","interrupt":true}`, 18, 400},
+		{key, `{"model":"m"}`, 18, 204}, {key, `{"text":"/usage"}`, 18, 204},
+		{key, `{"images":[{"mimeType":"image/png","data":"` + strings.Repeat("YQAA", 65536) + `"}]}`, 18, 204},
+	} {
+		pid = tc.pid
+		req := httptest.NewRequest(http.MethodPost, "/api/sessions/"+tc.id+"/conversation", strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, &net.TCPAddr{Port: 1234}))
+		rec := httptest.NewRecorder()
+		New(d).ServeHTTP(rec, req)
+		if rec.Code != tc.code {
+			t.Fatalf("got %d want %d", rec.Code, tc.code)
+		}
+	}
+	if n != 3 {
+		t.Fatal(n)
+	}
+}

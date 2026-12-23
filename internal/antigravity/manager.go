@@ -41,7 +41,7 @@ func (m *Manager) Installed() bool {
 }
 
 func (m *Manager) Adapter() executor.Adapter {
-	return executor.Adapter{ID: executor.Antigravity, Start: m.start, Resume: m.resume, List: m.list, History: m.history, Send: m.send, LastWords: m.words, Stop: m.stop, Interrupt: m.interrupt, Requests: m.requests, Respond: m.respond}
+	return executor.Adapter{ID: executor.Antigravity, Start: m.start, Resume: m.resume, List: m.list, History: m.history, HistoryPage: m.chatPage, Send: m.send, LastWords: m.words, Stop: m.stop, Interrupt: m.interrupt, Requests: m.requests, Respond: m.respond}
 }
 
 type record struct {
@@ -99,8 +99,11 @@ func (r record) history() []executor.Entry {
 }
 
 type dialog struct {
-	toolRows map[string]int // Native call IDs are scoped to a turn and never persisted.
-	mu       sync.Mutex
+	controls      executor.ChatControls
+	change        *modelChange
+	earlyCommands map[string][]executor.ChatCommand
+	toolRows      map[string]int // Native call IDs are scoped to a turn and never persisted.
+	mu            sync.Mutex
 	record
 	path     string
 	output   *bufio.Scanner
@@ -406,6 +409,10 @@ func (m *Manager) interrupt(_ context.Context, k executor.Key) error {
 }
 
 func (m *Manager) send(_ context.Context, k executor.Key, msg executor.Message) (executor.Receipt, error) {
+	return m.submit(k, msg, nil, false)
+}
+
+func (m *Manager) submit(k executor.Key, msg executor.Message, images []executor.ChatImage, chat bool) (executor.Receipt, error) {
 	r := executor.Receipt{State: executor.Failed, OperationID: msg.OperationID}
 	d := m.lookup(k)
 	if d == nil {
@@ -413,20 +420,35 @@ func (m *Manager) send(_ context.Context, k executor.Key, msg executor.Message) 
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.stopping || d.turn != "" || msg.OperationID == "" || slices.Contains(d.Operations, msg.OperationID) || (msg.First && len(d.Operations) > 0) {
+	if d.stopping || d.change != nil || len(d.pending) != 0 || d.turn != "" || msg.OperationID == "" || slices.Contains(d.Operations, msg.OperationID) || (msg.First && len(d.Operations) > 0) {
 		return r, executor.ErrConflict
+	}
+	if chat && !d.supports(msg.Text, images) {
+		return r, executor.ErrUnsupported
+	}
+	blocks := make([]any, 0, 1+len(images))
+	if msg.Text != "" {
+		blocks = append(blocks, params{Type: "text", Text: msg.Text})
+	}
+	for _, pic := range images {
+		blocks = append(blocks, map[string]any{"type": "image", "mimeType": pic.MIME, "data": pic.Data})
 	}
 	d.Operations = append(d.Operations, msg.OperationID)
 	d.turn = rand.Text()
 	d.Session.Activity = "working"
 	d.Session.Reason = ""
 	d.appendEntry("user", msg.Text)
+	if chat {
+		d.Entries[len(d.Entries)-1].ID = msg.OperationID
+		d.Entries[len(d.Entries)-1].ImageCount = len(images)
+	}
+	d.controls.Started = time.Now().UnixMilli()
 	// Journal before writing. A failed pipe must never cause an automatic retry.
 	if err := d.save(); err != nil {
 		d.cancel()
 		return r, err
 	}
-	err := d.write(frame{ID: d.turn, Method: "session/prompt", Params: params{SessionID: d.Session.NativeID, Prompt: []any{params{Type: "text", Text: msg.Text}}}})
+	err := d.write(frame{ID: d.turn, Method: "session/prompt", Params: params{SessionID: d.Session.NativeID, Prompt: blocks}})
 	if err != nil {
 		d.cancel()
 		r.State = executor.DeliveryUnknown

@@ -35,6 +35,7 @@ type packet struct {
 		SessionID string
 		Update    struct {
 			SessionUpdate, Title, Status, Kind, ToolCallID string
+			AvailableCommands                              []executor.ChatCommand
 			Content                                        json.RawMessage
 		}
 		Mode, Message   string
@@ -51,10 +52,11 @@ type packet struct {
 	}
 	Result struct {
 		ProtocolVersion       int
+		AgentCapabilities     struct{ PromptCapabilities struct{ Image bool } }
 		StopReason, SessionID string
 		Models                struct {
 			CurrentModelID  string
-			AvailableModels []struct{ ModelID, Name string }
+			AvailableModels []executor.ChatModel
 		}
 	}
 }
@@ -100,6 +102,7 @@ func (d *dialog) initialize(model string) error {
 	if a.Result.ProtocolVersion != 1 {
 		return errors.New("unsupported Antigravity ACP version")
 	}
+	d.controls.Images = a.Result.AgentCapabilities.PromptCapabilities.Image
 	s := &d.Session
 	p := map[string]any{"cwd": s.CWD, "mcpServers": []any{}}
 	method := "session/new"
@@ -127,7 +130,12 @@ func (d *dialog) initialize(model string) error {
 			return executor.ErrNotResumable
 		}
 	}
+	if cmds, ok := d.earlyCommands[s.NativeID]; ok {
+		d.controls.Commands = cmds
+	}
+	d.earlyCommands = nil
 	models := a.Result.Models
+	d.controls.Models = models.AvailableModels
 	s.ModelID = cmp.Or(model, models.CurrentModelID)
 	label := s.ModelID
 	if model != "" && model != models.CurrentModelID {
@@ -159,14 +167,36 @@ func (d *dialog) appendEntry(role, text string) {
 }
 
 func (d *dialog) update(a packet) {
-	if a.Method != "session/update" || a.Params.SessionID != d.Session.NativeID {
+	if a.Method != "session/update" || a.Params.SessionID == "" {
+		return
+	}
+	if d.Session.NativeID == "" && a.Params.Update.SessionUpdate == "available_commands_update" {
+		if d.earlyCommands == nil {
+			d.earlyCommands = make(map[string][]executor.ChatCommand)
+		}
+		d.earlyCommands[a.Params.SessionID] = a.Params.Update.AvailableCommands
+		return
+	}
+	if a.Params.SessionID != d.Session.NativeID {
 		return
 	}
 	u := a.Params.Update
 	switch u.SessionUpdate {
+	case "available_commands_update":
+		d.controls.Commands = u.AvailableCommands
 	case "user_message_chunk", "agent_message_chunk":
 		var c struct{ Type, Text string }
-		if json.Unmarshal(u.Content, &c) != nil || c.Type != "text" || c.Text == "" {
+		if json.Unmarshal(u.Content, &c) != nil {
+			return
+		}
+		if c.Type == "image" && u.SessionUpdate == "user_message_chunk" {
+			if n := len(d.Entries); n == 0 || d.Entries[n-1].Role != "user" {
+				d.appendEntry("user", "")
+			}
+			d.Entries[len(d.Entries)-1].ImageCount++
+			return
+		}
+		if c.Type != "text" || c.Text == "" {
 			return
 		}
 		role := "assistant"
@@ -195,6 +225,9 @@ func (d *dialog) receive() error {
 		d.update(a)
 		return nil
 	}
+	if change := d.change; change != nil && string(a.ID) == fmt.Sprintf("%q", change.id) {
+		return d.confirmModel(a)
+	}
 	if d.turn == "" || string(a.ID) != fmt.Sprintf("%q", d.turn) {
 		return errors.New("unexpected ACP turn response")
 	}
@@ -206,9 +239,11 @@ func (d *dialog) receive() error {
 	switch {
 	case a.Error != nil:
 		d.Session.Activity = "error"
-		d.appendEntry("error", a.Error.Message)
+		d.appendEntry("error", "Antigravity could not complete the turn.")
+	case a.Result.StopReason == "cancelled":
+		d.appendEntry("cancelled", "")
 	case a.Result.StopReason != "end_turn":
-		d.appendEntry("error", "Antigravity: "+a.Result.StopReason)
+		d.appendEntry("error", "Antigravity ended the turn without a final answer.")
 	}
 	// A helper can finish on a denied tool call with no reply. Mark this
 	// terminal for team waiters, which otherwise keep polling an idle job.
