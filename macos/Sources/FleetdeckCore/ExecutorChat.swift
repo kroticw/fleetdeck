@@ -3,6 +3,7 @@ import Foundation
 public struct ChatEntry: Decodable, Identifiable, Equatable, Sendable {
     public let id, role, text: String
     public let toolSteps: [String]?
+    public let imageCount: Int?
 }
 
 public struct ChatScroll: Sendable {
@@ -55,6 +56,7 @@ extension Strings {
 }
 
 public struct ChatPage: Decodable, Sendable {
+    public let controls: ChatControls?
     public let entries: [ChatEntry]?
     public let next: String?
 }
@@ -118,4 +120,52 @@ public struct ChatGroup: Identifiable, Sendable {
         default: if current == nil { current = tool }
         }
     }
+}
+
+public struct ChatCommand: Decodable, Sendable, Equatable, Identifiable {
+    public struct Input: Decodable, Equatable, Sendable { public let hint: String? }
+    public let name: String
+    public let description: String?
+    public let input: Input?
+    public var id: String { name }
+
+    public static func matches(_ text: String, _ commands: [Self]) -> [Self] {
+        guard text.hasPrefix("/"), !text.contains(where: \.isWhitespace) else { return [] }
+        let prefix = text.dropFirst().lowercased()
+        return commands.filter { $0.name.lowercased().hasPrefix(prefix) }
+    }
+
+    public static func refreshedIndex(_ index: Int, from old: [Self], to new: [Self]) -> Int? {
+        guard old.indices.contains(index) else { return nil }
+        return new.firstIndex { $0.name == old[index].name }
+    }
+
+    public static func supported(_ text: String, _ commands: [Self]) -> Bool {
+        guard let token = text.split(whereSeparator: \.isWhitespace).first, token.first == "/" else { return true }
+        return commands.contains { $0.name == token.dropFirst() }
+    }
+}
+
+public enum ChatKey {
+    case compose, newline, select, send, ignore
+
+    public static func enter(marked: Bool, shift: Bool, menu: Bool, blocked: Bool) -> Self {
+        if marked { return .compose }
+        if shift { return .newline }
+        if menu { return .select }
+        return blocked ? .ignore : .send
+    }
+}
+
+public struct ChatControls: Decodable, Sendable, Equatable {
+    public struct Model: Decodable, Sendable, Equatable, Identifiable {
+        public let modelId: String
+        public let name: String
+        public var id: String { modelId }
+    }
+    public let model: String
+    public let models: [Model]?
+    public let commands: [ChatCommand]?
+    public let images, working, changing: Bool
+    public let started: Int64?
 }

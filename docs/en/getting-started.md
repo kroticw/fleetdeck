@@ -60,6 +60,10 @@ Open a live worker from Sessions, a card or its review. Chat shows the conversat
 
 For a question, select an option or enter a supported free-form answer, then press **Reply**. Permissions have separate decisions. Use **Terminal** for actions requiring the original interface, including Claude Code approvals and Junie project trust. Switching views keeps your draft and the active question. Antigravity has no terminal. A failed or interrupted request is never retried automatically. Check the history before sending another message.
 
+Press Enter to send, or Shift+Enter for a new line. In Antigravity, type `/` to filter the commands the current session advertises. Use the arrow keys and Enter to choose one, add arguments if needed, then press Enter to run it. Escape dismisses the menu. Selecting a model affects only this conversation. The label changes after Antigravity confirms the selection.
+
+When the session supports images, use the paperclip or paste with ⌘V. You can send an image alone or with text. Attach up to four PNG or JPEG files, 6 MiB total and 16 megapixels per image. Clipboard TIFF images are converted to PNG. Remove an image with its × button. Fleetdeck keeps small previews in memory while the chat is open. Its journal stores only the image count. The agent receives the image. Check the conversation before retrying an uncertain delivery.
+
 ## Appointing the orchestrator
 
 Enable Codex in [configuration](configuration.md) to use it alongside Claude Code. Set models separately for card workers and helpers. In the wizard choose a new Claude Code session, a new Codex session or a free session. Check the brief path and first message. The panel writes the brief, prepares the session without a task, pins it to the selected fleet and sends the message. Check the step results. If delivery is uncertain, inspect the target terminal first.

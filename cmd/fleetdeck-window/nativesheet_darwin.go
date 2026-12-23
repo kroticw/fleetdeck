@@ -75,6 +75,7 @@ func probeNativeSheetForTest(f *frame) sheetProbe {
 	// Laid out: the terminal is in its pane, opens, and takes the keys.
 	C.fd_test_turn_run_loop(0.2)
 	out.states["laid out"] = run(n, "")
+	out.states["chat escape"] = run(n, "chat-escape")
 	out.states["helper"] = run(n, `snapshot:{"sessions":[{"short":"ab12cd34","state":"idle"}],"cards":[{"id":"task","path":"/cards/task.md","session":"owner","stage":"active"}],"teams":{"task":{"jobs":[{"id":"job","provider":"junie","owner":"owner","session":"ab12cd34","task":"text","state":"running","pendingDelivery":true,"base":"","worktree":"/tree","result":""}]}}}`)
 	out.states["unlisted"] = run(n, `snapshot:{"sessions":[]}`)
 	n.close()

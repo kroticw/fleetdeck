@@ -1037,9 +1037,13 @@ private final class NativeReviewSheet {
     /// submits the form holding the keys.
     func key(_ event: NSEvent) -> Bool {
         guard let responder = ours(event) else { return false }
+        if event.keyCode == 53 {
+            if let input = responder as? ChatTextView, input.hasMarkedText() { return false }
+            if model.dockRequests.chatDraft?.dismissMenu() == true { return true }
+        }
         if let terminal = model.terminal, (responder as? NSView)?.isDescendant(of: terminal) == true { return false }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if let form = model.focusedForm, responder is NSTextView {
+        if let form = model.focusedForm, responder is NSTextView, !(responder is ChatTextView) {
             if event.keyCode == 53 {
                 model.closeForm(form)
                 host.window?.makeFirstResponder(host)
@@ -1194,6 +1198,9 @@ public func testNativeReviewRun(_ pointer: UnsafeMutableRawPointer, _ command: U
     let text = autoreleasepool {
         MainActor.assumeIsolated {
             let made = reviewSheet(pointer)
+            if command == "chat-escape" {
+                return probeChatEscape(made.host, made.model.dockRequests, made.key)
+            }
             let rest = { (prefix: String) in String(command.dropFirst(prefix.count)) }
             if command.hasPrefix("review:"), let review = try? JSONDecoder().decode(Review.self, from: Data(rest("review:").utf8)) {
                 made.model.loaded(review)

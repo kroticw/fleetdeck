@@ -79,3 +79,11 @@ func TestTheSessionSheetLeavesNothingBehind(t *testing.T) {
 		t.Errorf("after the churn: %d sheets and %d terminals alive, want none", r.left, r.terminalsLeft)
 	}
 }
+
+func TestChatMenusConsumeEscapeBeforeAllThreeSheets(t *testing.T) {
+	for name, states := range map[string]map[string]string{"session": surfaceResult.sheet.states, "card": surfaceResult.card.states, "review": surfaceResult.review.states} {
+		if got := states["chat escape"]; got != "menus dismissed, draft retained" {
+			t.Errorf("%s did not route Escape to the chat first: %s", name, got)
+		}
+	}
+}

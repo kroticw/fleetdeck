@@ -3,6 +3,7 @@ import SwiftUI
 
 @MainActor @Observable
 final class RequestModel {
+    @ObservationIgnored weak var chatDraft: ChatDraft?
     private var short = ""
     var terminalMode = false
     var selections: [String: RequestChoices] = [:]

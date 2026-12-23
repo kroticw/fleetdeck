@@ -266,8 +266,6 @@ struct SessionSheetRoot: View {
                     }
                 }
                 .padding(Design.gap)
-                .background(RoundedRectangle(cornerRadius: Design.radius).fill(Design.surface))
-                .overlay(RoundedRectangle(cornerRadius: Design.radius).strokeBorder(Design.border, lineWidth: 1))
                 .clipShape(RoundedRectangle(cornerRadius: Design.radius))
             }
             .padding(.horizontal, Design.gapLg)
@@ -297,7 +295,7 @@ private struct SheetHead: View {
                     // The name is the list's own, and two sessions may share it:
                     // the short id under the pointer tells them apart.
                     Text(head.title).font(Design.ui(15, .semibold)).lineLimit(1).truncationMode(.tail).help(model.short)
-                    StateChip(state: head.state, words: t[head.state.wordKey])
+                    StateChip(state: head.state, words: t[head.state == .idle ? "chat_ready" : head.state.wordKey])
                 }
                 Text(head.meta).font(Design.mono(Design.fs2xs)).foregroundStyle(Design.textFaint)
                     .lineLimit(1).truncationMode(.middle)
@@ -441,20 +439,24 @@ private final class NativeSessionSheet {
             if model?.participation != nil { model?.close() }
         }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            MainActor.assumeIsolated {
-                guard let self, event.keyCode == 53, !event.isARepeat,
-                      event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
-                      let window = self.host.window, event.window === window, !self.host.isHiddenOrHasHiddenAncestor,
-                      self.model.participation != nil else { return false }
-                self.model.close()
-                return true
-            } ? nil : event
+            MainActor.assumeIsolated { self?.key(event) ?? false } ? nil : event
         }
         model.terminalStand = onStand
         guard onStand else { return }
         standTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.reportOnStand() }
         }
+    }
+
+    func key(_ event: NSEvent) -> Bool {
+        guard event.keyCode == 53, !event.isARepeat,
+              event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+              let window = host.window, event.window === window, !host.isHiddenOrHasHiddenAncestor else { return false }
+        if let input = window.firstResponder as? ChatTextView, input.hasMarkedText() { return false }
+        if model.pending.chatDraft?.dismissMenu() == true { return true }
+        guard model.participation != nil else { return false }
+        model.close()
+        return true
     }
 
     private func cardsWord() -> String {
@@ -580,6 +582,9 @@ public func testNativeSheetRun(_ pointer: UnsafeMutableRawPointer, _ command: Un
     let text = autoreleasepool {
         MainActor.assumeIsolated {
             let made = sheet(pointer)
+            if command == "chat-escape" {
+                return probeChatEscape(made.host, made.model.pending, made.key)
+            }
             if command.hasPrefix("snapshot:"), let snap = try? Snapshot.decode(Data(command.dropFirst("snapshot:".count).utf8)) {
                 made.model.apply(snap)
             }

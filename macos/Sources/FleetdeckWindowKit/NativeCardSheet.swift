@@ -1740,8 +1740,12 @@ private final class NativeCardSheet {
     /// else but the terminal, where it is the session's; Cmd+F opens the find
     /// bar over a document; Left and Right move between tabs when no control
     /// has the keys.
-    private func key(_ event: NSEvent) -> Bool {
+    func key(_ event: NSEvent) -> Bool {
         guard let responder = ours(event) else { return false }
+        if event.keyCode == 53 {
+            if let input = responder as? ChatTextView, input.hasMarkedText() { return false }
+            if model.dockRequests.chatDraft?.dismissMenu() == true { return true }
+        }
         let inTerminal = (model.terminal.map { (responder as? NSView)?.isDescendant(of: $0) ?? false }) ?? false
         let inField = (responder as? NSTextView)?.isFieldEditor == true
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -1933,6 +1937,9 @@ public func testNativeCardRun(_ pointer: UnsafeMutableRawPointer, _ command: Uns
     let text = autoreleasepool {
         MainActor.assumeIsolated {
             let made = cardSheet(pointer)
+            if command == "chat-escape" {
+                return probeChatEscape(made.host, made.model.dockRequests, made.key)
+            }
             if command.hasPrefix("snapshot:"), let snap = try? Snapshot.decode(Data(command.dropFirst("snapshot:".count).utf8)) {
                 made.model.apply(snap)
             } else if command.hasPrefix("docs:"), let docs = try? JSONDecoder().decode([Doc].self, from: Data(command.dropFirst("docs:".count).utf8)) {

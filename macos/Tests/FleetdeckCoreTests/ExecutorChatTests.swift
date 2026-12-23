@@ -58,3 +58,24 @@ import Testing
     #expect(h.entries.map(\.id) == (0..<61).map(String.init))
     #expect(h.next.isEmpty)
 }
+
+@Test func composerKeysAndLiveCommands() throws {
+    let commands = try JSONDecoder().decode([ChatCommand].self, from: Data(#"[{"name":"help","description":"Help"},{"name":"find","description":"Find","input":{"hint":"query"}}]"#.utf8))
+    #expect(ChatCommand.matches("/fi", commands).map(\.name) == ["find"])
+    #expect(ChatCommand.matches("/find test", commands).isEmpty)
+    #expect(!ChatCommand.supported("/find test", []))
+    #expect(ChatCommand.supported("/find test", commands))
+    #expect(ChatCommand.supported("plain", []))
+    #expect(ChatKey.enter(marked: true, shift: false, menu: true, blocked: false) == .compose)
+    #expect(ChatKey.enter(marked: false, shift: true, menu: false, blocked: false) == .newline)
+    #expect(ChatKey.enter(marked: false, shift: false, menu: true, blocked: false) == .select)
+    #expect(ChatKey.enter(marked: false, shift: false, menu: false, blocked: true) == .ignore)
+    #expect(ChatKey.enter(marked: false, shift: false, menu: false, blocked: false) == .send)
+}
+
+@Test func commandRefreshTracksNamesInsteadOfIndexes() throws {
+    let original = try JSONDecoder().decode([ChatCommand].self, from: Data(#"[{"name":"help"},{"name":"usage"},{"name":"find"}]"#.utf8))
+    #expect(ChatCommand.refreshedIndex(1, from: original, to: [original[1], original[0]]) == 0)
+    #expect(ChatCommand.refreshedIndex(1, from: original, to: [original[0], original[2]]) == nil)
+    #expect(ChatCommand.refreshedIndex(9, from: original, to: []) == nil)
+}
