@@ -93,13 +93,18 @@ func (d Deps) handleConversation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	if r.Method == http.MethodGet {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		entries, err := d.Conversation(r.Context(), id)
 		if err != nil {
 			requestFailure(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, entries)
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "GET, HEAD, POST")
+		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
 	var q struct {

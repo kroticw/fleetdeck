@@ -120,3 +120,27 @@ func TestAntigravityChatRequiresOwningWindow(t *testing.T) {
 		t.Fatal(sent, interrupted)
 	}
 }
+
+func TestConversationHeadCannotSendOrInterrupt(t *testing.T) {
+	d, _ := testDeps()
+	d.OperatorPID = 12
+	d.TeamPID = func(context.Context, string, string) int { return 12 }
+	d.Conversation = func(context.Context, string) ([]executor.Entry, error) { return nil, nil }
+	writes := 0
+	d.SendToSession = func(context.Context, string, string) error { writes++; return nil }
+	d.InterruptTurn = func(context.Context, string) error { writes++; return nil }
+	mux := New(d)
+	for _, body := range []string{`{"text":"test"}`, `{"interrupt":true}`} {
+		req := httptest.NewRequest(http.MethodHead, "/api/sessions/antigravity:01a1a6d4-90a4-70f3-9130-a59ec873d0ba/conversation", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, &net.TCPAddr{Port: 1234}))
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("HEAD status %d", rec.Code)
+		}
+	}
+	if writes != 0 {
+		t.Fatal("HEAD mutated conversation", writes)
+	}
+}
