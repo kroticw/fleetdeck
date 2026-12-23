@@ -8,12 +8,14 @@ import (
 )
 
 var (
-	ErrUnavailable     = errors.New("executor unavailable")
-	ErrUnsupported     = errors.New("operation not supported by executor")
-	ErrStarting        = errors.New("session is starting")
-	ErrConflict        = errors.New("executor operation conflicts with current state")
-	ErrDeliveryUnknown = errors.New("message delivery is unknown")
-	ErrNotResumable    = errors.New("session cannot be resumed")
+	ErrTerminalMismatch    = errors.New("agy reported a different conversation or model")
+	ErrTerminalUnconfirmed = errors.New("agy did not confirm the conversation ID; check login and status line support")
+	ErrUnavailable         = errors.New("executor unavailable")
+	ErrUnsupported         = errors.New("operation not supported by executor")
+	ErrStarting            = errors.New("session is starting")
+	ErrConflict            = errors.New("executor operation conflicts with current state")
+	ErrDeliveryUnknown     = errors.New("message delivery is unknown")
+	ErrNotResumable        = errors.New("session cannot be resumed")
 )
 
 // Verdict deliberately has an unknown zero value. Absence is not evidence of no.

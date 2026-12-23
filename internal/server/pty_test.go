@@ -16,6 +16,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/kroticw/fleetdeck/internal/daemon"
+	"github.com/kroticw/fleetdeck/internal/executor"
 )
 
 // fakeTerminal stands in for a held daemon attach. out is what the session
@@ -510,6 +511,8 @@ func TestPTYAttachFailuresCloseWithCodesTheBrowserCanTellApart(t *testing.T) {
 		err  error
 		want websocket.StatusCode
 	}{
+		{executor.ErrTerminalMismatch, 4409},
+		{executor.ErrTerminalUnconfirmed, 4504},
 		{&daemon.ErrNojob{}, statusNoSuchSession},
 		{&daemon.ErrAuth{}, statusKeyRefused},
 		{daemon.ErrDaemonUnavailable, statusDaemonUnavailable},

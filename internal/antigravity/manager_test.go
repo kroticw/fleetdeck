@@ -75,6 +75,9 @@ for line in sys.stdin:
 	}
 	pending := func() bool { r, _ := a.Requests(ctx, k); return len(r) == 1 }
 	wait(pending)
+	if _, err = a.OpenTerminal(ctx, k, 80, 24); err == nil {
+		t.Fatal("took writer from pending question")
+	}
 	if _, err = a.Send(ctx, k, executor.Message{Text: "next", OperationID: "second"}); !errors.Is(err, executor.ErrConflict) {
 		t.Fatal(err)
 	}

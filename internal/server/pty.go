@@ -44,6 +44,8 @@ const (
 	statusBadControl           websocket.StatusCode = 4400 // a text frame the bridge does not accept
 	statusKeyRefused           websocket.StatusCode = 4401 // the daemon refused the control key
 	statusTokenRefused         websocket.StatusCode = 4403 // the socket did not present the panel's terminal token
+	statusTerminalMismatch     websocket.StatusCode = 4409
+	statusTerminalUnconfirmed  websocket.StatusCode = 4504
 	statusNoSuchSession        websocket.StatusCode = 4404 // no session by that id
 	statusDaemonUnavailable    websocket.StatusCode = 4503 // no daemon to attach through, or to ask
 )
@@ -369,6 +371,10 @@ func closeForAttachError(conn *websocket.Conn, err error) {
 	var nojob *daemon.ErrNojob
 	var auth *daemon.ErrAuth
 	switch {
+	case errors.Is(err, executor.ErrTerminalMismatch):
+		closeWith(conn, statusTerminalMismatch, executor.ErrTerminalMismatch.Error())
+	case errors.Is(err, executor.ErrTerminalUnconfirmed):
+		closeWith(conn, statusTerminalUnconfirmed, executor.ErrTerminalUnconfirmed.Error())
 	case errors.As(err, &nojob):
 		closeWith(conn, statusNoSuchSession, "no such session")
 	case errors.As(err, &auth):

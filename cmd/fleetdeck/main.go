@@ -1316,6 +1316,17 @@ func deps(p *panel, dc *daemon.Client, collector *Collector, cfg config.Config, 
 			if err != nil {
 				return nil, err
 			}
+			if a.ID == executor.Antigravity {
+				if o.transfers != nil {
+					if !o.transfers.Gate.TryRLock() {
+						return nil, executor.ErrConflict
+					}
+					defer o.transfers.Gate.RUnlock()
+				}
+				if o.transferBlocks(string(key)) {
+					return nil, executor.ErrConflict
+				}
+			}
 			if a.OpenTerminal == nil {
 				return nil, executor.ErrUnsupported
 			}

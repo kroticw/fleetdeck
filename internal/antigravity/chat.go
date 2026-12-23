@@ -34,7 +34,9 @@ func (m *Manager) chatPage(ctx context.Context, k executor.Key, cursor string) (
 	defer d.mu.Unlock()
 	c := d.controls
 	c.Model = d.Session.ModelID
-	c.Working = d.turn != ""
+	c.Working = d.turn != "" || d.terminal != nil
+	c.Terminal = d.terminal != nil
+	c.CanOpenTerminal = d.canOpenTerminal()
 	c.Changing = d.change != nil
 	return executor.HistoryPage{Controls: &c, Entries: slices.Clone(d.history())}, nil
 }
@@ -102,7 +104,7 @@ func (m *Manager) selectModel(ctx context.Context, k executor.Key, id string) er
 		return executor.ErrUnavailable
 	}
 	d.mu.Lock()
-	if d.stopping || d.turn != "" || d.change != nil || len(d.pending) > 0 {
+	if d.terminal != nil || d.stopping || d.turn != "" || d.change != nil || len(d.pending) > 0 {
 		d.mu.Unlock()
 		return executor.ErrConflict
 	}

@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/kroticw/fleetdeck/internal/executor"
 	"github.com/kroticw/fleetdeck/internal/userenv"
 )
@@ -41,7 +43,7 @@ func (m *Manager) Installed() bool {
 }
 
 func (m *Manager) Adapter() executor.Adapter {
-	return executor.Adapter{ID: executor.Antigravity, Start: m.start, Resume: m.resume, List: m.list, History: m.history, HistoryPage: m.chatPage, Send: m.send, LastWords: m.words, Stop: m.stop, Interrupt: m.interrupt, Requests: m.requests, Respond: m.respond}
+	return executor.Adapter{ID: executor.Antigravity, OpenTerminal: m.openTerminal, Start: m.start, Resume: m.resume, List: m.list, History: m.history, HistoryPage: m.chatPage, Send: m.send, LastWords: m.words, Stop: m.stop, Interrupt: m.interrupt, Requests: m.requests, Respond: m.respond}
 }
 
 type record struct {
@@ -113,6 +115,8 @@ type dialog struct {
 	turn     string
 	pending  map[string]request
 	stopping bool
+	owner    *os.File
+	terminal *handoff
 }
 
 func (m *Manager) path(k executor.Key) string {
@@ -264,20 +268,44 @@ func (m *Manager) launch(ctx context.Context, r record) (executor.Session, error
 	if err := os.MkdirAll(m.dir, 0700); err != nil {
 		return s, err
 	}
-	life, cancel := context.WithCancel(m.ctx)
-	d := &dialog{record: r, path: m.path(s.Key), cancel: cancel, done: make(chan struct{}), pending: make(map[string]request)}
+
+	d := &dialog{record: r, path: m.path(s.Key), stopping: true, done: make(chan struct{}), pending: make(map[string]request)}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	m.mu.Lock()
 	if m.live[s.Key] != nil {
 		m.mu.Unlock()
-		cancel()
 		return s, executor.ErrConflict
 	}
 	m.live[s.Key] = d
 	m.mu.Unlock()
+
+	owner, err := os.OpenFile(d.path+".lock", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		m.release(d)
+		return s, err
+	}
+	d.owner = owner
+	if err = unix.Flock(int(owner.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		m.release(d)
+		return s, executor.ErrConflict
+	}
+	cmd, err := m.startACP(ctx, d, cli, model)
+	if err != nil {
+		m.release(d)
+		return s, err
+	}
+	d.stopping = false
+	go m.run(d, cmd)
+	return d.Session, nil
+}
+
+// The dialog stays registered and locked across transport changes.
+func (m *Manager) startACP(ctx context.Context, d *dialog, cli, model string) (*exec.Cmd, error) {
+	life, cancel := context.WithCancel(m.ctx)
+	d.cancel = cancel
 	cmd := exec.CommandContext(life, cli, "acp")
-	cmd.Dir = s.CWD
+	cmd.Dir = d.Session.CWD
 	cmd.Env = userenv.Environ()
 	var err error
 	ready := false
@@ -287,31 +315,30 @@ func (m *Manager) launch(ctx context.Context, r record) (executor.Session, error
 			if cmd.Process != nil {
 				_ = cmd.Wait()
 			}
-			m.release(d)
 		}
 	}()
 	d.input, err = cmd.StdinPipe()
 	if err != nil {
-		return s, err
+		return nil, err
 	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return s, err
+		return nil, err
 	}
 	d.output = bufio.NewScanner(out)
 	d.output.Buffer(nil, 16<<20)
 	if err = cmd.Start(); err != nil {
-		return s, err
+		return nil, err
 	}
 	wait, finish := context.WithTimeout(ctx, 40*time.Second)
 	defer finish()
 	stop := context.AfterFunc(wait, cancel)
 	err = d.initialize(model)
 	if !stop() {
-		return s, wait.Err()
+		return nil, wait.Err()
 	}
 	if err != nil {
-		return s, err
+		return nil, err
 	}
 	d.Session.PID = cmd.Process.Pid
 	d.Session.Lifecycle = "live"
@@ -319,24 +346,43 @@ func (m *Manager) launch(ctx context.Context, r record) (executor.Session, error
 	d.Session.NeedsHuman = executor.No
 	d.Session.Reason = ""
 	d.Session.ObservedAt = time.Now()
-	d.Session.Capabilities = executor.Capabilities{Send: true, Interrupt: true, Stop: true, Resume: true, History: true}
+	d.Session.Capabilities = executor.Capabilities{Terminal: true, Send: true, Interrupt: true, Stop: true, Resume: true, History: true}
 	if err = d.save(); err != nil {
-		return s, err
+		return nil, err
 	}
 	ready = true
-	go m.run(d, cmd)
-	return d.Session, nil
+	return cmd, nil
 }
 
 func (m *Manager) release(d *dialog) {
 	m.mu.Lock()
+	if d.owner != nil {
+		_ = d.owner.Close()
+	}
 	delete(m.live, d.Session.Key)
 	m.mu.Unlock()
 	close(d.done)
 }
 
 func (m *Manager) run(d *dialog, cmd *exec.Cmd) {
-	defer m.release(d)
+	for {
+		err := readACP(d, cmd)
+		d.mu.Lock()
+		if d.terminal != nil && !d.stopping && err == nil {
+			cmd, err = m.serveTerminal(d)
+			if err == nil {
+				d.mu.Unlock()
+				continue
+			}
+		}
+		d.finish(err)
+		d.mu.Unlock()
+		m.release(d)
+		return
+	}
+}
+
+func readACP(d *dialog, cmd *exec.Cmd) error {
 	var err error
 	for d.output.Scan() {
 		d.mu.Lock()
@@ -349,8 +395,10 @@ func (m *Manager) run(d *dialog, cmd *exec.Cmd) {
 	d.cancel()
 	_ = d.input.Close()
 	_ = cmd.Wait()
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	return err
+}
+
+func (d *dialog) finish(err error) {
 	if !d.stopping && len(d.Pending) == 0 {
 		if err == nil {
 			err = errors.New("agy disconnected. Check history before resuming")
@@ -375,6 +423,10 @@ func (m *Manager) stop(ctx context.Context, k executor.Key) error {
 		return executor.ErrNotResumable
 	}
 	d.mu.Lock()
+	if d.cancel == nil {
+		d.mu.Unlock()
+		return executor.ErrUnavailable
+	}
 	d.stopping = true
 	if d.turn != "" {
 		d.appendEntry("error", "Turn stopped by operator")
@@ -420,7 +472,7 @@ func (m *Manager) submit(k executor.Key, msg executor.Message, images []executor
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.stopping || d.change != nil || len(d.pending) != 0 || d.turn != "" || msg.OperationID == "" || slices.Contains(d.Operations, msg.OperationID) || (msg.First && len(d.Operations) > 0) {
+	if d.terminal != nil || d.stopping || d.change != nil || len(d.pending) != 0 || d.turn != "" || msg.OperationID == "" || slices.Contains(d.Operations, msg.OperationID) || (msg.First && len(d.Operations) > 0) {
 		return r, executor.ErrConflict
 	}
 	if chat && !d.supports(msg.Text, images) {
