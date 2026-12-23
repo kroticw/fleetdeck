@@ -85,6 +85,7 @@ public struct Snapshot: Decodable, Sendable, Equatable {
     public var theme: String?
     public var glass: String?
     /// The terminals' type size (ui.terminal_font_size), 0 for the default.
+    public var executorView: String
     public var terminalFontSize: Int
     /// The accent preset (empty is indigo) and the terminals' ground ("dark",
     /// or empty to follow the theme).
@@ -101,7 +102,7 @@ public struct Snapshot: Decodable, Sendable, Equatable {
         case orphanCards, stoppedCards, boardError, boardCommits, canStartWork, teams, teamEnabled, junieModel, junieHelperModel, junieEnabled, antigravityEnabled, codexEnabled, defaultExecutor
         case docsRevision, limits, limitsSource, limitsLabels, codexLimits, providers, usageError, usageErrorKind, build, at
         case daemonError, jobsError, language, theme, glass
-        case terminalFontSize, accent, terminalBackground
+        case executorView, terminalFontSize, accent, terminalBackground
         case orchestratorBriefPath, orchestratorBriefMissing, orchestratorBriefForeign
     }
 
@@ -143,6 +144,7 @@ public struct Snapshot: Decodable, Sendable, Equatable {
         language = try c.decodeIfPresent(String.self, forKey: .language)
         theme = try c.decodeIfPresent(String.self, forKey: .theme)
         glass = try c.decodeIfPresent(String.self, forKey: .glass)
+        executorView = try c.decodeIfPresent(String.self, forKey: .executorView) ?? "terminal"
         terminalFontSize = try c.decodeIfPresent(Int.self, forKey: .terminalFontSize) ?? 0
         accent = try c.decodeIfPresent(String.self, forKey: .accent)
         terminalBackground = try c.decodeIfPresent(String.self, forKey: .terminalBackground)

@@ -43,6 +43,7 @@ type setting struct {
 // docs, orchestrator) and session labels have their own places and are not
 // here.
 var settings = map[string]setting{
+	"ui.executor_view":                {kindString, false},
 	"executors.antigravity.enabled":   {kindBool, false},
 	"executors.antigravity.model":     {kindString, false},
 	"helpers.antigravity.model":       {kindString, false},
@@ -99,6 +100,7 @@ var settings = map[string]setting{
 // settingValues is c as the settings page reads it, one value per key.
 func settingValues(c config.Config) map[string]any {
 	return map[string]any{
+		"ui.executor_view":                c.UI.SessionView(),
 		"executors.antigravity.enabled":   c.Antigravity.Enabled,
 		"executors.antigravity.model":     c.Antigravity.Model,
 		"helpers.antigravity.model":       c.Helpers.Antigravity.Model,

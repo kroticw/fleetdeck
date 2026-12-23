@@ -56,9 +56,13 @@ A new board has no cards, and that is not an error: what makes a directory a boa
 
 ## Chat with an executor
 
+Live Claude Code, Codex, Junie and Antigravity workers open in **Terminal** by default. Choose **Settings → Appearance → Executor session view → Native chat** to start in chat instead. The choice applies the next time you open a session from the list, the card dock or review. **Chat / Terminal** changes only the current view. The orchestrator panel and external read-only sessions stay as before.
+
+Antigravity delivers the first task in chat. The terminal opens automatically after the turn ends and any questions or permissions are resolved. Closing the sheet detaches the terminal. To write in chat again, finish the turn and enter `/exit` in the terminal. Fleetdeck reloads the same conversation. If startup fails, read the reason in chat and check the history before sending.
+
 Open a live worker from Sessions, a card or its review. Chat shows the conversation. Expand the task brief to read the original assignment. Select a reply to copy part of it, or use the copy button for the whole reply. Scroll up to pause following new text. The down arrow returns to the latest message. For a long Codex session, choose **Load earlier messages** at the top of the chat to read older turns.
 
-For a question, select an option or enter a supported free-form answer, then press **Reply**. Permissions have separate decisions. Use **Terminal** for actions requiring the original interface, including Claude Code approvals and Junie project trust. Switching views keeps your draft and the active question. Antigravity has no terminal. A failed or interrupted request is never retried automatically. Check the history before sending another message.
+For a question, select an option or enter a supported free-form answer, then press **Reply**. Permissions have separate decisions. Use **Terminal** for actions requiring the original interface, including Claude Code approvals and Junie project trust. Switching views keeps your draft and the active question. A failed or interrupted request is never retried automatically. Check the history before sending another message.
 
 Press Enter to send, or Shift+Enter for a new line. In Antigravity, type `/` to filter the commands the current session advertises. Use the arrow keys and Enter to choose one, add arguments if needed, then press Enter to run it. Escape dismisses the menu. Selecting a model affects only this conversation. The label changes after Antigravity confirms the selection.
 

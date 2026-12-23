@@ -327,6 +327,7 @@ type Snapshot struct {
 	// theme, empty to follow the system, and the terminals' type size, 0
 	// for the page's default.
 	Theme            string `json:"theme,omitempty"`
+	ExecutorView     string `json:"executorView,omitempty"`
 	TerminalFontSize int    `json:"terminalFontSize,omitempty"`
 	// Accent, Glass and TerminalBackground are the rest of the look: the
 	// accent preset (empty is indigo), the glass level (empty is the

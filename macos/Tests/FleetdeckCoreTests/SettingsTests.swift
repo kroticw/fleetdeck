@@ -56,11 +56,18 @@ private func page(_ values: [String: Any] = [:]) throws -> SettingsPage {
         #expect(p.list("helpers.allowed").isEmpty)
     }
 
+    @Test func executorViewCanBeSavedWithoutRestart() throws {
+        #expect(settingKinds["ui.executor_view"] == .string)
+        let p = try page(["ui.executor_view": "chat"])
+        #expect(p.string("ui.executor_view") == "chat")
+        #expect(!p.needsRestart("ui.executor_view"))
+    }
+
     @Test func everyKeyTheServerWritesIsKnownWithItsKind() {
         #expect(settingKinds["executors.antigravity.enabled"] == .bool)
         #expect(settingKinds["executors.antigravity.model"] == .string)
         #expect(settingKinds["helpers.antigravity.model"] == .string)
-        #expect(settingKinds.count == 51 && settingKinds["helpers.junie.trust"] == .string && settingKinds["helpers.allowed"] == .list && settingKinds["executors.junie.enabled"] == .bool && settingKinds["executors.codex.board_write"] == .bool)
+        #expect(settingKinds.count == 52 && settingKinds["helpers.junie.trust"] == .string && settingKinds["helpers.allowed"] == .list && settingKinds["executors.junie.enabled"] == .bool && settingKinds["executors.codex.board_write"] == .bool)
         #expect(settingKinds["server.port"] == .int && settingKinds["agent.command"] == .list && settingKinds["usage.enabled"] == .bool)
     }
 

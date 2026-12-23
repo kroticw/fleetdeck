@@ -73,7 +73,7 @@ public let settingKinds: [String: SettingKind] = [
     "server.port": .int, "daemon.poll_interval": .string, "agent.command": .list, "agent.config_dir": .string,
     "statusline.wrap": .string, "statusline.rate_limits_path": .string,
     "ui.theme": .string, "ui.terminal_font_size": .int, "ui.accent": .string, "ui.glass": .string,
-    "ui.terminal_background": .string, "ui.language": .string,
+    "ui.terminal_background": .string, "ui.language": .string, "ui.executor_view": .string,
 ]
 
 /// A value as a write sends it.
@@ -380,6 +380,10 @@ public struct SettingsPage: Decodable, Equatable, Sendable {
     }
 
     // --- the look -------------------------------------------------------------------------
+
+    public func executorViews(_ t: Strings) -> [SettingOption] {
+        [SettingOption("terminal", t["team_terminal"]), SettingOption("chat", t["set_native_chat"])]
+    }
 
     public func themes(_ t: Strings) -> [SettingOption] {
         [SettingOption("", t["set_theme_auto"]), SettingOption("light", t["set_theme_light"]), SettingOption("dark", t["set_theme_dark"])]

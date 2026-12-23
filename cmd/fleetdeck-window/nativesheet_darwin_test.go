@@ -17,9 +17,16 @@ type sheetState struct {
 	State         string `json:"state"`
 	Meta          string `json:"meta"`
 	Cards         string `json:"cards"`
+	TerminalMode  bool   `json:"terminalMode"`
 	Terminal      bool   `json:"terminal"`
 	InWindow      bool   `json:"inWindow"`
 	Focused       bool   `json:"focused"`
+}
+
+func TestSessionViewIsChosenOncePerOpening(t *testing.T) {
+	if !sheetStep(t, "listed").TerminalMode || !sheetStep(t, "changed preference").TerminalMode || sheetStep(t, "reopened").TerminalMode {
+		t.Fatal("preference must apply on the next opening only")
+	}
 }
 
 func TestNativeHelperSheetLinksTheOriginAndWarnsAboutMissingDelivery(t *testing.T) {

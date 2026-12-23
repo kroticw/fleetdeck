@@ -181,3 +181,23 @@ func TestAntigravityOptInAndModelSettings(t *testing.T) {
 		t.Fatalf("settings lost: %v %v", c.Antigravity, err)
 	}
 }
+
+func TestExecutorViewPreference(t *testing.T) {
+	s, path := settingsFixture(t)
+	const key = "ui.executor_view"
+	if got := settingValues(s.collector.Config())[key]; got != "terminal" {
+		t.Fatalf("profile without preference opens %v", got)
+	}
+	for _, want := range []string{"chat", "terminal"} {
+		if _, err := s.write(t.Context(), map[string]any{key: want}); err != nil {
+			t.Fatal(err)
+		}
+		reloaded, err := config.Load(path)
+		if err != nil || settingValues(reloaded)[key] != want || settingValues(s.collector.Config())[key] != want {
+			t.Fatalf("preference %s lost: %v", want, err)
+		}
+	}
+	if _, err := s.write(t.Context(), map[string]any{key: "invalid"}); !errors.Is(err, server.ErrBadSettings) {
+		t.Fatal(err)
+	}
+}

@@ -6,6 +6,24 @@ final class RequestModel {
     @ObservationIgnored weak var chatDraft: ChatDraft?
     private var short = ""
     var terminalMode = false
+    var terminalError = ""
+    private var configured = false
+
+    func configure(_ snapshot: Snapshot?) {
+        guard !configured, let snapshot else { return }
+        configured = true
+        terminalMode = snapshot.executorView != "chat"
+    }
+
+    func observe(_ terminal: LiveTerminal) {
+        guard isAntigravity else { return }
+        terminal.onEnd = { [weak self, id = short] reason, wasAttached in
+            guard let self, self.short == id else { return }
+            self.terminalError = wasAttached ? self.strings["chat_terminal_ended"] : reason
+            self.terminalMode = false
+        }
+    }
+
     var selections: [String: RequestChoices] = [:]
     var isAntigravity: Bool { short.hasPrefix("antigravity:") }
     private var endpoints: PanelEndpoints?
@@ -31,6 +49,8 @@ final class RequestModel {
         requestsAt = nil
         short = ""
         selections = [:]
+        configured = false
+        terminalError = ""
         terminalMode = false
         requests = []
         readError = ""

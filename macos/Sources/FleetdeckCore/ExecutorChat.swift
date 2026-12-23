@@ -167,5 +167,6 @@ public struct ChatControls: Decodable, Sendable, Equatable {
     public let models: [Model]?
     public let commands: [ChatCommand]?
     public let images, working, changing: Bool
+    public let terminal, canOpenTerminal: Bool?
     public let started: Int64?
 }

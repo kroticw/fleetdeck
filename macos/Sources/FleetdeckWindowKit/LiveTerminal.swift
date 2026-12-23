@@ -57,6 +57,7 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
     /// Opens a card by its path, when a wiki link is clicked.
     public var openCard: ((String) -> Void)?
     /// The bridge has attached.
+    var onEnd: ((String, Bool) -> Void)?
     public var onReady: (() -> Void)?
     /// Any of the state below changed.
     public var onStateChange: (() -> Void)?
@@ -183,6 +184,7 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
     /// attached at the size the pane gives.
     public func open() {
         terminal.frame = bounds
+        streamError = ""
         openStream()
     }
 
@@ -238,7 +240,7 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
         case .token(let value): token = value
         case .refused(let why):
             let said = "\(strings["terminal_token_unavailable"]): \(why)"
-            if reconnect { tryAgain(said) } else { setStreamError(said) }
+            if reconnect { tryAgain(said) } else { setStreamError(said); onEnd?(said, false) }
             return
         }
         // The pane's own size, because attaching sets the session's for everyone.
@@ -321,6 +323,7 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
     /// The terminal stays as it was: the last thing the session said is often
     /// what the operator needs while reading why it stopped.
     private func closed(code: Int, reason: String) {
+        let wasAttached = attached
         socket = nil
         follower.closed()
         attached = false
@@ -330,6 +333,7 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
             tryAgain(strings[TerminalReconnect.retriedKey(code)])
         } else {
             setStreamError(TerminalProtocol.closeMessage(code: code, reason: reason, strings: strings))
+            onEnd?(streamError, wasAttached)
         }
     }
 

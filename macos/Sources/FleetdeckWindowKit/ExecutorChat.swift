@@ -3,7 +3,7 @@ import FleetdeckCore
 import SwiftUI
 
 /// The owning sheet keeps the terminal and pending requests. Switching modes
-/// changes only the visible surface, never the executor or delivery state.
+/// never replays a prompt. Antigravity hands off only between turns.
 struct ExecutorChat: View {
     let short: String
     let endpoints: PanelEndpoints
@@ -28,7 +28,11 @@ struct ExecutorChat: View {
     @State private var scrolling = false
     @Environment(\.accent) private var accent
 
-    private var showingTerminal: Bool { pending.terminalMode && terminal != nil }
+    private var showingTerminal: Bool {
+        guard pending.terminalMode, terminal != nil else { return false }
+        return !agy || controls?.terminal == true ||
+            (controls?.canOpenTerminal == true && !posting && !busy && !waiting && !changing)
+    }
     private var waiting: Bool { !pending.requests.isEmpty || pending.answering }
     private var session: Session? { snapshot?.sessions.first { $0.short == short } }
     private var state: SessionHead.State { SessionHead.of(snapshot, short: short).state }
@@ -110,9 +114,22 @@ struct ExecutorChat: View {
                     Text(strings["team_terminal"]).tag(true)
                 }
                 .pickerStyle(.segmented).labelsHidden().fixedSize()
-                if pending.terminalMode {
-                    TerminalHost(terminal: terminal, placed: placed)
+                if agy && (showingTerminal || controls?.terminal == true) {
+                    Text(strings["chat_exit_terminal"]).font(.callout).foregroundStyle(Design.textMuted)
+                } else if agy && pending.terminalMode {
+                    Text(strings["chat_wait_terminal"]).font(.callout).foregroundStyle(Design.textMuted)
+                }
+                if showingTerminal {
+                    TerminalHost(terminal: terminal) { view in
+                        if agy && pending.terminalMode && !view.streamError.isEmpty { view.open() }
+                        else { placed(view) }
+                    }
                         .id(ObjectIdentifier(terminal))
+                        .onDisappear {
+                            if let responder = terminal.window?.firstResponder as? NSView, responder.isDescendant(of: terminal) {
+                                terminal.window?.makeFirstResponder(nil)
+                            }
+                        }
                         .task {
                             await Task.yield()
                             guard showingTerminal, !Task.isCancelled else { return }
@@ -121,6 +138,9 @@ struct ExecutorChat: View {
                 }
             }
             if !showingTerminal {
+                if !pending.terminalError.isEmpty {
+                    Text(pending.terminalError).font(.callout).foregroundStyle(Design.danger).textSelection(.enabled)
+                }
                 timeline
                 composer.frame(maxWidth: 760).padding(.horizontal, Design.gap)
             }
@@ -134,7 +154,12 @@ struct ExecutorChat: View {
             }
         }
         .onChange(of: showingTerminal) { _, shown in
-            if !shown && !waiting { draft.focus += 1 }
+            if shown {
+                pending.terminalError = ""
+                draft.showModels = false
+            } else if !waiting {
+                draft.focus += 1
+            }
         }
         .task(id: showingTerminal ? -1 : revision) {
             guard !showingTerminal else { return }
@@ -312,6 +337,10 @@ struct ExecutorChat: View {
                           send: { send(interrupt: false) },
                           paste: controls?.images == true ? { draft.add($0, clipboard: true, strings: strings) } : nil)
                     .onAppear { pending.chatDraft = draft }
+                    .task {
+                        await Task.yield()
+                        if !Task.isCancelled && !showingTerminal { draft.focus += 1 }
+                    }
                     .onDisappear { if pending.chatDraft === draft { pending.chatDraft = nil } }
                     .frame(height: draft.height)
                     .overlay(alignment: .topLeading) {
@@ -344,7 +373,7 @@ struct ExecutorChat: View {
                 Spacer(minLength: 0)
                 if agy || short.hasPrefix("codex:") {
                     icon("stop.fill", strings["agy_interrupt"]) { send(interrupt: true) }
-                        .disabled(posting || stopping || session == nil || (agy ? !busy : state == .idle))
+                        .disabled(controls?.terminal == true || posting || stopping || session == nil || (agy ? !busy : state == .idle))
                 }
                 icon("arrow.up", strings["request_send"], primary: true) { send(interrupt: false) }
                     .disabled(!canSend)

@@ -57,6 +57,7 @@ fleetdeck is configured with a single YAML file. This page lists every key it re
 | `executors.codex.board_write` | boolean | `false` | additional board access only with `workspace-write` |
 | `executors.codex.approval_policy` | string | unset (Codex default) | `on-request` or `never`, as supported by the ordinary TUI |
 | `executors.codex.effort` | string | unset (Codex default) | one line, using a level supported by the model. Fleetdeck applies it through App Server on thread creation and resume |
+| `ui.executor_view` | string | `terminal` | Initial view for live workers. Choose `terminal` or `chat`. |
 | `ui.theme` | string | unset (follows the system) | `light` or `dark`: `ui.theme "%s" is not one of light, dark (or empty, to follow the system)` |
 | `ui.terminal_font_size` | integer | unset (12) | `ui.terminal_font_size must be between 9 and 24, got %d` |
 | `ui.accent` | string | unset (indigo) | `indigo`, `blue`, `teal`, `violet`, `rose` or `graphite`: `ui.accent "%s" is not one of indigo, blue, teal, violet, rose, graphite` |

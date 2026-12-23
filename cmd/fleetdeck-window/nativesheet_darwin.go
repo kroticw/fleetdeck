@@ -79,6 +79,9 @@ func probeNativeSheetForTest(f *frame) sheetProbe {
 	out.states["chat paste"] = run(n, "chat-paste")
 	out.states["helper"] = run(n, `snapshot:{"sessions":[{"short":"ab12cd34","state":"idle"}],"cards":[{"id":"task","path":"/cards/task.md","session":"owner","stage":"active"}],"teams":{"task":{"jobs":[{"id":"job","provider":"junie","owner":"owner","session":"ab12cd34","task":"text","state":"running","pendingDelivery":true,"base":"","worktree":"/tree","result":""}]}}}`)
 	out.states["unlisted"] = run(n, `snapshot:{"sessions":[]}`)
+	out.states["changed preference"] = run(n, `snapshot:{"executorView":"chat","sessions":[]}`)
+	n.load(page)
+	out.states["reopened"] = run(n, `snapshot:{"executorView":"chat","sessions":[]}`)
 	n.close()
 	for round := 0; round < 20; round++ {
 		p := newNativeSheet(f.sheet(), round, "codex:ab12", "", round%2 == 0)

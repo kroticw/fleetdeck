@@ -632,6 +632,10 @@ private struct LookCards: View {
             Row(title: t["set_language"], hint: t["set_language_hint"], heading: true) {
                 Segmented(options: page.languages(t), chosen: page.string("ui.language"), label: t["set_language"]) { model.choose("ui.language", $0) }
             }
+            Row(title: t["set_executor_view"], hint: t["set_executor_hint"], heading: true, stack: true) {
+                Segmented(options: page.executorViews(t), chosen: page.string("ui.executor_view") == "chat" ? "chat" : "terminal",
+                          label: t["set_executor_view"]) { model.choose("ui.executor_view", $0) }
+            }
             Row(title: t["set_accent"], hint: t["set_accent_hint"], heading: true, stack: true) {
                 Swatches(model: model, chosen: page.accent)
             }

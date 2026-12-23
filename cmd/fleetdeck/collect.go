@@ -654,6 +654,7 @@ func (c *Collector) Collect(ctx context.Context) state.Snapshot {
 	snap.Theme, snap.TerminalFontSize = cfg.UI.Theme, cfg.UI.TerminalFontSize
 	snap.Accent, snap.Glass, snap.TerminalBackground = cfg.UI.Accent, cfg.UI.Glass, cfg.UI.TerminalBackground
 	snap.Language = cfg.UI.Language
+	snap.ExecutorView = cfg.UI.SessionView()
 	snap.LimitsLabels = cfg.UsageLabels
 	if c.domains != nil {
 		snap.Domains = c.domains.List()

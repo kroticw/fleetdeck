@@ -340,7 +340,7 @@ final class ReviewSheetModel {
         guard let endpoints else { return }
         attachedShort = author
         dockRequests.bind(author, endpoints, strings)
-        if author.hasPrefix("antigravity:") { return }
+        dockRequests.configure(snapshot)
         let made = LiveTerminal(endpoints: endpoints, short: author, reconnect: false, fontKey: dockFontKey,
                                 strings: strings, palette: TerminalPalette(themeChoice: themeChoice, snapshot: snapshot))
         made.openCard = { [weak self] path in self?.call("fleetdeckOpen", ["kind": "card", "path": path]) }
@@ -349,6 +349,7 @@ final class ReviewSheetModel {
             made.cards = snapshot.cards
             made.configuredFontSize = snapshot.terminalFontSize
         }
+        dockRequests.observe(made)
         terminal = made
     }
 

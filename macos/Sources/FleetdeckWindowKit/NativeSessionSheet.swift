@@ -9,7 +9,7 @@ import SwiftUI
 // around it (Frame.swift). Its calls to the window go out the way a page's do,
 // through fleetdeckSurfaceMessage, and are fired and forgotten.
 //
-// The chat opens first. Only placing the terminal starts its stream.
+// Only placing the terminal starts its stream.
 
 nonisolated(unsafe) private var liveSheets: Int32 = 0
 
@@ -24,7 +24,6 @@ final class SessionSheetModel {
     private(set) var snapshot: Snapshot?
     private(set) var history = CardsHistory()
     let pending = RequestModel()
-    var terminalStand = false
     private(set) var terminal: LiveTerminal?
     /// The terminal's bridge has attached.
     private(set) var attached = false
@@ -89,19 +88,19 @@ final class SessionSheetModel {
         }, lost: {})
         // No reconnect: a stream that ended says why and stays ended, as the
         // page's sheet did; opening the session again opens a new one.
-        if short.hasPrefix("antigravity:") { return }
         let made = LiveTerminal(endpoints: endpoints, short: short, reconnect: false, fontKey: screenFontKey,
                                 strings: strings, palette: TerminalPalette(themeChoice: themeChoice, snapshot: snapshot))
         made.openCard = { [weak self] path in self?.openCard(path) }
         made.onFontStep = { [weak self] value in self?.fontWriter?.write(value) }
         made.onReady = { [weak self] in self?.attached = true }
         terminal = made
-        pending.terminalMode = terminalStand
+        pending.observe(made)
         terminalOpened = false
     }
 
     func stop() {
         pending.reset()
+        attached = false
         feed.stop()
         fontWriter?.cancel()
         deliveryTask?.cancel()
@@ -121,6 +120,8 @@ final class SessionSheetModel {
     func apply(_ snap: Snapshot) {
         if snap != snapshot { snapshot = snap }
         if let request = history.snapshot(snap, short: short) { readCards(request) }
+        pending.strings = strings
+        pending.configure(snap)
         pending.pollRequests(snap)
         guard let terminal else { return }
         terminal.strings = strings
@@ -147,7 +148,7 @@ final class SessionSheetModel {
     }
 
     private func takeKeys() {
-        guard let terminal, let window = terminal.window else { return }
+        guard pending.terminalMode, let terminal, let window = terminal.window else { return }
         window.makeFirstResponder(terminal.terminal)
     }
 
@@ -441,7 +442,6 @@ private final class NativeSessionSheet {
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             MainActor.assumeIsolated { self?.key(event) ?? false } ? nil : event
         }
-        model.terminalStand = onStand
         guard onStand else { return }
         standTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.reportOnStand() }
@@ -514,7 +514,7 @@ private final class NativeSessionSheet {
             "title": head.title, "mark": head.mark, "state": head.state.rawValue, "meta": head.meta,
             "origin": model.participation?.card.path ?? "", "needsDelivery": model.participation?.job.needsDelivery == true,
             "cards": cardsWord(), "terminal": model.terminal != nil, "inWindow": model.terminal?.window != nil,
-            "focused": focused, "requests": model.pending.requests.count,
+            "terminalMode": model.pending.terminalMode, "focused": focused, "requests": model.pending.requests.count,
         ]
         let data = (try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys])) ?? Data()
         return String(decoding: data, as: UTF8.self)

@@ -525,8 +525,7 @@ final class CardSheetModel {
         guard let endpoints else { return }
         attachedShort = author.short
         dockRequests.bind(author.short, endpoints, strings)
-        if author.short.hasPrefix("antigravity:") { return }
-        dockRequests.terminalMode = stand != nil
+        dockRequests.configure(snapshot)
         // No reconnect, as the page's xterm: folding and opening attaches anew.
         let made = LiveTerminal(endpoints: endpoints, short: author.short, reconnect: false, fontKey: dockFontKey,
                                 strings: strings, palette: TerminalPalette(themeChoice: themeChoice, snapshot: snapshot))
@@ -540,6 +539,7 @@ final class CardSheetModel {
             made.cards = snapshot.cards
             made.configuredFontSize = snapshot.terminalFontSize
         }
+        dockRequests.observe(made)
         terminal = made
     }
 
