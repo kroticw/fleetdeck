@@ -9,11 +9,7 @@ import SwiftUI
 // around it (Frame.swift). Its calls to the window go out the way a page's do,
 // through fleetdeckSurfaceMessage, and are fired and forgotten.
 //
-// Top to bottom: the head, the one row of cards the session worked on, and
-// its live terminal (LiveTerminal.swift). Both rows are there, at their
-// height, before the terminal is fitted. A pending Codex request only adds a
-// header button. Only the operator opening its panel changes the space above
-// the terminal (live-terminal.md §6).
+// The chat opens first. Only placing the terminal starts its stream.
 
 nonisolated(unsafe) private var liveSheets: Int32 = 0
 
@@ -28,6 +24,7 @@ final class SessionSheetModel {
     private(set) var snapshot: Snapshot?
     private(set) var history = CardsHistory()
     let pending = RequestModel()
+    var terminalStand = false
     private(set) var terminal: LiveTerminal?
     /// The terminal's bridge has attached.
     private(set) var attached = false
@@ -99,6 +96,7 @@ final class SessionSheetModel {
         made.onFontStep = { [weak self] value in self?.fontWriter?.write(value) }
         made.onReady = { [weak self] in self?.attached = true }
         terminal = made
+        pending.terminalMode = terminalStand
         terminalOpened = false
     }
 
@@ -261,12 +259,10 @@ struct SessionSheetRoot: View {
                     }.padding(10).background(Design.attnSoft, in: RoundedRectangle(cornerRadius: Design.radius))
                 }
                 VStack(spacing: 0) {
-                    RequestPanel(model: model.pending)
-                    if model.short.hasPrefix("antigravity:"), let api = model.endpoints {
-                        AntigravityChat(short: model.short, endpoints: api, strings: model.strings).id(model.short)
-                    } else if let terminal = model.terminal {
-                        TerminalHost(terminal: terminal) { model.placed($0) }
-                            .id(ObjectIdentifier(terminal))
+                    if let api = model.endpoints {
+                        ExecutorChat(short: model.short, endpoints: api, strings: model.strings, snapshot: model.snapshot,
+                                     pending: model.pending, terminal: model.terminal, placed: model.placed)
+                            .id(model.short)
                     }
                 }
                 .padding(Design.gap)
@@ -318,7 +314,6 @@ private struct SheetHead: View {
                 Button { model.openCard(path) } label: { Label(t["helper_back"], systemImage: "arrow.left") }
                     .buttonStyle(ChipButtonStyle())
             }
-            RequestButton(model: model.pending)
             Button { model.close() } label: { Text("✕") }
                 .buttonStyle(RoundIconButtonStyle(size: Design.button, foreground: Design.textMuted))
                 .help(t["close_session"])
@@ -455,6 +450,7 @@ private final class NativeSessionSheet {
                 return true
             } ? nil : event
         }
+        model.terminalStand = onStand
         guard onStand else { return }
         standTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.reportOnStand() }

@@ -172,14 +172,16 @@ public struct CodexRequest: Decodable, Equatable, Sendable {
         public var question: String?
         public var options: [String]
         public var isOther: Bool
+        public var isSecret: Bool
 
-        enum CodingKeys: String, CodingKey { case id, header, question, options, isOther }
+        enum CodingKeys: String, CodingKey { case id, header, question, options, isOther, isSecret }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
             header = try c.decodeIfPresent(String.self, forKey: .header)
             question = try c.decodeIfPresent(String.self, forKey: .question)
+            isSecret = try c.decodeIfPresent(Bool.self, forKey: .isSecret) ?? false
             isOther = try c.decodeIfPresent(Bool.self, forKey: .isOther) ?? false
             options = try c.decodeIfPresent([String].self, forKey: .options) ?? []
         }
@@ -227,7 +229,7 @@ public struct CodexRequest: Decodable, Equatable, Sendable {
                 .compactMap { key, value in value.flatMap { $0.isEmpty ? nil : "\(t[key]): \($0)" } }
             return .approval(title: t[kind == "command" ? "request_command" : "request_file_change"],
                              command: command.flatMap { $0.isEmpty ? nil : $0 }, details: details)
-        case "userInput" where !questions.isEmpty:
+        case "userInput" where !questions.isEmpty && !questions.contains(where: \.isSecret):
             return .choose(questions)
         default:
             return .inTerminal(["\(t["request_in_terminal"]): \(method ?? "")"])
@@ -292,7 +294,7 @@ public enum RequestPoll {
         // A transfer sheet retains its opening snapshot. A later question
         // must still be discovered while the source is finishing its turn.
         let waitingForSource = transfer?.state == "waiting" && transfer?.source == session
-        let waits = waitingForSource || (snapshot == nil && session.hasPrefix("antigravity:"))
+        let waits = waitingForSource || (snapshot == nil && (session.hasPrefix("antigravity:") || session.hasPrefix("codex:")))
             || !(snapshot?.sessions.first { $0.short == session }?.needs ?? "").isEmpty
         return due(waits: waits, shown: shown, now: now, last: last)
     }

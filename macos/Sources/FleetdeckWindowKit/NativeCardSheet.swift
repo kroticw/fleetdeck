@@ -526,6 +526,7 @@ final class CardSheetModel {
         attachedShort = author.short
         dockRequests.bind(author.short, endpoints, strings)
         if author.short.hasPrefix("antigravity:") { return }
+        dockRequests.terminalMode = stand != nil
         // No reconnect, as the page's xterm: folding and opening attaches anew.
         let made = LiveTerminal(endpoints: endpoints, short: author.short, reconnect: false, fontKey: dockFontKey,
                                 strings: strings, palette: TerminalPalette(themeChoice: themeChoice, snapshot: snapshot))
@@ -1504,7 +1505,6 @@ private struct Dock: View {
                 VStack(spacing: 0) {
                     DockHandle(model: model, place: place)
                     if model.dockOpen {
-                        RequestPanel(model: model.dockRequests)
                         DockBody(model: model)
                     }
                 }
@@ -1609,7 +1609,6 @@ private struct DockHandle: View {
                     .disabled(!room)
                     .accessibilityLabel(t["dock_right"]).help(room ? t["dock_right"] : t["dock_right_no_room"])
             }
-            RequestButton(model: model.dockRequests)
             Button(model.dockOpen ? t["dock_close"] : t["dock_open"]) { model.setOpen(!model.dockOpen) }
                 .buttonStyle(CapsuleButtonStyle())
                 .measured(model, "control")
@@ -1626,11 +1625,10 @@ private struct DockBody: View {
         let state = model.authorState ?? .unknown
         Group {
             if CardDock.hasTerminal(state) {
-                if let short = model.author?.short, short.hasPrefix("antigravity:"), let api = model.endpoints {
-                    AntigravityChat(short: short, endpoints: api, strings: t).id(short)
-                } else if let terminal = model.terminal {
-                    TerminalHost(terminal: terminal) { model.placed($0) }
-                        .id(ObjectIdentifier(terminal))
+                if let short = model.author?.short, let api = model.endpoints {
+                    ExecutorChat(short: short, endpoints: api, strings: t, snapshot: model.snapshot,
+                                 pending: model.dockRequests, terminal: model.terminal, placed: model.placed)
+                        .id(short)
                         .padding(Design.gapSm)
                         .measured(model, "term")
                 } else {

@@ -339,14 +339,18 @@ public struct PanelEndpoints: Equatable, Sendable {
 
     /// GET: the cards the session worked on, read from this fleet's board.
     public func cards(short: String) -> URL {
-        var c = URLComponents(url: session(short, "cards"), resolvingAgainstBaseURL: false)!
+        fleetSession(short, "cards")
+    }
+
+    private func fleetSession(_ short: String, _ action: String) -> URL {
+        var c = URLComponents(url: session(short, action), resolvingAgainstBaseURL: false)!
         if let fleet { c.queryItems = [URLQueryItem(name: "fleet", value: fleet)] }
         return c.url!
     }
 
-    /// GET: what a Codex session waits on; POST {token, decision|answers} to
-    /// requests/respond answers one.
-    public func conversation(id: String) -> URL { session(id, "conversation") }
+    /// GET reads managed history. POST sends through the current fleet's transfer guard.
+    public func conversation(id: String) -> URL { fleetSession(id, "conversation") }
+    /// GET lists pending requests. POST answers one token explicitly.
     public func requests(id: String) -> URL { session(id, "requests") }
     public func respond(id: String) -> URL { session(id, "requests/respond") }
 

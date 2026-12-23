@@ -52,6 +52,7 @@ final class ReviewSheetModel {
     private(set) var expanding: Set<String> = []
 
     // The author's session, always open (carddock.js with expand).
+    let dockRequests = RequestModel()
     private(set) var terminal: LiveTerminal?
     private(set) var resuming = false
     private(set) var resumeError = ""
@@ -333,10 +334,12 @@ final class ReviewSheetModel {
             stopTerminal()
             return
         }
+        dockRequests.strings = strings
         guard attachedShort != author else { return }
         stopTerminal()
         guard let endpoints else { return }
         attachedShort = author
+        dockRequests.bind(author, endpoints, strings)
         if author.hasPrefix("antigravity:") { return }
         let made = LiveTerminal(endpoints: endpoints, short: author, reconnect: false, fontKey: dockFontKey,
                                 strings: strings, palette: TerminalPalette(themeChoice: themeChoice, snapshot: snapshot))
@@ -356,6 +359,7 @@ final class ReviewSheetModel {
     }
 
     private func stopTerminal() {
+        dockRequests.reset()
         attachedShort = ""
         guard let terminal else { return }
         if let window = terminal.window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: terminal) {
@@ -950,11 +954,10 @@ private struct ReviewDock: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Design.surfaceHover)
             Group {
-                if CardDock.hasTerminal(state), let short = model.author, short.hasPrefix("antigravity:"), let api = model.endpoints {
-                    AntigravityChat(short: short, endpoints: api, strings: t, showRequests: true).id(short)
-                } else if CardDock.hasTerminal(state), let terminal = model.terminal {
-                    TerminalHost(terminal: terminal) { model.placed($0) }
-                        .id(ObjectIdentifier(terminal))
+                if CardDock.hasTerminal(state), let short = model.author, let api = model.endpoints {
+                    ExecutorChat(short: short, endpoints: api, strings: t, snapshot: model.snapshot,
+                                 pending: model.dockRequests, terminal: model.terminal, placed: model.placed)
+                        .id(short)
                         .padding(Design.gapSm)
                 } else {
                     VStack(alignment: .leading, spacing: Design.gap) {

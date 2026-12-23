@@ -54,6 +54,12 @@ A new board has no cards, and that is not an error: what makes a directory a boa
 
 **What the machine needs.** The board's history needs `git`, and the validator that agents run needs `python3`. On a Mac without the Command Line Tools neither exists: `/usr/bin/git` and `/usr/bin/python3` are stubs that offer to install the tools. The board is made anyway. Without git, the panel writes a card field and says it could not commit it. Installing the Command Line Tools (`xcode-select --install`) provides both.
 
+## Chat with an executor
+
+Open a live worker from Sessions, a card or its review. Chat shows the conversation. Expand the task brief to read the original assignment. Select a reply to copy part of it, or use the copy button for the whole reply. Scroll up to pause following new text. The down arrow returns to the latest message. For a long Codex session, choose **Load earlier messages** at the top of the chat to read older turns.
+
+For a question, select an option or enter a supported free-form answer, then press **Reply**. Permissions have separate decisions. Use **Terminal** for actions requiring the original interface, including Claude Code approvals and Junie project trust. Switching views keeps your draft and the active question. Antigravity has no terminal. A failed or interrupted request is never retried automatically. Check the history before sending another message.
+
 ## Appointing the orchestrator
 
 Enable Codex in [configuration](configuration.md) to use it alongside Claude Code. Set models separately for card workers and helpers. In the wizard choose a new Claude Code session, a new Codex session or a free session. Check the brief path and first message. The panel writes the brief, prepares the session without a task, pins it to the selected fleet and sends the message. Check the step results. If delivery is uncertain, inspect the target terminal first.
