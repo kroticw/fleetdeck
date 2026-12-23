@@ -65,7 +65,7 @@ func requestFailure(w http.ResponseWriter, err error) {
 	case errors.Is(err, codexruntime.ErrInvalidFrame):
 		fail(w, http.StatusBadRequest, "this answer does not fit the request")
 	case errors.Is(err, codexruntime.ErrReplyUnknown):
-		fail(w, http.StatusBadGateway, "the answer may have reached Codex; do not answer again, reload the requests")
+		fail(w, http.StatusBadGateway, "the answer may have reached the session; do not answer again, reload the requests")
 	default:
 		fail(w, http.StatusBadGateway, err.Error())
 	}
@@ -83,9 +83,10 @@ func (d Deps) handleHandOver(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (d Deps) handleConversation(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if provider, _, err := executor.ParseKey(id); err != nil || provider != executor.Antigravity || d.Conversation == nil {
-		unavailable(w, "Antigravity")
+	_, key, parseErr := executor.ParseKey(r.PathValue("id"))
+	id := string(key)
+	if parseErr != nil || d.Conversation == nil {
+		unavailable(w, "session chat")
 		return
 	}
 	if d.OperatorPID < 1 || d.callerPID(r) != d.OperatorPID {
@@ -94,12 +95,17 @@ func (d Deps) handleConversation(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		entries, err := d.Conversation(r.Context(), id)
+		query := r.URL.Query()
+		page, err := d.Conversation(r.Context(), id, query.Get("cursor"))
 		if err != nil {
 			requestFailure(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, entries)
+		if query.Has("cursor") {
+			writeJSON(w, http.StatusOK, page)
+		} else {
+			writeJSON(w, http.StatusOK, page.Entries)
+		}
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -118,15 +124,23 @@ func (d Deps) handleConversation(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case q.Interrupt && q.Text == "" && d.InterruptTurn != nil:
 		err = d.InterruptTurn(r.Context(), id)
-	case !q.Interrupt && q.Text != "" && d.SendToSession != nil:
-		err = d.SendToSession(r.Context(), id, q.Text)
+	case !q.Interrupt && q.Text != "":
+		fleet, ok := d.forFleet(w, r)
+		if !ok {
+			return
+		}
+		if fleet.SendToSession == nil {
+			unavailable(w, "sending messages")
+			return
+		}
+		err = fleet.SendToSession(r.Context(), id, q.Text)
 	default:
 		fail(w, http.StatusBadRequest, "expected a message or interruption")
 		return
 	}
 	if err != nil {
 		if errors.Is(err, executor.ErrConflict) {
-			fail(w, http.StatusConflict, "Antigravity is busy or this turn has ended")
+			fail(w, http.StatusConflict, "the session is busy or this turn has ended")
 			return
 		}
 		requestFailure(w, err)

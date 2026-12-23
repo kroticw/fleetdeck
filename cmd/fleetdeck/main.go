@@ -1274,8 +1274,9 @@ func deps(p *panel, dc *daemon.Client, collector *Collector, cfg config.Config, 
 	})
 	// Every session operation below goes through the session's executor.
 	reg := executors(o, cfg, orchestrator.Claude{
-		List:   dc.ListSessions,
-		Resume: claudeResume,
+		List:    dc.ListSessions,
+		History: claudeHistory(projectsDir(claudeDirOf(cfg)), dc.ListSessions),
+		Resume:  claudeResume,
 		// Returned through a local: a nil *daemon.Attachment put straight
 		// into the interface would be a non-nil Terminal holding nothing.
 		Attach: func(actx context.Context, session string, cols, rows int) (executor.Terminal, error) {
@@ -1324,19 +1325,19 @@ func deps(p *panel, dc *daemon.Client, collector *Collector, cfg config.Config, 
 			}
 			return t, nil
 		},
-		Conversation: func(ctx context.Context, session string) ([]executor.Entry, error) {
+		Conversation: func(ctx context.Context, session, cursor string) (executor.HistoryPage, error) {
 			a, k, err := reg.ForKey(session)
-			if err != nil || a.ID != executor.Antigravity || a.History == nil {
-				return nil, executor.ErrUnsupported
+			if err != nil {
+				return executor.HistoryPage{}, executor.ErrUnsupported
 			}
-			return a.History(ctx, k)
+			return conversationPage(ctx, a, k, cursor)
 		},
 		InterruptTurn: func(ctx context.Context, session string) error {
 			a, k, err := reg.ForKey(session)
-			if err != nil || a.ID != executor.Antigravity || a.Interrupt == nil {
+			if err != nil || a.Interrupt == nil {
 				return executor.ErrUnsupported
 			}
-			if o.transferBlocks(session) {
+			if o.transferBlocks(string(k)) {
 				return executor.ErrConflict
 			}
 			return a.Interrupt(ctx, k)

@@ -149,11 +149,17 @@ type Receipt struct {
 	NativeMessageID string        `json:"nativeMessageId,omitempty"`
 }
 
+type HistoryPage struct {
+	Entries []Entry `json:"entries"`
+	Next    string  `json:"next,omitempty"`
+}
+
 type Entry struct {
-	ID   string     `json:"id"`
-	Role string     `json:"role"`
-	Text string     `json:"text"`
-	At   *time.Time `json:"at,omitempty"`
+	ToolSteps []string   `json:"toolSteps,omitempty"`
+	ID        string     `json:"id"`
+	Role      string     `json:"role"`
+	Text      string     `json:"text"`
+	At        *time.Time `json:"at,omitempty"`
 }
 
 type Said struct {

@@ -17,6 +17,7 @@ type Adapter struct {
 	Resume       func(context.Context, Key) (Session, error)
 	OpenTerminal func(context.Context, Key, int, int) (Terminal, error)
 	History      func(context.Context, Key) ([]Entry, error)
+	HistoryPage  func(context.Context, Key, string) (HistoryPage, error)
 	LastWords    func(context.Context, Key) (Said, error)
 	// Requests lists what a session waits on and Respond answers one.
 	Requests func(context.Context, Key) ([]PendingRequest, error)

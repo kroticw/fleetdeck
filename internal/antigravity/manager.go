@@ -99,7 +99,8 @@ func (r record) history() []executor.Entry {
 }
 
 type dialog struct {
-	mu sync.Mutex
+	toolRows map[string]int // Native call IDs are scoped to a turn and never persisted.
+	mu       sync.Mutex
 	record
 	path     string
 	output   *bufio.Scanner

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"testing"
 
 	"github.com/coder/websocket"
@@ -27,6 +28,8 @@ func historyNative(t *testing.T, turns []map[string]any, fail bool) *nativeContr
 				reply = map[string]any{"id": m.ID, "error": map[string]any{"code": -32603, "message": "boom"}}
 			} else {
 				var p struct {
+					Cursor        string
+					Limit         int
 					SortDirection string `json:"sortDirection"`
 					ItemsView     string `json:"itemsView"`
 				}
@@ -34,7 +37,21 @@ func historyNative(t *testing.T, turns []map[string]any, fail bool) *nativeContr
 				if p.SortDirection != "desc" || p.ItemsView != "full" {
 					t.Errorf("history params %s", m.Params)
 				}
-				reply = map[string]any{"id": m.ID, "result": map[string]any{"data": turns, "nextCursor": "older"}}
+				rows, next := turns, "older"
+				if len(turns) > 50 {
+					if p.Limit != 50 {
+						t.Errorf("unexpected limit %d", p.Limit)
+					}
+					switch p.Cursor {
+					case "":
+						rows = turns[:50]
+					case "older":
+						rows, next = turns[50:], ""
+					default:
+						t.Errorf("unexpected cursor %q", p.Cursor)
+					}
+				}
+				reply = map[string]any{"id": m.ID, "result": map[string]any{"data": rows, "nextCursor": next}}
 			}
 			raw, _ = json.Marshal(reply)
 			if conn.Write(ctx, websocket.MessageText, raw) != nil {
@@ -106,5 +123,22 @@ func TestLastWordsDistinguishesAnswerNoAnswerAndReadFailure(t *testing.T) {
 	}
 	if _, err := lastWords(ctx, historyNative(t, nil, true), nativeThread); err == nil || errors.Is(err, ErrInvalidFrame) {
 		t.Fatalf("read failure must be an error of its own: %v", err)
+	}
+}
+
+func TestManagedHistoryAcrossFiftyTurns(t *testing.T) {
+	var turns []map[string]any
+	for i := 60; i > 0; i-- {
+		id := strconv.Itoa(i)
+		turns = append(turns, map[string]any{"id": id, "status": "completed", "items": []any{user(id), agent("reply "+id, "final_answer")}})
+	}
+	native := historyNative(t, turns, false)
+	head, err := readHistory(t.Context(), native, nativeThread, "", 50)
+	if err != nil || len(head.Entries) != 100 || head.Next != "older" || head.Entries[0].Text != "11" || head.Entries[99].Text != "reply 60" {
+		t.Fatal("latest", len(head.Entries), head.Next, err)
+	}
+	older, err := readHistory(t.Context(), native, nativeThread, head.Next, 50)
+	if err != nil || len(older.Entries) != 20 || older.Next != "" || older.Entries[0].Text != "1" || older.Entries[19].Text != "reply 10" {
+		t.Fatal("older", len(older.Entries), older.Next, err)
 	}
 }

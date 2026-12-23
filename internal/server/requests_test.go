@@ -69,17 +69,22 @@ func TestAPanelToldToHandOverSaysSo(t *testing.T) {
 	}
 }
 
-func TestAntigravityChatRequiresOwningWindow(t *testing.T) {
-	const key = "antigravity:01a1a6d4-90a4-70f3-9130-a59ec873d0ba"
+func TestManagedConversation(t *testing.T) {
+	for _, key := range []string{"abcdef12", "codex:01a1a6d4-90a4-70f3-9130-a59ec873d0ba", "junie:01a1a6d4-90a4-70f3-9130-a59ec873d0ba", "antigravity:01a1a6d4-90a4-70f3-9130-a59ec873d0ba"} {
+		t.Run(key, func(t *testing.T) { checkConversation(t, key) })
+	}
+}
+
+func checkConversation(t *testing.T, key string) {
 	pid := 12
 	d, _ := testDeps()
 	d.OperatorPID = 12
 	d.TeamPID = func(context.Context, string, string) int { return pid }
-	d.Conversation = func(_ context.Context, id string) ([]executor.Entry, error) {
+	d.Conversation = func(_ context.Context, id, _ string) (executor.HistoryPage, error) {
 		if id != key {
 			t.Fatal(id)
 		}
-		return []executor.Entry{{Role: "assistant", Text: "hello"}}, nil
+		return executor.HistoryPage{Entries: []executor.Entry{{Role: "assistant", Text: "hello"}}}, nil
 	}
 	var sent, interrupted int
 	d.SendToSession = func(_ context.Context, id, text string) error {
@@ -125,7 +130,9 @@ func TestConversationHeadCannotSendOrInterrupt(t *testing.T) {
 	d, _ := testDeps()
 	d.OperatorPID = 12
 	d.TeamPID = func(context.Context, string, string) int { return 12 }
-	d.Conversation = func(context.Context, string) ([]executor.Entry, error) { return nil, nil }
+	d.Conversation = func(context.Context, string, string) (executor.HistoryPage, error) {
+		return executor.HistoryPage{}, nil
+	}
 	writes := 0
 	d.SendToSession = func(context.Context, string, string) error { writes++; return nil }
 	d.InterruptTurn = func(context.Context, string) error { writes++; return nil }
@@ -142,5 +149,54 @@ func TestConversationHeadCannotSendOrInterrupt(t *testing.T) {
 	}
 	if writes != 0 {
 		t.Fatal("HEAD mutated conversation", writes)
+	}
+}
+
+func TestChatSendUsesSelectedFleet(t *testing.T) {
+	d, _ := testDeps()
+	d.OperatorPID = 42
+	d.TeamPID = func(context.Context, string, string) int { return 42 }
+	d.Conversation = func(context.Context, string, string) (executor.HistoryPage, error) {
+		return executor.HistoryPage{}, nil
+	}
+	sent := 0
+	d.Fleet = func(name string) (FleetDeps, error) {
+		if name != "work" {
+			t.Fatal(name)
+		}
+		return FleetDeps{SendToSession: func(_ context.Context, id, msg string) error {
+			if msg != "one\ntwo" || id != "abcdef12" {
+				t.Fatal(id, msg)
+			}
+			sent++
+			return nil
+		}}, nil
+	}
+	req := httptest.NewRequest("POST", "/api/sessions/abcdef12/conversation?fleet=work", strings.NewReader(`{"text":"one\ntwo"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, &net.TCPAddr{Port: 1234}))
+	rec := httptest.NewRecorder()
+	New(d).ServeHTTP(rec, req)
+	if rec.Code != 204 || sent != 1 {
+		t.Fatal(rec.Code, sent)
+	}
+}
+
+func TestChatOlderPage(t *testing.T) {
+	d, _ := testDeps()
+	d.OperatorPID = 12
+	d.TeamPID = func(context.Context, string, string) int { return 12 }
+	d.Conversation = func(_ context.Context, id, cursor string) (executor.HistoryPage, error) {
+		if id != "codex:01a1a6d4-90a4-70f3-9130-a59ec873d0ba" || cursor != "older+page" {
+			t.Fatal(id, cursor)
+		}
+		return executor.HistoryPage{Entries: []executor.Entry{{Role: "assistant", Text: "earlier"}}, Next: "previous"}, nil
+	}
+	req := httptest.NewRequest("GET", "/api/sessions/codex:01a1a6d4-90a4-70f3-9130-a59ec873d0ba/conversation?cursor=older%2Bpage", nil)
+	req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, &net.TCPAddr{Port: 1234}))
+	rec := httptest.NewRecorder()
+	New(d).ServeHTTP(rec, req)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "earlier") || !strings.Contains(rec.Body.String(), "previous") {
+		t.Fatal(rec.Code, rec.Body)
 	}
 }

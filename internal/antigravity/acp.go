@@ -34,8 +34,8 @@ type packet struct {
 	Params struct {
 		SessionID string
 		Update    struct {
-			SessionUpdate, Title, Status, Kind string
-			Content                            json.RawMessage
+			SessionUpdate, Title, Status, Kind, ToolCallID string
+			Content                                        json.RawMessage
 		}
 		Mode, Message   string
 		RequestedSchema struct{ Properties map[string]property }
@@ -152,6 +152,9 @@ func (d *dialog) initialize(model string) error {
 
 func (d *dialog) appendEntry(role, text string) {
 	now := time.Now()
+	if role == "user" {
+		clear(d.toolRows)
+	}
 	d.Entries = append(d.Entries, executor.Entry{ID: rand.Text(), Role: role, Text: text, At: &now})
 }
 
@@ -176,9 +179,7 @@ func (d *dialog) update(a packet) {
 		}
 		d.appendEntry(role, c.Text)
 	case "tool_call", "tool_call_update":
-		if u.Title != "" || u.Status == "failed" {
-			d.appendEntry("tool", strings.TrimSpace(cmp.Or(u.Kind, "tool")+" "+u.Status))
-		}
+		d.updateTool(u.ToolCallID, u.Kind, u.Status)
 	}
 }
 
@@ -215,4 +216,43 @@ func (d *dialog) receive() error {
 		d.Session.Activity = "error"
 	}
 	return d.save()
+}
+
+// Updates may omit the title and kind. Keep only protocol categories, never
+// the command, arguments, file paths or output supplied by the tool.
+func (d *dialog) updateTool(id, kind, status string) {
+	switch kind {
+	case "read", "edit", "delete", "move", "search", "execute", "think", "fetch", "switch_mode":
+	default:
+		kind = "tool"
+	}
+	switch status {
+	case "pending", "in_progress", "completed", "failed":
+	default:
+		status = ""
+	}
+	if i, ok := d.toolRows[id]; ok {
+		e := &d.Entries[i]
+		old, state, _ := strings.Cut(e.Text, " ")
+		if state == "failed" || status == "" || status == state || state == "completed" && status != "failed" {
+			return
+		}
+		if kind == "tool" {
+			kind = old
+		}
+		e.Text = kind + " " + status
+		// A snapshot can still be reading the previous slice.
+		e.ToolSteps = append(e.ToolSteps[:len(e.ToolSteps):len(e.ToolSteps)], status)
+		return
+	}
+	status = cmp.Or(status, "pending")
+	d.appendEntry("tool", kind+" "+status)
+	index := len(d.Entries) - 1
+	d.Entries[index].ToolSteps = []string{status}
+	if id != "" {
+		if d.toolRows == nil {
+			d.toolRows = make(map[string]int)
+		}
+		d.toolRows[id] = index
+	}
 }

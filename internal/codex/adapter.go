@@ -44,8 +44,14 @@ func NewAdapter(rt Runtimes) executor.Adapter {
 		}
 		return liveSession(client.Record), nil
 	}
+	page := func(ctx context.Context, key executor.Key, cursor string) (executor.HistoryPage, error) {
+		var h executor.HistoryPage
+		err := call(ctx, key, "history", map[string]any{"limit": 50, "cursor": cursor}, &h)
+		return h, err
+	}
 	return executor.Adapter{
-		ID: executor.Codex,
+		ID:          executor.Codex,
+		HistoryPage: page,
 		Start: func(ctx context.Context, req executor.StartRequest) (executor.Session, error) {
 			spec := rt.spec(req.Board)
 			spec.CWD, spec.Card = req.CWD, req.Card
@@ -91,8 +97,7 @@ func NewAdapter(rt Runtimes) executor.Adapter {
 			return t, nil
 		},
 		History: func(ctx context.Context, key executor.Key) ([]executor.Entry, error) {
-			var h codexruntime.History
-			err := call(ctx, key, "history", map[string]int{"limit": 50}, &h)
+			h, err := page(ctx, key, "")
 			return h.Entries, err
 		},
 		LastWords: func(ctx context.Context, key executor.Key) (executor.Said, error) {
