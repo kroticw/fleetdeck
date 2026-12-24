@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kroticw/fleetdeck/internal/antigravity"
 	"github.com/kroticw/fleetdeck/internal/codexruntime"
 	"github.com/kroticw/fleetdeck/internal/config"
 	"github.com/kroticw/fleetdeck/internal/junie"
@@ -42,6 +43,10 @@ type setting struct {
 // docs, orchestrator) and session labels have their own places and are not
 // here.
 var settings = map[string]setting{
+	"ui.executor_view":                {kindString, false},
+	"executors.antigravity.enabled":   {kindBool, false},
+	"executors.antigravity.model":     {kindString, false},
+	"helpers.antigravity.model":       {kindString, false},
 	"executors.junie.enabled":         {kindBool, false},
 	"executors.junie.model":           {kindString, false},
 	"executors.junie.effort":          {kindString, false},
@@ -95,6 +100,10 @@ var settings = map[string]setting{
 // settingValues is c as the settings page reads it, one value per key.
 func settingValues(c config.Config) map[string]any {
 	return map[string]any{
+		"ui.executor_view":                c.UI.SessionView(),
+		"executors.antigravity.enabled":   c.Antigravity.Enabled,
+		"executors.antigravity.model":     c.Antigravity.Model,
+		"helpers.antigravity.model":       c.Helpers.Antigravity.Model,
 		"executors.junie.enabled":         c.Junie.Active(),
 		"executors.junie.model":           c.Junie.Model,
 		"executors.junie.effort":          c.Junie.Effort,
@@ -166,6 +175,12 @@ type junieChoices struct {
 	ModelsError  string        `json:"modelsError,omitempty"`
 }
 type settingsPage struct {
+	Antigravity struct {
+		Version      string              `json:"version,omitempty"`
+		VersionError string              `json:"versionError,omitempty"`
+		Models       []antigravity.Model `json:"models"`
+		ModelsError  string              `json:"modelsError,omitempty"`
+	} `json:"antigravity"`
 	Junie   junieChoices   `json:"junie"`
 	Values  map[string]any `json:"values"`
 	Restart []string       `json:"restart"`
@@ -227,6 +242,22 @@ func (s *settingsStore) page(ctx context.Context) (any, error) {
 	wg.Go(func() {
 		page.Codex.Version, page.Codex.VersionError = s.versions.of(ctx, codexArgv(cfg.Codex))
 	})
+	if s.o.antigravity != nil && cfg.Antigravity.Enabled {
+		wg.Go(func() {
+			cli := antigravity.Executable()
+			if cli == "" {
+				page.Antigravity.VersionError = "agy not found in PATH"
+				return
+			}
+			page.Antigravity.Version, page.Antigravity.VersionError = s.versions.of(ctx, []string{cli, "--version"})
+			models, err := antigravity.Models(ctx, cli)
+			if err != nil {
+				page.Antigravity.ModelsError = err.Error()
+				return
+			}
+			page.Antigravity.Models = models
+		})
+	}
 	if s.o.junie != nil {
 		wg.Go(func() {
 			cli := junie.Executable()

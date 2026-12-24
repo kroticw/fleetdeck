@@ -17,6 +17,7 @@ type Adapter struct {
 	Resume       func(context.Context, Key) (Session, error)
 	OpenTerminal func(context.Context, Key, int, int) (Terminal, error)
 	History      func(context.Context, Key) ([]Entry, error)
+	HistoryPage  func(context.Context, Key, string) (HistoryPage, error)
 	LastWords    func(context.Context, Key) (Said, error)
 	// Requests lists what a session waits on and Respond answers one.
 	Requests func(context.Context, Key) ([]PendingRequest, error)
@@ -26,10 +27,12 @@ type Adapter struct {
 // Registry is immutable after construction and safe for concurrent lookups.
 type Registry struct{ adapters map[ID]Adapter }
 
+func known(id ID) bool { _, err := ParseID(string(id)); return err == nil && id != "" }
+
 func NewRegistry(adapters ...Adapter) (*Registry, error) {
 	r := &Registry{adapters: make(map[ID]Adapter, len(adapters))}
 	for _, a := range adapters {
-		if a.ID != Claude && a.ID != Codex && a.ID != Junie {
+		if !known(a.ID) {
 			return nil, fmt.Errorf("%w: %q", ErrUnknownExecutor, a.ID)
 		}
 		if _, exists := r.adapters[a.ID]; exists {
@@ -41,7 +44,7 @@ func NewRegistry(adapters ...Adapter) (*Registry, error) {
 }
 
 func (r *Registry) ForID(id ID) (Adapter, error) {
-	if id != Claude && id != Codex && id != Junie {
+	if !known(id) {
 		return Adapter{}, ErrUnknownExecutor
 	}
 	if r != nil {

@@ -60,9 +60,11 @@ private func object(_ m: CapsuleModel) throws -> NSDictionary {
     }
 
     @Test func theCountersSayHowManyWaitAndHowManyStalledInTheirColours() throws {
-        #expect(model().counters == [.init(text: "1 ждут ответа", color: "#c2410c"), .init(text: "0 остановились", color: "#6b7280", hollow: true)])
+        #expect(model().counters == [.init(text: "1 ждёт ответа", color: "#c2410c"), .init(text: "0 остановились", color: "#6b7280", hollow: true)])
         #expect(model(counts: HeaderCounts(waiting: 0, stalled: 2, unknown: 3)).counters ==
                 [.init(text: "0+? ждут ответа", color: "#6b7280"), .init(text: "2 остановились", color: "#c2410c")])
+        let counts = HeaderCounts(waiting: 11, stalled: 21, unknown: 0)
+        #expect(model(counts: counts).counters.map(\.text) == ["11 ждут ответа", "21 остановилась"])
         let pills = try #require(try object(model(counts: HeaderCounts(waiting: 0, stalled: 2, unknown: 0)))["counters"] as? [NSDictionary])
         #expect(pills[1]["hollow"] == nil, "hollow is said only when true")
     }

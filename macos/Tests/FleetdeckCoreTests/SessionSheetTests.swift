@@ -259,3 +259,40 @@ private func requests(_ json: String) -> [CodexRequest] { try! JSONDecoder().dec
     #expect(snap.deliveryWarning("helper", error: "") == "delivery unknown")
     #expect(!snap.canResend("helper"))
 }
+
+@Test func waitingTransferPollsAfterAnEmptyInitialRead() throws {
+    let now = Date()
+    for id in ["antigravity:worker", "codex:worker"] {
+        let snap = snapshot(#"{"sessions":[{"short":"\#(id)","state":"working"}]}"#)
+        let json = #"{"operationId":"one","source":"\#(id)","revision":"r","state":"waiting","target":"","summary":"","warning":"","canInterrupt":false}"#
+        let transfer = try JSONDecoder().decode(TransferView.self, from: Data(json.utf8))
+        let last = now.addingTimeInterval(-3)
+        #expect(!RequestPoll.due(session: id, snapshot: snap, transfer: nil, shown: false, now: now, last: last))
+        #expect(!RequestPoll.due(session: id, snapshot: snap, transfer: transfer, shown: false, now: now, last: now))
+        #expect(RequestPoll.due(session: id, snapshot: snap, transfer: transfer, shown: false, now: now, last: last))
+    }
+}
+
+@Test func unansweredChatPollsWithoutANeedsBadge() {
+    let now = Date()
+    for id in ["codex:one", "antigravity:two"] {
+        #expect(RequestPoll.due(session: id, snapshot: nil, transfer: nil, shown: false, now: now, last: now.addingTimeInterval(-4)))
+    }
+}
+
+@Test func lateQuestionNeedsAnExplicitChoiceAndSend() throws {
+    let q = requests(#"[{"kind":"userInput","token":"color","questions":[{"id":"c","question":"Цвет?","options":["Синий","Зелёный"]}]}]"#)[0]
+    var choice = RequestChoices()
+    #expect(choice.answer(for: q) == nil)
+    choice["c", in: q] = "Синий"
+    #expect(choice.answer(for: q)?.answers == ["c":["Синий"]])
+    #expect(!Strings(language: "ru")["chat_question"].contains("Codex"))
+}
+
+@Test func secretQuestionsStayInTheTerminal() {
+    let request = requests(#"[{"kind":"userInput","token":"s","questions":[{"id":"s","question":"Private","isSecret":true}]}]"#)[0]
+    guard case .inTerminal = request.shape(Strings(language: "en")) else {
+        Issue.record("Secret input must not become a visible chat draft")
+        return
+    }
+}

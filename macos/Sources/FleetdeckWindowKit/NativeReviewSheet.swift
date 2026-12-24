@@ -52,6 +52,7 @@ final class ReviewSheetModel {
     private(set) var expanding: Set<String> = []
 
     // The author's session, always open (carddock.js with expand).
+    let dockRequests = RequestModel()
     private(set) var terminal: LiveTerminal?
     private(set) var resuming = false
     private(set) var resumeError = ""
@@ -333,10 +334,13 @@ final class ReviewSheetModel {
             stopTerminal()
             return
         }
+        dockRequests.strings = strings
         guard attachedShort != author else { return }
         stopTerminal()
         guard let endpoints else { return }
         attachedShort = author
+        dockRequests.bind(author, endpoints, strings)
+        dockRequests.configure(snapshot)
         let made = LiveTerminal(endpoints: endpoints, short: author, reconnect: false, fontKey: dockFontKey,
                                 strings: strings, palette: TerminalPalette(themeChoice: themeChoice, snapshot: snapshot))
         made.openCard = { [weak self] path in self?.call("fleetdeckOpen", ["kind": "card", "path": path]) }
@@ -345,6 +349,7 @@ final class ReviewSheetModel {
             made.cards = snapshot.cards
             made.configuredFontSize = snapshot.terminalFontSize
         }
+        dockRequests.observe(made)
         terminal = made
     }
 
@@ -355,6 +360,7 @@ final class ReviewSheetModel {
     }
 
     private func stopTerminal() {
+        dockRequests.reset()
         attachedShort = ""
         guard let terminal else { return }
         if let window = terminal.window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: terminal) {
@@ -949,10 +955,11 @@ private struct ReviewDock: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Design.surfaceHover)
             Group {
-                if CardDock.hasTerminal(state), let terminal = model.terminal {
-                    TerminalHost(terminal: terminal) { model.placed($0) }
-                        .id(ObjectIdentifier(terminal))
-                        .padding(Design.gapSm)
+                if CardDock.hasTerminal(state), let short = model.author, let api = model.endpoints {
+                    ExecutorChat(short: short, endpoints: api, strings: t, snapshot: model.snapshot,
+                                 pending: model.dockRequests, terminal: model.terminal, placed: model.placed)
+                        .id(short)
+                        .padding(model.dockRequests.terminalMode ? 0 : Design.gapSm)
                 } else {
                     VStack(alignment: .leading, spacing: Design.gap) {
                         switch state {
@@ -1031,9 +1038,13 @@ private final class NativeReviewSheet {
     /// submits the form holding the keys.
     func key(_ event: NSEvent) -> Bool {
         guard let responder = ours(event) else { return false }
+        if event.keyCode == 53 {
+            if let input = responder as? ChatTextView, input.hasMarkedText() { return false }
+            if model.dockRequests.chatDraft?.dismissMenu() == true { return true }
+        }
         if let terminal = model.terminal, (responder as? NSView)?.isDescendant(of: terminal) == true { return false }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if let form = model.focusedForm, responder is NSTextView {
+        if let form = model.focusedForm, responder is NSTextView, !(responder is ChatTextView) {
             if event.keyCode == 53 {
                 model.closeForm(form)
                 host.window?.makeFirstResponder(host)
@@ -1188,6 +1199,9 @@ public func testNativeReviewRun(_ pointer: UnsafeMutableRawPointer, _ command: U
     let text = autoreleasepool {
         MainActor.assumeIsolated {
             let made = reviewSheet(pointer)
+            if command == "chat-escape" {
+                return probeChatEscape(made.host, made.model.dockRequests, made.key)
+            }
             let rest = { (prefix: String) in String(command.dropFirst(prefix.count)) }
             if command.hasPrefix("review:"), let review = try? JSONDecoder().decode(Review.self, from: Data(rest("review:").utf8)) {
                 made.model.loaded(review)

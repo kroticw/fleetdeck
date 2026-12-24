@@ -138,6 +138,7 @@ func probeNativeReviewForTest(f *frame) reviewProbe {
 	out.states["reviewed"] = run(r, "review:"+reviewJSON)
 	C.fd_test_turn_run_loop(0.3)
 	out.states["laid out"] = run(r, "")
+	out.states["chat escape"] = run(r, "chat-escape")
 	out.states["dragged"] = run(r, "drag:a/new.go:10:13")
 	C.fd_test_turn_run_loop(0.1)
 	out.states["form shown"] = run(r, "")

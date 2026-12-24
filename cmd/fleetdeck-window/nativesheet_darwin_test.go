@@ -17,9 +17,16 @@ type sheetState struct {
 	State         string `json:"state"`
 	Meta          string `json:"meta"`
 	Cards         string `json:"cards"`
+	TerminalMode  bool   `json:"terminalMode"`
 	Terminal      bool   `json:"terminal"`
 	InWindow      bool   `json:"inWindow"`
 	Focused       bool   `json:"focused"`
+}
+
+func TestSessionViewFollowsTheRunningSession(t *testing.T) {
+	if !sheetStep(t, "listed").TerminalMode || !sheetStep(t, "changed preference").TerminalMode || !sheetStep(t, "reopened").TerminalMode || sheetStep(t, "resumed").TerminalMode {
+		t.Fatal("preference must follow the launch, including across sheet recreation")
+	}
 }
 
 func TestNativeHelperSheetLinksTheOriginAndWarnsAboutMissingDelivery(t *testing.T) {
@@ -77,5 +84,19 @@ func TestTheSessionSheetLeavesNothingBehind(t *testing.T) {
 	}
 	if r.left != 0 || r.terminalsLeft != 0 {
 		t.Errorf("after the churn: %d sheets and %d terminals alive, want none", r.left, r.terminalsLeft)
+	}
+}
+
+func TestChatMenusConsumeEscapeBeforeAllThreeSheets(t *testing.T) {
+	for name, states := range map[string]map[string]string{"session": surfaceResult.sheet.states, "card": surfaceResult.card.states, "review": surfaceResult.review.states} {
+		if got := states["chat escape"]; got != "menus dismissed, draft retained" {
+			t.Errorf("%s did not route Escape to the chat first: %s", name, got)
+		}
+	}
+}
+
+func TestChatPasteRoutesThroughTheEditMenu(t *testing.T) {
+	if got := surfaceResult.sheet.states["chat paste"]; got != "images attached, text inserted" {
+		t.Errorf("ChatTextView did not handle Paste through the menu: %s", got)
 	}
 }

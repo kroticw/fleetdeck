@@ -31,6 +31,7 @@ import (
 
 	"github.com/kroticw/fleetdeck/internal/executor"
 
+	"github.com/kroticw/fleetdeck/internal/antigravity"
 	"github.com/kroticw/fleetdeck/internal/board"
 	"github.com/kroticw/fleetdeck/internal/buildinfo"
 	"github.com/kroticw/fleetdeck/internal/codexruntime"
@@ -517,10 +518,12 @@ func run(configPath, standSocket string, owner int) error {
 
 // runOpts is what the command line hands the panel.
 type runOpts struct {
+	views                   *sessionViews
 	teamConnect             func(context.Context, string, executor.Key) (codexruntime.Record, teamRPC, error)
 	teams                   *team.Manager
 	teamPort                int
 	teamExe                 string
+	antigravity             *antigravity.Manager
 	junie                   *junie.Manager
 	configPath, standSocket string
 	shareSessions           bool
@@ -682,6 +685,8 @@ func serve(parent context.Context, o runOpts) error {
 	uf := usage.NewFetcher(usage.KeychainToken, usage.Endpoint, usageTTL)
 	collector := NewCollector(cfg, dc, uf, projectsDir(claudeDir))
 	collector.codexState = o.runtimeDir()
+	o.views = loadSessionViews(filepath.Dir(codexStateDir(o.configPath)))
+	collector.views = o.views
 	if o.standSocket == "" && !o.shareSessions {
 		o.junie = junie.New(ctx, filepath.Join(filepath.Dir(codexStateDir(o.configPath)), "junie"), junie.Executable())
 		o.junie.Options = func(role executor.Role) junie.Options {
@@ -694,6 +699,16 @@ func serve(parent context.Context, o runOpts) error {
 			return choice
 		}
 		collector.junie = o.junie
+		o.antigravity = antigravity.New(ctx, filepath.Join(filepath.Dir(codexStateDir(o.configPath)), "antigravity"), antigravity.Executable, func(role executor.Role) (bool, string) {
+			current := collector.Config()
+			model := current.Antigravity.Model
+			if role == executor.Helper && current.Helpers.Antigravity.Model != "" {
+				model = current.Helpers.Antigravity.Model
+			}
+			return current.Antigravity.Enabled, model
+		})
+		o.antigravity.TerminalMode = func() bool { return collector.Config().UI.SessionView() == "terminal" }
+		collector.antigravity = o.antigravity
 		o.teamPort = ln.Addr().(*net.TCPAddr).Port
 		o.teamExe, err = os.Executable()
 		if err != nil {
@@ -1263,8 +1278,9 @@ func deps(p *panel, dc *daemon.Client, collector *Collector, cfg config.Config, 
 	})
 	// Every session operation below goes through the session's executor.
 	reg := executors(o, cfg, orchestrator.Claude{
-		List:   dc.ListSessions,
-		Resume: claudeResume,
+		List:    dc.ListSessions,
+		History: claudeHistory(projectsDir(claudeDirOf(cfg)), dc.ListSessions),
+		Resume:  claudeResume,
 		// Returned through a local: a nil *daemon.Attachment put straight
 		// into the interface would be a non-nil Terminal holding nothing.
 		Attach: func(actx context.Context, session string, cols, rows int) (executor.Terminal, error) {
@@ -1304,6 +1320,17 @@ func deps(p *panel, dc *daemon.Client, collector *Collector, cfg config.Config, 
 			if err != nil {
 				return nil, err
 			}
+			if a.ID == executor.Antigravity {
+				if o.transfers != nil {
+					if !o.transfers.Gate.TryRLock() {
+						return nil, executor.ErrConflict
+					}
+					defer o.transfers.Gate.RUnlock()
+				}
+				if o.transferBlocks(string(key)) {
+					return nil, executor.ErrConflict
+				}
+			}
 			if a.OpenTerminal == nil {
 				return nil, executor.ErrUnsupported
 			}
@@ -1312,6 +1339,38 @@ func deps(p *panel, dc *daemon.Client, collector *Collector, cfg config.Config, 
 				return nil, err
 			}
 			return t, nil
+		},
+		AntigravityChat: func(ctx context.Context, key executor.Key, q executor.ChatAction) error {
+			if o.antigravity == nil {
+				return executor.ErrUnsupported
+			}
+			if o.transfers != nil {
+				if !o.transfers.Gate.TryRLock() {
+					return executor.ErrConflict
+				}
+				defer o.transfers.Gate.RUnlock()
+			}
+			if o.transferBlocks(string(key)) {
+				return executor.ErrConflict
+			}
+			return o.antigravity.Chat(ctx, key, q)
+		},
+		Conversation: func(ctx context.Context, session, cursor string) (executor.HistoryPage, error) {
+			a, k, err := reg.ForKey(session)
+			if err != nil {
+				return executor.HistoryPage{}, executor.ErrUnsupported
+			}
+			return conversationPage(ctx, a, k, cursor)
+		},
+		InterruptTurn: func(ctx context.Context, session string) error {
+			a, k, err := reg.ForKey(session)
+			if err != nil || a.Interrupt == nil {
+				return executor.ErrUnsupported
+			}
+			if o.transferBlocks(string(k)) {
+				return executor.ErrConflict
+			}
+			return a.Interrupt(ctx, k)
 		},
 		SessionRequests: func(rctx context.Context, session string) ([]executor.PendingRequest, error) {
 			a, key, err := reg.ForKey(session)

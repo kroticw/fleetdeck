@@ -39,3 +39,18 @@ func TestParseIDDefaultsOnlyMissingExecutorToClaude(t *testing.T) {
 		}
 	}
 }
+
+func TestAntigravityRoutesByRuntimeKey(t *testing.T) {
+	const raw = "antigravity:01a1a6d4-90a4-70f3-9130-a59ec873d0ba"
+	reg, err := NewRegistry(Adapter{ID: "antigravity"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, key, err := reg.ForKey(raw)
+	if err != nil || a.ID != "antigravity" || key != raw {
+		t.Fatalf("wrong route %s %s %v", a.ID, key, err)
+	}
+	if _, _, err := reg.ForKey("antigravity:abc123"); !errors.Is(err, ErrInvalidKey) {
+		t.Fatal(err)
+	}
+}

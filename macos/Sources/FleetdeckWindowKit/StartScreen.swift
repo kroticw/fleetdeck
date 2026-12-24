@@ -339,7 +339,7 @@ private struct FleetRow: View {
                     HStack(alignment: .firstTextBaseline, spacing: Design.gapLg) {
                         Text("\(t["fleet_sessions"]): \(row.sessions)")
                         if row.waiting > 0 {
-                            Text("\(t["fleet_waiting"]): \(row.waiting)").fontWeight(.bold).monospacedDigit().foregroundStyle(Design.danger)
+                            Text(t.countSessions(row.waiting, .waiting)).fontWeight(.bold).monospacedDigit().foregroundStyle(Design.danger)
                         }
                     }
                     .font(Design.ui(Design.fsXs))

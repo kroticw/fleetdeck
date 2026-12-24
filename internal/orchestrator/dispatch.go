@@ -132,7 +132,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, w Work) (Result, error) {
 		{Field: "stage", Value: "active", Expect: &card.Stage},
 	}))
 	if err != nil {
-		if adapter.ID == executor.Junie && adapter.Stop != nil {
+		if (adapter.ID == executor.Junie || adapter.ID == executor.Antigravity) && adapter.Stop != nil {
 			releaseErr := adapter.Stop(context.WithoutCancel(ctx), session.Key)
 			return refuse("card", errors.Join(err, releaseErr))
 		}
@@ -148,7 +148,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, w Work) (Result, error) {
 	// The refusal carries the task itself: the card names the session and the
 	// session runs, so what is left for a hand to do is send this line into it.
 	task := Task(lang, w.Card)
-	if adapter.ID == executor.Codex || adapter.ID == executor.Junie {
+	if adapter.ID != executor.Claude {
 		task = CodexTask(lang, w.Card)
 	}
 	if d.TeamBrief != nil {
@@ -166,6 +166,10 @@ func (d *Dispatcher) task(ctx context.Context, res Result, adapter executor.Adap
 	case err == nil && receipt.State == executor.Accepted:
 		res.Steps = append(res.Steps, Step{Name: "task", Note: "delivered to " + key})
 		res.OK = true
+	case adapter.ID == executor.Antigravity && (receipt.State == executor.DeliveryUnknown || receipt.State == executor.Queued || errors.Is(err, executor.ErrDeliveryUnknown)):
+		res.Steps = append(res.Steps, Step{Name: "task", Error: "Antigravity delivery is unconfirmed. Open the session to check pending requests and history. Do not resend the task."})
+	case adapter.ID == executor.Antigravity:
+		res.Steps = append(res.Steps, Step{Name: "task", Error: "Antigravity could not start the task. Check the session and its history."})
 	case receipt.State == executor.DeliveryUnknown || receipt.State == executor.Queued || errors.Is(err, executor.ErrDeliveryUnknown):
 		res.Steps = append(res.Steps, Step{Name: "task", Error: fmt.Sprintf("delivery to %s is not confirmed (operation %s); check the session before sending the task again: %s", key, op, task)})
 	default:

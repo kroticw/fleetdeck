@@ -61,6 +61,7 @@ public struct NewCardForm: Sendable {
     public mutating func open(_ snap: Snapshot?, keepExecutor: Bool = false) {
         executors = snap?.codexEnabled == true ? newCardExecutors : ["claude"]
         if snap?.junieEnabled == true { executors.append("junie") }
+        if snap?.antigravityEnabled == true { executors.append("antigravity") }
         executorOffered = executors.count > 1
         if !keepExecutor {
             let preferred = snap?.defaultExecutor ?? "claude"
@@ -98,6 +99,10 @@ public struct NewCardForm: Sendable {
             error = t["new_card_title_required"]
             return nil
         }
+        guard executors.contains(executor) else {
+            error = t["new_card_choose_executor"]
+            return nil
+        }
         let sent = NewCardSubmission(title: text, zone: zone, repo: repo.trimmingCharacters(in: .whitespacesAndNewlines),
                                      description: description.trimmingCharacters(in: .whitespacesAndNewlines),
                                      attachments: attachments, executor: executorOffered ? executor : "",
@@ -124,11 +129,20 @@ public struct NewCardForm: Sendable {
         description = sent.typedDescription
         zone = sent.zone
         attachments = sent.attachments
-        open(snap, keepExecutor: true)
-        if !sent.executor.isEmpty { executor = sent.executor }
+        open(snap)
+        if !sent.executor.isEmpty {
+            if executors.contains(sent.executor) {
+                executor = sent.executor
+            } else {
+                // Never silently reassign a refused draft, even if only one worker remains.
+                executor = ""
+                executorOffered = true
+            }
+        }
         // A repo rule is said in the page's words: the server's English does not explain it.
         let rule = (refusal.code ?? "").hasPrefix("repo_") ? t.reason("card_refused", code: refusal.code) : ""
         error = rule.isEmpty ? refusal.text : "repo: \(rule)"
+        if executor.isEmpty { error += " " + t["new_card_choose_executor"] }
     }
 
     public mutating func pickStarted() {

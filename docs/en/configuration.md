@@ -29,7 +29,10 @@ fleetdeck is configured with a single YAML file. This page lists every key it re
 | `workers.permission_mode` | string | unset (`auto`) | not one of the CLI's modes: `workers.permission_mode "%s" is not one of acceptEdits, auto, bypassPermissions, manual, dontAsk, plan` |
 | `workers.sandbox` | boolean | `false` (the worker runs **without** the sandbox) | not validated (must be a boolean) |
 | `workers.effort` | string | unset (the CLI's default) | not one of the CLI's levels: `workers.effort "%s" is not one of low, medium, high, xhigh, max` |
-| `default_executor` | string | `claude` | Choose claude, codex or junie for new cards. A disabled default is rejected. |
+| `default_executor` | string | `claude` | Choose claude, codex, junie or antigravity for new cards. A disabled default is rejected. |
+| `executors.antigravity.enabled` | boolean | `false` | Enable start and resume through `agy acp`. |
+| `executors.antigravity.model` | string | empty | Use an ID from `agy models`. Leave empty to use the CLI default. |
+| `helpers.antigravity.model` | string | empty | An empty value inherits the worker model. |
 | `executors.junie.enabled` | boolean | `true` | Allows Junie to start and resume sessions. |
 | `executors.junie.model` | string | `junie-lite` | Must appear in the Junie catalog at launch. No automatic replacement. |
 | `executors.junie.effort` | string | `Auto` | An unsupported effort prevents launch. |
@@ -54,6 +57,7 @@ fleetdeck is configured with a single YAML file. This page lists every key it re
 | `executors.codex.board_write` | boolean | `false` | additional board access only with `workspace-write` |
 | `executors.codex.approval_policy` | string | unset (Codex default) | `on-request` or `never`, as supported by the ordinary TUI |
 | `executors.codex.effort` | string | unset (Codex default) | one line, using a level supported by the model. Fleetdeck applies it through App Server on thread creation and resume |
+| `ui.executor_view` | string | `terminal` | Choose `terminal` or `chat` for new and resumed worker sessions. Other values fail validation. |
 | `ui.theme` | string | unset (follows the system) | `light` or `dark`: `ui.theme "%s" is not one of light, dark (or empty, to follow the system)` |
 | `ui.terminal_font_size` | integer | unset (12) | `ui.terminal_font_size must be between 9 and 24, got %d` |
 | `ui.accent` | string | unset (indigo) | `indigo`, `blue`, `teal`, `violet`, `rose` or `graphite`: `ui.accent "%s" is not one of indigo, blue, teal, violet, rose, graphite` |

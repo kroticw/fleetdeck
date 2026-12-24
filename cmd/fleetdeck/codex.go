@@ -104,8 +104,19 @@ func executors(o runOpts, cfg config.Config, claude orchestrator.Claude) *execut
 		}
 		adapters = append(adapters, a)
 	}
+	if o.antigravity != nil {
+		adapters = append(adapters, o.antigravity.Adapter())
+	}
 	if o.junie != nil {
 		adapters = append(adapters, o.junie.Adapter())
+	}
+	for i := range adapters {
+		o.views.wrap(&adapters[i], func() string {
+			if o.live != nil {
+				return o.live().UI.SessionView()
+			}
+			return cfg.UI.SessionView()
+		})
 	}
 	r, err := executor.NewRegistry(adapters...)
 	if err != nil {
@@ -117,12 +128,12 @@ func executors(o runOpts, cfg config.Config, claude orchestrator.Claude) *execut
 
 // Claude retains its legacy unprefixed session keys.
 func isClaude(id string) bool {
-	return !strings.HasPrefix(id, "codex:") && !strings.HasPrefix(id, "junie:")
+	return !strings.HasPrefix(id, "codex:") && !strings.HasPrefix(id, "junie:") && !strings.HasPrefix(id, "antigravity:")
 }
 
 // startsAny reports whether some executor here can start a session.
 func startsAny(r *executor.Registry) bool {
-	for _, id := range []executor.ID{executor.Claude, executor.Codex, executor.Junie} {
+	for _, id := range []executor.ID{executor.Claude, executor.Codex, executor.Junie, executor.Antigravity} {
 		if a, err := r.ForID(id); err == nil && a.Start != nil && a.Send != nil {
 			return true
 		}
@@ -196,7 +207,16 @@ func sessionRow(s executor.Session) listedSession {
 	if c := s.Context; c != nil {
 		listed.context = &transcript.Usage{Tokens: int(c.Value.Tokens), Window: int(c.Value.Window)}
 	}
+	if s.Executor == executor.Antigravity {
+		listed.view = "chat"
+		if s.Capabilities.Terminal {
+			listed.view = "terminal"
+		}
+	}
 	row.State = map[string]string{"working": "working", "idle": "idle", "error": "blocked"}[s.Activity]
+	if s.Executor == executor.Antigravity && (s.Activity == "waiting" || s.Activity == "unknown") {
+		row.State = s.Activity
+	}
 	switch s.NeedsHuman {
 	case executor.Yes:
 		row.Needs = new(s.Reason)

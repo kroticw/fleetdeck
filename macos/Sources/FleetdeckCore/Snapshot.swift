@@ -53,6 +53,7 @@ public struct Snapshot: Decodable, Sendable, Equatable {
 
     public var teamEnabled: Bool
     public var junieModel, junieHelperModel: String
+    public var antigravityEnabled: Bool
     public var junieEnabled: Bool
     public func junieLabel(helper: Bool) -> String {
         let id = helper ? junieHelperModel : junieModel
@@ -84,6 +85,7 @@ public struct Snapshot: Decodable, Sendable, Equatable {
     public var theme: String?
     public var glass: String?
     /// The terminals' type size (ui.terminal_font_size), 0 for the default.
+    public var executorView: String
     public var terminalFontSize: Int
     /// The accent preset (empty is indigo) and the terminals' ground ("dark",
     /// or empty to follow the theme).
@@ -97,10 +99,10 @@ public struct Snapshot: Decodable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case sessions, cards, starting, domains, orchestratorSession, fleet, fleets
-        case orphanCards, stoppedCards, boardError, boardCommits, canStartWork, teams, teamEnabled, junieModel, junieHelperModel, junieEnabled, codexEnabled, defaultExecutor
+        case orphanCards, stoppedCards, boardError, boardCommits, canStartWork, teams, teamEnabled, junieModel, junieHelperModel, junieEnabled, antigravityEnabled, codexEnabled, defaultExecutor
         case docsRevision, limits, limitsSource, limitsLabels, codexLimits, providers, usageError, usageErrorKind, build, at
         case daemonError, jobsError, language, theme, glass
-        case terminalFontSize, accent, terminalBackground
+        case executorView, terminalFontSize, accent, terminalBackground
         case orchestratorBriefPath, orchestratorBriefMissing, orchestratorBriefForeign
     }
 
@@ -118,6 +120,7 @@ public struct Snapshot: Decodable, Sendable, Equatable {
         teamEnabled = try c.decodeIfPresent(Bool.self, forKey: .teamEnabled) ?? false
         junieModel = try c.decodeIfPresent(String.self, forKey: .junieModel) ?? ""
         junieHelperModel = try c.decodeIfPresent(String.self, forKey: .junieHelperModel) ?? ""
+        antigravityEnabled = try c.decodeIfPresent(Bool.self, forKey: .antigravityEnabled) ?? false
         junieEnabled = try c.decodeIfPresent(Bool.self, forKey: .junieEnabled) ?? false
         codexEnabled = try c.decodeIfPresent(Bool.self, forKey: .codexEnabled) ?? false
         defaultExecutor = try c.decodeIfPresent(String.self, forKey: .defaultExecutor)
@@ -141,6 +144,7 @@ public struct Snapshot: Decodable, Sendable, Equatable {
         language = try c.decodeIfPresent(String.self, forKey: .language)
         theme = try c.decodeIfPresent(String.self, forKey: .theme)
         glass = try c.decodeIfPresent(String.self, forKey: .glass)
+        executorView = try c.decodeIfPresent(String.self, forKey: .executorView) ?? "terminal"
         terminalFontSize = try c.decodeIfPresent(Int.self, forKey: .terminalFontSize) ?? 0
         accent = try c.decodeIfPresent(String.self, forKey: .accent)
         terminalBackground = try c.decodeIfPresent(String.self, forKey: .terminalBackground)
@@ -318,6 +322,7 @@ public struct Session: Decodable, Sendable, Identifiable, Equatable {
     }
 
     public var short: String
+    public var executorView: String?
     public var sessionId: String?
     public var name: String?
     public var label: String?
@@ -356,7 +361,7 @@ public struct Session: Decodable, Sendable, Identifiable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case short, sessionId, name, label, state, tempo, model, cwd, needs, detail, lifecycle, lastState
+        case short, executorView, sessionId, name, label, state, tempo, model, cwd, needs, detail, lifecycle, lastState
         case repo, cardPath, cardId, fleets, silentFor, unansweredFor, inCall, context, costUSD
         case dying, waiting, stalled
     }
@@ -364,6 +369,7 @@ public struct Session: Decodable, Sendable, Identifiable, Equatable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         short = try c.decode(String.self, forKey: .short)
+        executorView = try c.decodeIfPresent(String.self, forKey: .executorView)
         sessionId = try c.decodeIfPresent(String.self, forKey: .sessionId)
         name = try c.decodeIfPresent(String.self, forKey: .name)
         label = try c.decodeIfPresent(String.self, forKey: .label)

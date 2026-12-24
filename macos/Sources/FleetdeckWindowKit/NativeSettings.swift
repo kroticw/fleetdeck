@@ -309,6 +309,7 @@ private struct SettingsMain: View {
                 CodexCard(model: model, page: page, helper: helpers)
             }
             .id(helpers)
+            AntigravityCard(model: model, page: page, helper: helpers)
             JunieCard(model: model, page: page, helper: helpers)
                 .id(helpers ? "junie-helper" : "junie-worker")
             if !helpers {
@@ -343,7 +344,7 @@ private struct HelperDefaults: View {
         let selected = page.list("helpers.allowed")
         Card {
             Titles(title: t["set_helper_defaults"], hint: t["set_helper_hint"], heading: true)
-            HelperChoices(selected: selected, codex: page.bool("executors.codex.enabled"), junie: page.bool("executors.junie.enabled"),
+            HelperChoices(selected: selected, codex: page.bool("executors.codex.enabled"), junie: page.bool("executors.junie.enabled"), antigravity: page.bool("executors.antigravity.enabled"),
                           junieLabel: page.junieModel(helper: true) == "junie-lite" ? "Junie Lite" : "Junie") { id in
                 let next = selected.contains(id) ? selected.filter { $0 != id } : selected + [id]
                 model.write("helpers.allowed", .list(next))
@@ -630,6 +631,10 @@ private struct LookCards: View {
             }
             Row(title: t["set_language"], hint: t["set_language_hint"], heading: true) {
                 Segmented(options: page.languages(t), chosen: page.string("ui.language"), label: t["set_language"]) { model.choose("ui.language", $0) }
+            }
+            Row(title: t["set_executor_view"], hint: t["set_executor_hint"], heading: true, stack: true) {
+                Segmented(options: page.executorViews(t), chosen: page.string("ui.executor_view") == "chat" ? "chat" : "terminal",
+                          label: t["set_executor_view"]) { model.choose("ui.executor_view", $0) }
             }
             Row(title: t["set_accent"], hint: t["set_accent_hint"], heading: true, stack: true) {
                 Swatches(model: model, chosen: page.accent)
@@ -1103,6 +1108,38 @@ private extension SettingWrite {
         case let l as [String]: self = .list(l)
         case let s as String: self = .string(s)
         default: self = .null
+        }
+    }
+}
+
+private struct AntigravityCard: View {
+    let model: SettingsModel
+    let page: SettingsPage
+    let helper: Bool
+
+    var body: some View {
+        let t = model.strings
+        let enabled = page.bool("executors.antigravity.enabled")
+        let key = helper ? "helpers.antigravity.model" : "executors.antigravity.model"
+        let catalog = page.antigravity?.models ?? []
+        let selected = page.string(key)
+        let error = [page.antigravity?.versionError, page.antigravity?.modelsError].compactMap { $0 }.first { !$0.isEmpty }
+        let available = page.antigravityModelAvailable(helper: helper)
+        Card {
+            HStack {
+                Titles(title: "Antigravity", hint: page.antigravity?.version ?? "", heading: true, small: false)
+                Spacer()
+                if !helper {
+                    Switch(on: enabled, label: "Antigravity") { model.write("executors.antigravity.enabled", .bool(!enabled)) }
+                }
+            }
+            if enabled {
+                Status(ok: error == nil && available, words: error ?? (available ? t["set_connected"] : t["agy_model_missing"]))
+                Field(label: t["set_model"]) {
+                    let choices = [SettingOption("", t[helper ? "agy_inherit" : "agy_auto"])] + catalog.map { SettingOption($0.id, $0.displayName ?? $0.id) }
+                    Select(options: choices, chosen: selected) { model.choose(key, $0) }
+                }
+            }
         }
     }
 }

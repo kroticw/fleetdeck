@@ -501,3 +501,14 @@ func TestACardMovedOnRefusesTheStageAndNamesNoSession(t *testing.T) {
 		t.Fatalf("the card names session %q after a refused write", c.Session)
 	}
 }
+
+func TestInteractiveDeliveryDoesNotSuggestReplay(t *testing.T) {
+	a := executor.Adapter{ID: executor.Antigravity, Send: func(context.Context, executor.Key, executor.Message) (executor.Receipt, error) {
+		return executor.Receipt{State: executor.DeliveryUnknown}, executor.ErrDeliveryUnknown
+	}}
+	var d Dispatcher
+	r, err := d.task(t.Context(), Result{}, a, "agy", "private message")
+	if err != nil || r.OK || len(r.Steps) != 1 || strings.Contains(r.Steps[0].Error, "private message") || strings.Contains(r.Steps[0].Error, "sending the task again") {
+		t.Fatal("uncertain delivery offered retry or exposed prompt")
+	}
+}

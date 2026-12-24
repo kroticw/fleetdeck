@@ -44,6 +44,9 @@ public enum SettingKind: Sendable {
 
 /// Every key the settings write, with its kind: the server's own list.
 public let settingKinds: [String: SettingKind] = [
+    "executors.antigravity.enabled": .bool,
+    "executors.antigravity.model": .string,
+    "helpers.antigravity.model": .string,
     "executors.junie.enabled": .bool,
     "executors.junie.model": .string,
     "executors.junie.effort": .string,
@@ -70,7 +73,7 @@ public let settingKinds: [String: SettingKind] = [
     "server.port": .int, "daemon.poll_interval": .string, "agent.command": .list, "agent.config_dir": .string,
     "statusline.wrap": .string, "statusline.rate_limits_path": .string,
     "ui.theme": .string, "ui.terminal_font_size": .int, "ui.accent": .string, "ui.glass": .string,
-    "ui.terminal_background": .string, "ui.language": .string,
+    "ui.terminal_background": .string, "ui.language": .string, "ui.executor_view": .string,
 ]
 
 /// A value as a write sends it.
@@ -235,6 +238,7 @@ public struct SettingsPage: Decodable, Equatable, Sendable {
     public var restart: [String]
     public var claude: ClaudeChoices
     public var codex: CodexChoices
+    public var antigravity: CodexChoices?
     public var junie: CodexChoices?
 
     public static func decode(_ data: Data) throws -> SettingsPage {
@@ -345,6 +349,12 @@ public struct SettingsPage: Decodable, Equatable, Sendable {
         return (false, codex.versionError.isEmpty ? t["set_not_found"] : codex.versionError)
     }
 
+    public func antigravityModelAvailable(helper: Bool) -> Bool {
+        let override = helper ? string("helpers.antigravity.model") : ""
+        let selected = override.isEmpty ? string("executors.antigravity.model") : override
+        return selected.isEmpty || antigravity?.models.contains { $0.id == selected } == true
+    }
+
     public func junieModel(helper: Bool) -> String {
         let id = string(helper ? "helpers.junie.model" : "executors.junie.model")
         return id.isEmpty ? "junie-lite" : id
@@ -362,6 +372,7 @@ public struct SettingsPage: Decodable, Equatable, Sendable {
 
     public func defaultExecutors() -> [SettingOption] {
         var options = [SettingOption("claude", "Claude Code"), SettingOption("codex", "Codex", disabled: !bool("executors.codex.enabled"))]
+        if bool("executors.antigravity.enabled") { options.append(SettingOption("antigravity", "Antigravity")) }
         if values["executors.junie.enabled"] != nil {
             options.append(SettingOption("junie", "Junie", disabled: !bool("executors.junie.enabled")))
         }
@@ -369,6 +380,10 @@ public struct SettingsPage: Decodable, Equatable, Sendable {
     }
 
     // --- the look -------------------------------------------------------------------------
+
+    public func executorViews(_ t: Strings) -> [SettingOption] {
+        [SettingOption("terminal", t["team_terminal"]), SettingOption("chat", t["set_native_chat"])]
+    }
 
     public func themes(_ t: Strings) -> [SettingOption] {
         [SettingOption("", t["set_theme_auto"]), SettingOption("light", t["set_theme_light"]), SettingOption("dark", t["set_theme_dark"])]

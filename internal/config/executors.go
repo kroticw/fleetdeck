@@ -35,6 +35,9 @@ func validateExecutors(c Config) error {
 	if id == executor.Codex && !c.Codex.Enabled {
 		return errors.New("default_executor codex requires executors.codex.enabled")
 	}
+	if id == executor.Antigravity && !c.Antigravity.Enabled {
+		return errors.New("default_executor antigravity requires executors.antigravity.enabled")
+	}
 	if id == executor.Junie && !c.Junie.Active() {
 		return errors.New("default_executor junie requires executors.junie.enabled")
 	}
@@ -86,7 +89,15 @@ type ModelChoice struct {
 	Effort string `yaml:"effort,omitempty"`
 }
 
+type AntigravityConfig struct {
+	Enabled bool   `yaml:"enabled"`
+	Model   string `yaml:"model,omitempty"`
+}
+
 type Helpers struct {
+	Antigravity struct {
+		Model string `yaml:"model,omitempty"`
+	} `yaml:"antigravity,omitempty"`
 	Allowed []string `yaml:"allowed,omitempty"`
 	Claude  struct {
 		Model          string `yaml:"model,omitempty"`
@@ -138,7 +149,7 @@ func (c Config) validateHelpers() error {
 	if h.Effort != "" && !slices.Contains(Efforts, h.Effort) {
 		return errors.New("invalid helpers.claude.effort")
 	}
-	for _, v := range []ModelChoice{{c.Junie.Model, c.Junie.Effort}, {c.Helpers.Junie.Model, c.Helpers.Junie.Effort}, {h.Model, h.Effort}} {
+	for _, v := range []ModelChoice{{Model: c.Antigravity.Model}, {Model: c.Helpers.Antigravity.Model}, {c.Junie.Model, c.Junie.Effort}, {c.Helpers.Junie.Model, c.Helpers.Junie.Effort}, {h.Model, h.Effort}} {
 		if strings.ContainsAny(v.Model+v.Effort, "\x00\r\n") || strings.HasPrefix(v.Model, "-") || strings.HasPrefix(v.Effort, "-") {
 			return errors.New("invalid model or effort")
 		}

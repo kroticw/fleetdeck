@@ -229,3 +229,13 @@ public struct TerminalPalette: Equatable, Sendable {
         return (Double(value >> 16 & 0xff) / 255, Double(value >> 8 & 0xff) / 255, Double(value & 0xff) / 255)
     }
 }
+
+/// agy expects the C0 byte even when the terminal negotiates extended keys.
+/// Preserve printable ASCII remappings such as Dvorak.
+public enum TerminalShortcut {
+    public static func expand(session: String, key: String, physicalO: Bool, controlOnly: Bool) -> UInt8? {
+        guard controlOnly, session.hasPrefix("antigravity:") else { return nil }
+        let layoutFallback = physicalO && (key.isEmpty || key == "\u{0f}" || key.unicodeScalars.first?.isASCII == false)
+        return key == "O" || key == "o" || layoutFallback ? 0x0f : nil
+    }
+}

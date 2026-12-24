@@ -1,14 +1,19 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/kroticw/fleetdeck/internal/antigravity"
 	"github.com/kroticw/fleetdeck/internal/board"
+	"github.com/kroticw/fleetdeck/internal/codexruntime"
 	"github.com/kroticw/fleetdeck/internal/executor"
 	"github.com/kroticw/fleetdeck/internal/fleet"
 	"github.com/kroticw/fleetdeck/internal/junie"
@@ -248,5 +253,119 @@ func TestJunieTransferRechecksModelAndWorkingDirectory(t *testing.T) {
 	}
 	if err = checkWorktree([]fleet.Fleet{f}, canonicalDir, "other", func(card board.Card) (string, error) { return resolve(t.Context(), card) }); err == nil {
 		t.Fatal("overlapping Junie checkout accepted")
+	}
+}
+
+func TestDisabledAntigravityNeverInterruptsCodex(t *testing.T) {
+	cfgPath, cfg, c, _ := twoFleetPanel(t, "")
+	cfg.Antigravity.Enabled = true
+	c.ApplySettings(cfg)
+	f := cfg.FleetList()[0]
+	const key = "codex:" + runtimeTestThread
+	path := filepath.Join(board.CardsDir(f.BoardPath), "T-001.md")
+	if err := os.WriteFile(path, []byte("---\nid: T-001\nstage: active\nexecutor: codex\nsession: "+key+"\n---\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	path, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	cli := "/isolated/agy"
+	o := runOpts{configPath: cfgPath, antigravity: antigravity.New(ctx, t.TempDir(), func() string { return cli }, func(executor.Role) (bool, string) { return c.Config().Antigravity.Enabled, "" })}
+	store, err := codexruntime.OpenStore(o.runtimeDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	owner, err := store.Acquire(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	if err = owner.Save(codexruntime.Record{Version: codexruntime.ProtocolVersion, Key: key, Role: executor.Worker, Board: filepath.Dir(filepath.Dir(path)), Card: path, CWD: t.TempDir(), Lifecycle: "live", PID: 123, ThreadID: runtimeTestThread, Nonce: "test-runtime-identity-32-bytes-long", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	source := executor.Adapter{ID: executor.Codex, List: func(context.Context) ([]executor.Session, error) {
+		return []executor.Session{{Executor: executor.Codex, Key: key, Lifecycle: "live", Activity: "working"}}, nil
+	}, Interrupt: func(context.Context, executor.Key) error { t.Fatal("unexpected interrupt"); return nil }}
+	registry, err := executor.NewRegistry(source, o.antigravity.Adapter())
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	disableDuringLookup := false
+	backend := transferBackend{registry: registry, rpc: func(_ context.Context, _ executor.Key, method string, _ any, out any) error {
+		switch method {
+		case "transfer.turn":
+			if disableDuringLookup {
+				cfg.Antigravity.Enabled = false
+				c.ApplySettings(cfg)
+			}
+			*out.(*[]string) = []string{"active-turn"}
+		case "transfer.interrupt":
+			calls++
+		default:
+			t.Fatal(method)
+		}
+		return nil
+	}}
+	ops := backend.operations(o, c, deadDaemon(t), f, nil, nil)
+	req := orchestrator.TransferRequest{Kind: "card", Card: path, ExpectedSession: key, Executor: "antigravity"}
+	tr := orchestrator.NewTransfers(t.TempDir())
+	view, err := tr.Do(ctx, f.Name, "", req, ops)
+	if err != nil || view.State != "waiting" || !view.CanInterrupt {
+		t.Fatal(view, err)
+	}
+	cfg.Antigravity.Enabled = false
+	c.ApplySettings(cfg)
+	_, err = tr.Do(ctx, f.Name, view.ID, orchestrator.TransferRequest{Action: "interrupt", Revision: view.Revision}, ops)
+	if calls != 0 || !errors.Is(err, executor.ErrUnavailable) {
+		t.Errorf("interrupts=%d err=%v", calls, err)
+	}
+	cfg.Antigravity.Enabled = true
+	c.ApplySettings(cfg)
+	disableDuringLookup = true
+	_, err = tr.Do(ctx, f.Name, view.ID, orchestrator.TransferRequest{Action: "interrupt", Revision: view.Revision}, ops)
+	if calls != 0 || !errors.Is(err, executor.ErrUnavailable) {
+		t.Errorf("disabled while fetching turn: interrupts=%d err=%v", calls, err)
+	}
+	disableDuringLookup = false
+	cfg.Antigravity.Enabled = true
+	c.ApplySettings(cfg)
+	cli = ""
+	if draft, e := ops.Inspect(ctx, req); !errors.Is(e, executor.ErrUnavailable) || draft.CanInterrupt {
+		t.Errorf("offered interrupt without agy: %+v %v", draft, e)
+	}
+}
+
+func TestAntigravityCheckoutClaimUsesCanonicalSessionKey(t *testing.T) {
+	ctx := t.Context()
+	_, cfg, _, _ := twoFleetPanel(t, "")
+	f := cfg.FleetList()[0]
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	session := executor.Session{Key: "antigravity:" + runtimeTestThread, NativeID: "native", CWD: dir, Executor: executor.Antigravity}
+	data, err := json.Marshal(map[string]any{"Session": session})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(root, runtimeTestThread+".json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(board.CardsDir(f.BoardPath), "T-002.md")
+	if err = os.WriteFile(path, []byte("---\nid: T-002\nstage: active\nexecutor: antigravity\nsession: antigravity:"+strings.ToUpper(runtimeTestThread)+"\n---\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	resolve := transferWorkdir(runOpts{antigravity: antigravity.New(ctx, root, nil, nil)}, reviewWorkdir(""))
+	lookup := func(card board.Card) (string, error) { return resolve(ctx, card) }
+	if err = checkWorktree([]fleet.Fleet{f}, t.TempDir(), "other", lookup); err != nil {
+		t.Fatal(err)
+	}
+	if err = checkWorktree([]fleet.Fleet{f}, dir, "other", lookup); err == nil {
+		t.Fatal("accepted worktree occupied by uppercase Antigravity key")
 	}
 }

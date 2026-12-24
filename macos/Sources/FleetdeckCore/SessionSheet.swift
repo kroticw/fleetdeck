@@ -20,12 +20,13 @@ public func metaLine(model: String?, cwd: String?) -> String {
 /// named by its short id, never by nothing.
 public struct SessionHead: Equatable, Sendable {
     public enum State: String, Sendable {
-        case waiting, idle, working
+        case waiting, idle, working, unreported
 
         /// The key of its words: the panel's own verdict, never recomputed.
         public var wordKey: String {
             switch self {
             case .waiting: "dock_state_waiting"
+            case .unreported: "dock_state_unreported"
             case .idle: "session_state_idle"
             case .working: "dock_state_working"
             }
@@ -44,7 +45,7 @@ public struct SessionHead: Equatable, Sendable {
             return SessionHead(mark: fromShort(short), title: short, state: .working, meta: "", cost: "", context: "")
         }
         let pending = snapshot?.participation(of: short)?.job.needsDelivery == true
-        let state: State = s.isWaiting || pending ? .waiting : s.state == "idle" ? .idle : .working
+        let state: State = s.isWaiting || pending ? .waiting : s.state == "idle" ? .idle : s.state == "unknown" ? .unreported : .working
         return SessionHead(mark: sessionMark(s), title: s.title, state: state, meta: metaLine(model: s.model, cwd: s.cwd),
                            cost: costLabel(s) ?? "", context: contextReading(s.context).map { "\($0.percent)%" } ?? "")
     }
@@ -171,14 +172,18 @@ public struct CodexRequest: Decodable, Equatable, Sendable {
         public var header: String?
         public var question: String?
         public var options: [String]
+        public var isOther: Bool
+        public var isSecret: Bool
 
-        enum CodingKeys: String, CodingKey { case id, header, question, options }
+        enum CodingKeys: String, CodingKey { case id, header, question, options, isOther, isSecret }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
             header = try c.decodeIfPresent(String.self, forKey: .header)
             question = try c.decodeIfPresent(String.self, forKey: .question)
+            isSecret = try c.decodeIfPresent(Bool.self, forKey: .isSecret) ?? false
+            isOther = try c.decodeIfPresent(Bool.self, forKey: .isOther) ?? false
             options = try c.decodeIfPresent([String].self, forKey: .options) ?? []
         }
     }
@@ -225,7 +230,7 @@ public struct CodexRequest: Decodable, Equatable, Sendable {
                 .compactMap { key, value in value.flatMap { $0.isEmpty ? nil : "\(t[key]): \($0)" } }
             return .approval(title: t[kind == "command" ? "request_command" : "request_file_change"],
                              command: command.flatMap { $0.isEmpty ? nil : $0 }, details: details)
-        case "userInput" where !questions.isEmpty:
+        case "userInput" where !questions.isEmpty && !questions.contains(where: \.isSecret):
             return .choose(questions)
         default:
             return .inTerminal(["\(t["request_in_terminal"]): \(method ?? "")"])
@@ -285,6 +290,15 @@ public struct RequestChoices: Equatable, Sendable {
 /// while some are shown (they can go without it waiting), at most every 3 s.
 public enum RequestPoll {
     public static let every: TimeInterval = 3
+
+    public static func due(session: String, snapshot: Snapshot?, transfer: TransferView?, shown: Bool, now: Date, last: Date?) -> Bool {
+        // A transfer sheet retains its opening snapshot. A later question
+        // must still be discovered while the source is finishing its turn.
+        let waitingForSource = transfer?.state == "waiting" && transfer?.source == session
+        let waits = waitingForSource || (snapshot == nil && (session.hasPrefix("antigravity:") || session.hasPrefix("codex:")))
+            || !(snapshot?.sessions.first { $0.short == session }?.needs ?? "").isEmpty
+        return due(waits: waits, shown: shown, now: now, last: last)
+    }
 
     public static func due(waits: Bool, shown: Bool, now: Date, last: Date?) -> Bool {
         guard waits || shown else { return false }

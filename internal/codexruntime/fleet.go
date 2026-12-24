@@ -29,7 +29,7 @@ func toolsFor(role executor.Role) []any {
 			props[key] = map[string]any{"type": "string"}
 		}
 		if name == "fleet_create_card" {
-			props["executor"] = map[string]any{"type": "string", "enum": []string{"claude", "codex", "junie"}}
+			props["executor"] = map[string]any{"type": "string", "enum": []string{"claude", "codex", "junie", "antigravity"}}
 		}
 		return map[string]any{"type": "function", "name": name, "description": description, "inputSchema": map[string]any{"type": "object", "properties": props, "additionalProperties": false, "required": append([]string{}, fields...)}}
 	}

@@ -168,7 +168,7 @@ func normalizeField(field, value string) (string, error) {
 	case "session":
 		_, key, err := executor.ParseKey(value)
 		if err != nil {
-			return "", fmt.Errorf("session must be a short id of 6 to 12 hex digits or a Codex or Junie session key, got %q", value)
+			return "", fmt.Errorf("session must be a short id of 6 to 12 hex digits or a Codex, Junie or Antigravity session key, got %q", value)
 		}
 		normalized = string(key)
 	case "repo":

@@ -30,7 +30,7 @@ func reviewWorkdir(jobStore string, stateDir ...string) func(ctx context.Context
 			}
 			return c.Worktree, nil
 		}
-		if strings.HasPrefix(c.Session, "junie:") {
+		if strings.HasPrefix(c.Session, "antigravity:") || strings.HasPrefix(c.Session, "junie:") {
 			return "", errors.New(noWorktree)
 		}
 		if !isClaude(c.Session) {

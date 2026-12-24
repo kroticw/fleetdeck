@@ -378,10 +378,10 @@ public func capsuleModel(build: Build?, fleet: String, fleets: [FleetEntry], lim
         update: update.isEmpty ? nil : .init(text: t["update_available"].replacingOccurrences(of: "{version}", with: update),
                                              action: t["update_button"]),
         counters: [
-            .init(text: "\(counts.waiting)\(counts.unknown > 0 ? "+?" : "") \(t["waiting_count"])",
+            .init(text: "\(counts.waiting)\(counts.unknown > 0 ? "+?" : "") \(t.counterVerb(counts.waiting, singular: "ждёт ответа", key: "waiting_count"))",
                   color: counts.waiting > 0 ? colors.attn : colors.muted),
             counts.stalled > 0
-                ? .init(text: "\(counts.stalled) \(t["stalled_count"])", color: colors.attn)
+                ? .init(text: "\(counts.stalled) \(t.counterVerb(counts.stalled, singular: "остановилась", key: "stalled_count"))", color: colors.attn)
                 : .init(text: "0 \(t["stalled_count"])", color: colors.muted, hollow: true),
         ],
         theme: .init(label: t["set_theme"], choice: theme ?? "system", light: t["set_theme_light"], system: t["set_theme_auto"],

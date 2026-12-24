@@ -77,7 +77,9 @@ public enum TerminalProtocol {
         4401: "terminal_key_refused",
         4403: "terminal_token_refused",
         4404: "terminal_no_session",
+        4409: "terminal_mismatch",
         4503: "terminal_daemon_unavailable",
+        4504: "terminal_unconfirmed",
     ]
 
     /// What a stream's end says on screen, as closeMessage in web/js/liveterminal.js.

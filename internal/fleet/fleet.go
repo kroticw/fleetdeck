@@ -109,6 +109,9 @@ func Validate(fleets []Fleet) error {
 			})
 		}
 		names[f.Name] = i
+		if strings.HasPrefix(f.Orchestrator, "antigravity:") {
+			return invalid(i, "Antigravity cannot orchestrate a fleet")
+		}
 		if strings.HasPrefix(f.Orchestrator, "junie:") {
 			return invalid(i, "Junie can only run as a worker")
 		}

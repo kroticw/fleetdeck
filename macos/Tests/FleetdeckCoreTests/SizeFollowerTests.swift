@@ -940,3 +940,53 @@ private func afterOwnSize() -> Client {
     client.follower.ready(writable: true)
     #expect(client.resizes.isEmpty)
 }
+
+@Test func streamedCyrillicUpdatesSurviveDockResize() {
+    let sentence = "Дизайнера не завезли, зато работаю. Если серьёзно — терминал Antigravity выглядит как есть, а если это проверка возврата в чат, то сообщение дошло, всё на месте."
+    let terminal = makeTerminal(51, 16)
+    for cols in [51, 144, 56] {
+        terminal.terminalLock.withLock { terminal.resize(cols: cols, rows: 16) }
+        let width = cols - 1
+        let cells = Array(sentence)
+        let starts = stride(from: 0, to: cells.count, by: width)
+        for start in starts {
+            let line = start / width + 1
+            feed(terminal, bytes("\u{1b}[\(line);1H\u{1b}[2K" + String(repeating: "?", count: min(cells.count - start, width)))[...])
+        }
+        for start in starts {
+            let end = min(cells.count, start + width)
+            for offset in stride(from: start, to: end, by: 7) {
+                let patch = String(cells[offset..<min(end, offset + 7)])
+                let address = "\u{1b}[\(start / width + 1);\(offset - start + 1)H"
+                for byte in (address + patch).utf8 { feed(terminal, [byte][...]) }
+            }
+        }
+        #expect(screen(terminal).prefix((cells.count + width - 1) / width).joined() == sentence)
+    }
+}
+
+@Test func terminalResizesAfterSplitSynchronizedPaint() {
+    var paint = CsiScanner()
+    for byte in "\u{1b}[?2026h".utf8 { paint.scan([byte][...]) { _, _ in } }
+    #expect(paint.synchronized)
+    for byte in "Дизайнера\u{1b}[2;5Hтекст".utf8 { paint.scan([byte][...]) { _, _ in } }
+    #expect(paint.synchronized)
+    for byte in "\u{1b}[?2026l".utf8 { paint.scan([byte][...]) { _, _ in } }
+    #expect(!paint.synchronized)
+    #expect(paint.completedPaints == 1)
+    paint.scan(bytes("\u{1b}[?2026hтекст\u{1b}[?2026l")[...]) { _, _ in }
+    #expect(paint.completedPaints == 2)
+}
+
+@Test func resizeResponseKeepsByteOrderUntilTheFrameIsComplete() {
+    var paint = GridRepaint()
+    let parts = bytes("\u{1b}[?2026h\u{1b}[3;1HДизайнера не завезли\u{1b}[?2026l")
+    for i in parts.indices {
+        let ready = paint.append([parts[i]][...])
+        #expect(ready == (i == parts.count - 1))
+    }
+    #expect(paint.bytes == parts)
+    var plain = GridRepaint()
+    let ready = plain.append(bytes("ready")[...])
+    #expect(ready)
+}

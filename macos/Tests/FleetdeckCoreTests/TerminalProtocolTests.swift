@@ -49,3 +49,9 @@ private func object(_ text: String) throws -> [String: AnyHashable] {
     #expect(gate.next(Geometry(cols: 100, rows: 24)) == Geometry(cols: 100, rows: 24))
     #expect(gate.next(Geometry(cols: 100, rows: 24)) == nil)
 }
+
+@Test func terminalIdentityFailuresExplainWhyInputIsRefused() {
+    let ru = Strings(language: "ru")
+    #expect(TerminalProtocol.closeMessage(code: 4409, reason: "", strings: ru).contains("другую беседу"))
+    #expect(TerminalProtocol.closeMessage(code: 4504, reason: "").contains("login"))
+}

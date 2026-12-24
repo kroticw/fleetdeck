@@ -304,3 +304,39 @@ func TestLiveHelperSurvivesUnreadableJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestChatFollowUpAndHistory(t *testing.T) {
+	dir := t.TempDir()
+	cli := filepath.Join(dir, "junie")
+	if err := os.WriteFile(cli, []byte(`#!/bin/sh
+if [ "$1" = list-models ]; then echo '{"models":[{"id":"junie-lite","displayName":"Junie Lite"}]}';exit 0;fi
+printf '%s\n' '{"hook_event_name":"SessionStart","session_id":"chat"}' '{"hook_event_name":"UserPromptSubmit","session_id":"chat","prompt":"start"}' '{"hook_event_name":"Stop","session_id":"chat","last_assistant_message":"ready"}' >> "$EVENT_FILE"
+printf 'Type your prompt   Junie Lite'
+IFS= read -r line
+case "$line" in *followup*) ;; *) exit 1;; esac
+printf '%s\n' '{"hook_event_name":"UserPromptSubmit","session_id":"chat","prompt":"followup"}' '{"hook_event_name":"Stop","session_id":"chat","last_assistant_message":"finished"}' >> "$EVENT_FILE"
+IFS= read -r line
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	m := New(t.Context(), dir, cli)
+	a := m.Adapter()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	s, err := a.Start(ctx, executor.StartRequest{Role: executor.Worker, CWD: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = a.Stop(t.Context(), s.Key) }()
+	t.Setenv("EVENT_FILE", m.path(s.Key, "events"))
+	for i, text := range []string{"start", "followup"} {
+		r, e := a.Send(ctx, s.Key, executor.Message{OperationID: text, Text: text, First: i == 0})
+		if e != nil || r.State != executor.Accepted {
+			t.Fatal(i, r, e)
+		}
+	}
+	entries, err := a.History(ctx, s.Key)
+	if err != nil || len(entries) != 4 || entries[2].Text != "followup" || entries[3].Text != "finished" {
+		t.Fatal(entries, err)
+	}
+}

@@ -29,7 +29,10 @@ fleetdeck настраивается одним YAML-файлом. Эта стр
 | `workers.permission_mode` | строка | не задано (`auto`) | не один из режимов CLI: `workers.permission_mode "%s" is not one of acceptEdits, auto, bypassPermissions, manual, dontAsk, plan` |
 | `workers.sandbox` | булево | `false` (исполнитель работает **без** песочницы) | не проверяется (должно быть булевым) |
 | `workers.effort` | строка | не задано (умолчание CLI) | не один из уровней CLI: `workers.effort "%s" is not one of low, medium, high, xhigh, max` |
-| `default_executor` | строка | `claude` | Для новых карточек доступны claude, codex и junie. Выключенного исполнителя выбрать нельзя. |
+| `default_executor` | строка | `claude` | Для новых карточек доступны claude, codex, junie и antigravity. Выключенного исполнителя выбрать нельзя. |
+| `executors.antigravity.enabled` | логическое | `false` | Включает запуск и возобновление через `agy acp`. |
+| `executors.antigravity.model` | строка | пусто | Идентификатор из `agy models`. Пустое значение оставляет выбор за Antigravity. |
+| `helpers.antigravity.model` | строка | пусто | Если пусто, помощник наследует модель исполнителя. |
 | `executors.junie.enabled` | логическое | `true` | Разрешает запуск и возобновление сессий Junie. |
 | `executors.junie.model` | строка | `junie-lite` | При запуске модель должна быть в каталоге Junie. Автоматической замены нет. |
 | `executors.junie.effort` | строка | `Auto` | Неподдерживаемое значение блокирует запуск. |
@@ -54,6 +57,7 @@ fleetdeck настраивается одним YAML-файлом. Эта стр
 | `executors.codex.board_write` | логическое | `false` | дополнительный доступ к доске только при `workspace-write` |
 | `executors.codex.approval_policy` | строка | умолчание Codex | `on-request` или `never`, поддерживаемые обычным TUI |
 | `executors.codex.effort` | строка | умолчание Codex | одна строка с уровнем, который поддерживает модель. Fleetdeck задаёт его через App Server при создании и возобновлении треда |
+| `ui.executor_view` | строка | `terminal` | Режим новых и возобновлённых сессий исполнителей. Допустимы `terminal` и `chat`. Другие значения отклоняются. |
 | `ui.theme` | строка | не задано (как в системе) | `light` или `dark`: `ui.theme "%s" is not one of light, dark (or empty, to follow the system)` |
 | `ui.terminal_font_size` | целое | не задано (12) | `ui.terminal_font_size must be between 9 and 24, got %d` |
 | `ui.accent` | строка | не задано (индиго) | `indigo`, `blue`, `teal`, `violet`, `rose` или `graphite`: `ui.accent "%s" is not one of indigo, blue, teal, violet, rose, graphite` |

@@ -361,7 +361,7 @@ final class CardSheetModel {
 
     func assignExecutor(_ value: String) {
         guard let client, let snapshot, pending["executor"] == nil,
-              card?.executorChange(to: value, codexEnabled: snapshot.codexEnabled, junieEnabled: snapshot.junieEnabled) == .assign else { return }
+              card?.executorChange(to: value, codexEnabled: snapshot.codexEnabled, junieEnabled: snapshot.junieEnabled, antigravityEnabled: snapshot.antigravityEnabled) == .assign else { return }
         let path = current
         nextToken += 1
         let token = nextToken
@@ -525,6 +525,7 @@ final class CardSheetModel {
         guard let endpoints else { return }
         attachedShort = author.short
         dockRequests.bind(author.short, endpoints, strings)
+        dockRequests.configure(snapshot)
         // No reconnect, as the page's xterm: folding and opening attaches anew.
         let made = LiveTerminal(endpoints: endpoints, short: author.short, reconnect: false, fontKey: dockFontKey,
                                 strings: strings, palette: TerminalPalette(themeChoice: themeChoice, snapshot: snapshot))
@@ -538,6 +539,7 @@ final class CardSheetModel {
             made.cards = snapshot.cards
             made.configuredFontSize = snapshot.terminalFontSize
         }
+        dockRequests.observe(made)
         terminal = made
     }
 
@@ -713,10 +715,10 @@ struct StateDot: View {
     var body: some View {
         Group {
             switch state {
-            case .dead, .unknown: Circle().strokeBorder(Design.textFaint, lineWidth: 1.5)
+            case .dead, .unknown, .unreported: Circle().strokeBorder(Design.textFaint, lineWidth: 1.5)
             case .waiting: Circle().fill(Design.attn)
             case .stalled: Circle().fill(Design.danger)
-            case .working: Circle().fill(Design.ok)
+            case .working, .idle: Circle().fill(Design.ok)
             case .orchestrator: Circle().fill(accent.color)
             case .stopped: Circle().fill(Design.textFaint)
             }
@@ -1006,19 +1008,19 @@ private struct CardPane: View {
 
     private func executorField(_ t: Strings) -> some View {
         field(t["new_card_executor"]) {
-            choice("executor", ["claude", "codex", "junie"], .executor)
-                .disabled(model.pending["executor"] != nil || !["claude", "codex", "junie"].contains { canChoose($0) })
+            choice("executor", ["claude", "codex", "junie"] + (model.snapshot?.antigravityEnabled == true ? ["antigravity"] : []), .executor)
+                .disabled(model.pending["executor"] != nil || !["claude", "codex", "junie", "antigravity"].contains { canChoose($0) })
                 .accessibilityLabel(t["new_card_executor"])
         }
     }
 
     private func canChoose(_ target: String) -> Bool {
-        model.card?.executorChange(to: target, codexEnabled: model.snapshot?.codexEnabled == true, junieEnabled: model.snapshot?.junieEnabled == true) != nil
+        model.card?.executorChange(to: target, codexEnabled: model.snapshot?.codexEnabled == true, junieEnabled: model.snapshot?.junieEnabled == true, antigravityEnabled: model.snapshot?.antigravityEnabled == true) != nil
     }
 
     private func chooseExecutor(_ target: String) {
         guard let card = model.card, let snapshot = model.snapshot,
-              let action = card.executorChange(to: target, codexEnabled: snapshot.codexEnabled, junieEnabled: snapshot.junieEnabled) else { return }
+              let action = card.executorChange(to: target, codexEnabled: snapshot.codexEnabled, junieEnabled: snapshot.junieEnabled, antigravityEnabled: snapshot.antigravityEnabled) else { return }
         switch action {
         case .assign: model.assignExecutor(target)
         case .transfer: transfer = WorkerTransfer(card: card, snapshot: snapshot, target: target)
@@ -1044,6 +1046,7 @@ private struct CardPane: View {
         let shown = model.shown(field)
         func title(_ value: String) -> String {
             guard id == .executor else { return value }
+            if value == "antigravity" { return "Antigravity" }
             return value == "junie" ? (model.snapshot?.junieLabel(helper: false) ?? "Junie") : (value == "codex" ? "Codex" : "Claude Code")
         }
         return Menu {
@@ -1101,20 +1104,21 @@ struct HelperChoices: View {
     let selected: [String]
     let codex: Bool
     let junie: Bool
+    let antigravity: Bool
     let junieLabel: String
     let pick: (String) -> Void
     @Environment(\.accent) private var accent
 
     var body: some View {
         Flow(spacing: 6) {
-            ForEach(["claude", "codex", "junie"], id: \.self) { id in
+            ForEach(["claude", "codex", "junie"] + (antigravity || selected.contains("antigravity") ? ["antigravity"] : []), id: \.self) { id in
                 let on = selected.contains(id)
-                let enabled = id == "claude" || (id == "codex" ? codex : junie)
+                let enabled = id == "claude" || (id == "codex" ? codex : (id == "antigravity" ? antigravity : junie))
                 Button { pick(id) } label: {
                     HStack(spacing: 6) {
                         Image(systemName: on ? "checkmark.circle.fill" : "circle")
                             .foregroundStyle(on ? accent.color : Design.textFaint)
-                        Text(id == "claude" ? "Claude Code" : (id == "codex" ? "Codex" : junieLabel))
+                        Text(id == "junie" ? junieLabel : (id == "antigravity" ? "Antigravity" : (id == "codex" ? "Codex" : "Claude Code")))
                             .font(Design.ui(Design.fsSm, .medium))
                             .foregroundStyle(on ? accent.strong : Design.textMuted)
                     }
@@ -1144,7 +1148,7 @@ private struct TeamSection: View {
             if card.stage != "done", let snap = model.snapshot {
                 Text(t["team_title"].uppercased())
                     .font(Design.ui(Design.fs2xs, .semibold)).tracking(0.8).foregroundStyle(Design.textFaint)
-                HelperChoices(selected: allowed, codex: snap.codexEnabled, junie: snap.junieEnabled,
+                HelperChoices(selected: allowed, codex: snap.codexEnabled, junie: snap.junieEnabled, antigravity: snap.antigravityEnabled,
                               junieLabel: snap.junieLabel(helper: true)) { id in
                     model.changeTeam(allowed.contains(id) ? "deny" : "allow", provider: id)
                 }
@@ -1284,7 +1288,7 @@ private struct MetaRow: View {
                     Text(session).font(Design.mono(Design.fsXs)).frame(height: 24)
                 }
             }
-            if card.workerExecutor == "junie", !session.isEmpty, !standing.orphan, !standing.stopped,
+            if ["junie", "antigravity"].contains(card.workerExecutor), !session.isEmpty, !standing.orphan, !standing.stopped,
                card.stage != "done", model.snapshot?.teamEnabled == true {
                 Button(t["team_stop"]) { model.changeTeam("stopWorker") }
                     .buttonStyle(ChipButtonStyle()).disabled(model.updatingTeam)
@@ -1295,7 +1299,7 @@ private struct MetaRow: View {
                 switch live {
                 case .working: Badge(text: t[live.wordKey], fill: accent.soft, foreground: accent.color, dot: true)
                 case .waiting: Badge(text: t[live.wordKey], fill: Design.attnSoft, foreground: Design.attn, dot: true)
-                case .stalled: Badge(text: t[live.wordKey], dot: true)
+                case .stalled, .idle, .unreported: Badge(text: t[live.wordKey], dot: true)
                 }
             }
         }
@@ -1501,7 +1505,6 @@ private struct Dock: View {
                 VStack(spacing: 0) {
                     DockHandle(model: model, place: place)
                     if model.dockOpen {
-                        RequestPanel(model: model.dockRequests)
                         DockBody(model: model)
                     }
                 }
@@ -1606,7 +1609,6 @@ private struct DockHandle: View {
                     .disabled(!room)
                     .accessibilityLabel(t["dock_right"]).help(room ? t["dock_right"] : t["dock_right_no_room"])
             }
-            RequestButton(model: model.dockRequests)
             Button(model.dockOpen ? t["dock_close"] : t["dock_open"]) { model.setOpen(!model.dockOpen) }
                 .buttonStyle(CapsuleButtonStyle())
                 .measured(model, "control")
@@ -1623,10 +1625,11 @@ private struct DockBody: View {
         let state = model.authorState ?? .unknown
         Group {
             if CardDock.hasTerminal(state) {
-                if let terminal = model.terminal {
-                    TerminalHost(terminal: terminal) { model.placed($0) }
-                        .id(ObjectIdentifier(terminal))
-                        .padding(Design.gapSm)
+                if let short = model.author?.short, let api = model.endpoints {
+                    ExecutorChat(short: short, endpoints: api, strings: t, snapshot: model.snapshot,
+                                 pending: model.dockRequests, terminal: model.terminal, placed: model.placed)
+                        .id(short)
+                        .padding(model.dockRequests.terminalMode ? 0 : Design.gapSm)
                         .measured(model, "term")
                 } else {
                     Color.clear.measured(model, "term")
@@ -1737,8 +1740,12 @@ private final class NativeCardSheet {
     /// else but the terminal, where it is the session's; Cmd+F opens the find
     /// bar over a document; Left and Right move between tabs when no control
     /// has the keys.
-    private func key(_ event: NSEvent) -> Bool {
+    func key(_ event: NSEvent) -> Bool {
         guard let responder = ours(event) else { return false }
+        if event.keyCode == 53 {
+            if let input = responder as? ChatTextView, input.hasMarkedText() { return false }
+            if model.dockRequests.chatDraft?.dismissMenu() == true { return true }
+        }
         let inTerminal = (model.terminal.map { (responder as? NSView)?.isDescendant(of: $0) ?? false }) ?? false
         let inField = (responder as? NSTextView)?.isFieldEditor == true
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -1930,6 +1937,9 @@ public func testNativeCardRun(_ pointer: UnsafeMutableRawPointer, _ command: Uns
     let text = autoreleasepool {
         MainActor.assumeIsolated {
             let made = cardSheet(pointer)
+            if command == "chat-escape" {
+                return probeChatEscape(made.host, made.model.dockRequests, made.key)
+            }
             if command.hasPrefix("snapshot:"), let snap = try? Snapshot.decode(Data(command.dropFirst("snapshot:".count).utf8)) {
                 made.model.apply(snap)
             } else if command.hasPrefix("docs:"), let docs = try? JSONDecoder().decode([Doc].self, from: Data(command.dropFirst("docs:".count).utf8)) {

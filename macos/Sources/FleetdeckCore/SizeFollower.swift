@@ -50,6 +50,9 @@ public struct CsiScanner: Sendable {
     private var current = 0
     private var sub = false
     private var plain = true
+    private var privateMode = false
+    public private(set) var synchronized = false
+    public private(set) var completedPaints = 0
 
     public init() {}
 
@@ -66,6 +69,7 @@ public struct CsiScanner: Sendable {
                     current = 0
                     sub = false
                     plain = true
+                    privateMode = false
                 case 0x1B: break
                 case 0x5D, 0x50, 0x58, 0x5E, 0x5F: state = .string // OSC, DCS, SOS, PM, APC
                 default: state = .ground
@@ -82,11 +86,21 @@ public struct CsiScanner: Sendable {
                     current = 0
                     sub = false
                 case 0x3A: sub = true // :
-                case 0x3C...0x3F, 0x20...0x2F: plain = false // a private prefix or an intermediate
+                case 0x3F:
+                    privateMode = plain && current == 0 && params.isEmpty
+                    plain = false
+                case 0x3C...0x3E, 0x20...0x2F: plain = false // a private prefix or an intermediate
                 case 0x40...0x7E:
                     state = .ground
                     params.append(current)
                     if plain { found(byte, params) }
+                    if privateMode && params.contains(2026) {
+                        if byte == 0x68 { synchronized = true }
+                        if byte == 0x6C && synchronized {
+                            synchronized = false
+                            completedPaints &+= 1
+                        }
+                    }
                 case 0x1B: state = .escape
                 case 0x18, 0x1A: state = .ground
                 case 0x00...0x1F, 0x7F: break // executed or ignored, the sequence goes on
@@ -176,6 +190,8 @@ public final class SizeFollower {
     private var streamRow = 0
     private var streamLowest: Int?
     private var scanner = CsiScanner()
+    public var painting: Bool { scanner.synchronized }
+    public var completedPaints: Int { scanner.completedPaints }
 
     public init(timers: TerminalTimers, host: Host) {
         self.timers = timers
@@ -282,6 +298,17 @@ public final class SizeFollower {
     // --- the pane -----------------------------------------------------------------------
 
     /// The pane changed size: followed once it has been still for settleMs.
+    /// Ask a synchronized application to paint the target grid before the
+    /// local emulator discards the columns in its current frame.
+    public func requestGrid(_ size: Geometry) -> Bool {
+        guard stream == .open, !observer, gate?.next(size) != nil else { return false }
+        cancel(&settle)
+        sendSize(size)
+        shortOfPane = false
+        standUp()
+        return true
+    }
+
     public func paneMoved() {
         cancel(&settle)
         settle = timers.after(Self.settleMs) { [weak self] in self?.followPane() }
@@ -427,5 +454,22 @@ public final class SizeFollower {
             }
         }
         return widest
+    }
+}
+
+/// A resize response can split the synchronized-output marker, a character,
+/// or both. Hold only this first frame. Plain output needs no buffering.
+public struct GridRepaint {
+    public private(set) var bytes: [UInt8] = []
+    private var scanner = CsiScanner()
+    private static let start = Array("\u{1b}[?2026h".utf8)
+
+    public init() {}
+
+    public mutating func append(_ part: ArraySlice<UInt8>) -> Bool {
+        bytes.append(contentsOf: part)
+        if bytes.count >= 1 << 20 { return true }
+        scanner.scan(part) { _, _ in }
+        return !scanner.synchronized && !Self.start.starts(with: bytes)
     }
 }

@@ -57,6 +57,7 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
     /// Opens a card by its path, when a wiki link is clicked.
     public var openCard: ((String) -> Void)?
     /// The bridge has attached.
+    var onEnd: ((String, Bool) -> Void)?
     public var onReady: (() -> Void)?
     /// Any of the state below changed.
     public var onStateChange: (() -> Void)?
@@ -101,6 +102,8 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
     private var failures = 0
     private var connecting: Task<Void, Never>?
     private var retry: Task<Void, Never>?
+    private var reflow: GridRepaint?
+    private var pendingGrid: Task<Void, Never>?
     private var sizeNoteTimer: Task<Void, Never>?
     private var sizeNoteDue = false
     private var sizeNoteAtLimit = false
@@ -160,7 +163,7 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
         terminal = view
         super.init(frame: .zero)
         view.pasteImage = { [weak self] in self?.pasteImage() ?? false }
-        terminal.autoresizingMask = [.width, .height]
+        if !short.hasPrefix("antigravity:") { terminal.autoresizingMask = [.width, .height] }
         terminal.terminalDelegate = self
         // Plain addresses are no links: the window opens nothing for them.
         terminal.linkReporting = .none
@@ -183,12 +186,16 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
     /// attached at the size the pane gives.
     public func open() {
         terminal.frame = bounds
+        streamError = ""
         openStream()
     }
 
     /// Lets go of everything: no socket, task or timer is left.
     public func stop() {
         opening += 1
+        pendingGrid?.cancel()
+        pendingGrid = nil
+        reflow = nil
         for task in [connecting, retry, sizeNoteTimer] { task?.cancel() }
         connecting = nil
         retry = nil
@@ -238,7 +245,7 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
         case .token(let value): token = value
         case .refused(let why):
             let said = "\(strings["terminal_token_unavailable"]): \(why)"
-            if reconnect { tryAgain(said) } else { setStreamError(said) }
+            if reconnect { tryAgain(said) } else { setStreamError(said); onEnd?(said, false) }
             return
         }
         // The pane's own size, because attaching sets the session's for everyone.
@@ -258,10 +265,12 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
                     // Appended, never redrawn: the session's own output, in order.
                     // feed parses before it returns, so the piece is drawn once it is back.
                     let bytes = ArraySlice([UInt8](data))
-                    let piece = follower.arrived()
-                    mouseEncoding.feed(bytes)
-                    terminal.feed(byteArray: bytes)
-                    follower.parse(bytes, piece: piece)
+                    if reflow != nil {
+                        if reflow?.append(bytes) == true { fitGrid() }
+                    } else {
+                        feed(bytes)
+                        if pendingGrid != nil && !follower.painting { requestGrid() }
+                    }
                 case .string(let text):
                     control(text)
                 @unknown default:
@@ -321,6 +330,7 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
     /// The terminal stays as it was: the last thing the session said is often
     /// what the operator needs while reading why it stopped.
     private func closed(code: Int, reason: String) {
+        let wasAttached = attached
         socket = nil
         follower.closed()
         attached = false
@@ -330,6 +340,7 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
             tryAgain(strings[TerminalReconnect.retriedKey(code)])
         } else {
             setStreamError(TerminalProtocol.closeMessage(code: code, reason: reason, strings: strings))
+            onEnd?(streamError, wasAttached)
         }
     }
 
@@ -422,6 +433,7 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard event.type == .keyDown, window?.firstResponder === terminal else { return super.performKeyEquivalent(with: event) }
         let flags = event.modifierFlags
+        if expandAttachment(event) { return true }
         guard let step = TerminalFont.step(key: event.charactersIgnoringModifiers ?? "", command: flags.contains(.command),
                                            control: flags.contains(.control), option: flags.contains(.option)) else {
             return super.performKeyEquivalent(with: event)
@@ -475,7 +487,62 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
     public override func setFrameSize(_ newSize: NSSize) {
         let moved = newSize != frame.size
         super.setFrameSize(newSize)
-        if moved { follower.paneMoved() }
+        guard moved else { return }
+        guard short.hasPrefix("antigravity:") else { follower.paneMoved(); return }
+        // A synchronized repaint addresses the old grid until its final
+        // CSI ? 2026 l. Clamping those columns mid-frame loses text.
+        guard reflow == nil else { return }
+        guard attached && follower.painting else { fitGrid(); return }
+        if pendingGrid == nil {
+            pendingGrid = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled else { return }
+                self?.fitGrid()
+            }
+        }
+    }
+
+    private func feed(_ bytes: ArraySlice<UInt8>) {
+        let piece = follower.arrived()
+        mouseEncoding.feed(bytes)
+        let previous = follower.completedPaints
+        terminal.feed(byteArray: bytes)
+        follower.parse(bytes, piece: piece)
+        if short.hasPrefix("antigravity:"), !follower.painting, previous != follower.completedPaints {
+            refreshPaint()
+        }
+    }
+
+    // SwiftTerm's Core Graphics path draws a snapshot, not the live buffer.
+    // A same-size layout updates its cursor and snapshot without changing
+    // the cell count. Metal owns its snapshot and needs only a frame request.
+    private func refreshPaint() {
+        if !terminal.isUsingMetalRenderer && !terminal.inLiveResize {
+            terminal.setFrameSize(terminal.frame.size)
+        }
+        terminal.requestRedraw()
+    }
+
+    public override func viewDidUnhide() {
+        super.viewDidUnhide()
+        if short.hasPrefix("antigravity:") { refreshPaint() }
+    }
+
+    private func requestGrid() {
+        guard writable, let cell = cell(), bounds.width > 0, bounds.height > 0 else { fitGrid(); return }
+        let size = Geometry(cols: Int(bounds.width / cell.width), rows: Int(bounds.height / cell.height))
+        guard size.cols > 2, size.rows > 1, follower.requestGrid(size) else { fitGrid(); return }
+        reflow = GridRepaint()
+    }
+
+    private func fitGrid() {
+        pendingGrid?.cancel()
+        pendingGrid = nil
+        let redraw = reflow
+        reflow = nil
+        terminal.frame = bounds
+        if let redraw, !redraw.bytes.isEmpty { feed(redraw.bytes[...]) }
+        follower.paneMoved()
     }
 
     public override func layout() {
@@ -575,10 +642,20 @@ public final class LiveTerminal: NSView, TerminalViewDelegate {
         return true
     }
 
+    private func expandAttachment(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, let window, event.window === window, window.firstResponder === terminal,
+              let byte = TerminalShortcut.expand(session: short, key: event.charactersIgnoringModifiers ?? "",
+                  physicalO: event.keyCode == kVK_ANSI_O,
+                  controlOnly: event.modifierFlags.intersection([.control, .option, .shift, .command]) == .control) else { return false }
+        send(source: terminal, data: [byte])
+        return true
+    }
+
     // SwiftTerm encodes Ctrl with the active layout. Recognize the physical
     // V key too, but leave every non-image keystroke to the terminal.
     private func handleInput(_ event: NSEvent) -> Bool {
         if event.type == .scrollWheel { return followWheel(event) }
+        if expandAttachment(event) { return true }
         guard let window, event.window === window, window.firstResponder === terminal,
               event.modifierFlags.intersection([.control, .option, .shift, .command]) == .control,
               event.keyCode == kVK_ANSI_V || event.characters(byApplyingModifiers: []) == "v" else { return false }

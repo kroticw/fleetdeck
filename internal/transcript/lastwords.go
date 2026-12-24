@@ -217,3 +217,39 @@ func CodexPage(ctx context.Context, f *os.File, end int64) ([]executor.Entry, in
 	slices.Reverse(entries)
 	return entries, next, errors.Join(err, ctx.Err())
 }
+
+// ClaudeConversation keeps only visible dialogue. Tool output and hidden
+// reasoning can contain arbitrary file contents and never reach the chat.
+func ClaudeConversation(ctx context.Context, path string) ([]executor.Entry, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	var entries []executor.Entry
+	err = reverseLines(f, func(line []byte) bool {
+		if ctx.Err() != nil {
+			return true
+		}
+		role, text := dialogueMessage(line)
+		if role != "" {
+			var item struct {
+				UUID              string
+				IsAPIErrorMessage bool
+			}
+			if json.Unmarshal(line, &item) != nil {
+				return false
+			}
+			if item.IsAPIErrorMessage {
+				role = "error"
+			}
+			entries = append(entries, executor.Entry{ID: item.UUID, Role: role, Text: text})
+		}
+		return false
+	})
+	if err != nil {
+		return nil, err
+	}
+	slices.Reverse(entries)
+	return entries, ctx.Err()
+}

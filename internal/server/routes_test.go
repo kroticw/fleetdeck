@@ -55,6 +55,8 @@ var appRoutes = []struct{ method, path string }{
 	{"POST", "/api/sessions/s/resume"},
 	{"PATCH", "/api/sessions/s/label"},
 	{"GET", "/api/sessions/s/cards"},
+	{"GET", "/api/sessions/s/conversation"},
+	{"POST", "/api/sessions/s/conversation"},
 	{"GET", "/api/sessions/s/requests"},
 	{"POST", "/api/sessions/s/requests/respond"},
 	{"GET", "/api/sessions/s/pty"},

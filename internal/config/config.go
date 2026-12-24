@@ -144,6 +144,7 @@ type Config struct {
 	DefaultExecutor executor.ID
 	Codex           CodexConfig
 	Junie           JunieConfig
+	Antigravity     AntigravityConfig
 	Helpers         Helpers
 
 	// Name names the fleet the top-level board, docs and orchestrator keys
@@ -323,8 +324,9 @@ type file struct {
 	Helpers         Helpers     `yaml:"helpers,omitempty"`
 	DefaultExecutor executor.ID `yaml:"default_executor,omitempty"`
 	Executors       struct {
-		Codex CodexConfig `yaml:"codex,omitempty"`
-		Junie JunieConfig `yaml:"junie,omitempty"`
+		Codex       CodexConfig       `yaml:"codex,omitempty"`
+		Junie       JunieConfig       `yaml:"junie,omitempty"`
+		Antigravity AntigravityConfig `yaml:"antigravity,omitempty"`
 	} `yaml:"executors,omitempty"`
 	UI UI `yaml:"ui,omitempty"`
 }
@@ -335,6 +337,7 @@ type file struct {
 // much glass the window shows (empty leaves it to the window) and the
 // terminals' ground (empty follows the theme).
 type UI struct {
+	ExecutorView       string `yaml:"executor_view,omitempty"`
 	Theme              string `yaml:"theme,omitempty"`
 	TerminalFontSize   int    `yaml:"terminal_font_size,omitempty"`
 	Accent             string `yaml:"accent,omitempty"`
@@ -342,6 +345,14 @@ type UI struct {
 	TerminalBackground string `yaml:"terminal_background,omitempty"`
 	// Language is the interface's language; empty follows the system.
 	Language string `yaml:"language,omitempty"`
+}
+
+// SessionView returns the effective preference for old and new profiles.
+func (ui UI) SessionView() string {
+	if ui.ExecutorView == "chat" {
+		return "chat"
+	}
+	return "terminal"
 }
 
 // Languages are ui.language's values besides empty, which follows the
@@ -439,6 +450,7 @@ func configToFile(c Config) file {
 	}
 	f.Executors.Codex = c.Codex
 	f.Executors.Junie = c.Junie
+	f.Executors.Antigravity = c.Antigravity
 	f.Helpers = c.Helpers
 	f.UI = c.UI
 	for _, fl := range c.Fleets {
@@ -462,6 +474,7 @@ func fileToConfig(f file) Config {
 		DefaultExecutor:     selected,
 		Codex:               f.Executors.Codex,
 		Junie:               f.Executors.Junie,
+		Antigravity:         f.Executors.Antigravity,
 		Helpers:             f.Helpers,
 		BoardPath:           f.Board.Path,
 		DocsPaths:           f.Docs.Paths,
@@ -663,6 +676,9 @@ func validate(c Config) error {
 	}
 	if a := c.UI.Accent; a != "" && !slices.Contains(Accents, a) {
 		return fmt.Errorf("ui.accent %q is not one of %s", a, strings.Join(Accents, ", "))
+	}
+	if v := c.UI.ExecutorView; v != "" && v != "terminal" && v != "chat" {
+		return fmt.Errorf("ui.executor_view must be terminal or chat")
 	}
 	if l := c.UI.Language; l != "" && !slices.Contains(Languages, l) {
 		return fmt.Errorf("ui.language %q is not one of %s (or empty, to follow the system)", l, strings.Join(Languages, ", "))

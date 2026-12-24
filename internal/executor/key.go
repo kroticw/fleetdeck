@@ -16,7 +16,8 @@ const (
 	// Codex selects the Codex integration.
 	Codex ID = "codex"
 	// Junie runs worker sessions with Junie Lite.
-	Junie ID = "junie"
+	Junie       ID = "junie"
+	Antigravity ID = "antigravity"
 )
 
 var (
@@ -35,7 +36,7 @@ func ParseID(raw string) (ID, error) {
 	switch ID(raw) {
 	case "", Claude:
 		return Claude, nil
-	case Codex, Junie:
+	case Codex, Junie, Antigravity:
 		return ID(raw), nil
 	default:
 		return "", ErrUnknownExecutor
@@ -44,7 +45,7 @@ func ParseID(raw string) (ID, error) {
 
 // ParseKey resolves a reference without guessing its executor from a model or role.
 func ParseKey(raw string) (ID, Key, error) {
-	if prefix, suffix, found := strings.Cut(raw, ":"); found && (prefix == "codex" || prefix == "junie") {
+	if prefix, suffix, found := strings.Cut(raw, ":"); found && (prefix == "codex" || prefix == "junie" || prefix == "antigravity") {
 		if !validUUID(suffix) {
 			return "", "", ErrInvalidKey
 		}

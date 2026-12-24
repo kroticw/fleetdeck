@@ -8,12 +8,14 @@ import (
 )
 
 var (
-	ErrUnavailable     = errors.New("executor unavailable")
-	ErrUnsupported     = errors.New("operation not supported by executor")
-	ErrStarting        = errors.New("session is starting")
-	ErrConflict        = errors.New("executor operation conflicts with current state")
-	ErrDeliveryUnknown = errors.New("message delivery is unknown")
-	ErrNotResumable    = errors.New("session cannot be resumed")
+	ErrTerminalMismatch    = errors.New("agy reported a different conversation or model")
+	ErrTerminalUnconfirmed = errors.New("agy did not confirm the conversation ID; check login and status line support")
+	ErrUnavailable         = errors.New("executor unavailable")
+	ErrUnsupported         = errors.New("operation not supported by executor")
+	ErrStarting            = errors.New("session is starting")
+	ErrConflict            = errors.New("executor operation conflicts with current state")
+	ErrDeliveryUnknown     = errors.New("message delivery is unknown")
+	ErrNotResumable        = errors.New("session cannot be resumed")
 )
 
 // Verdict deliberately has an unknown zero value. Absence is not evidence of no.
@@ -149,11 +151,19 @@ type Receipt struct {
 	NativeMessageID string        `json:"nativeMessageId,omitempty"`
 }
 
+type HistoryPage struct {
+	Controls *ChatControls `json:"controls,omitempty"`
+	Entries  []Entry       `json:"entries"`
+	Next     string        `json:"next,omitempty"`
+}
+
 type Entry struct {
-	ID   string     `json:"id"`
-	Role string     `json:"role"`
-	Text string     `json:"text"`
-	At   *time.Time `json:"at,omitempty"`
+	ImageCount int        `json:"imageCount,omitempty"`
+	ToolSteps  []string   `json:"toolSteps,omitempty"`
+	ID         string     `json:"id"`
+	Role       string     `json:"role"`
+	Text       string     `json:"text"`
+	At         *time.Time `json:"at,omitempty"`
 }
 
 type Said struct {

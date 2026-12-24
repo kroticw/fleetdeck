@@ -62,6 +62,9 @@ func fleetCleaner(o runOpts, cfg config.Config, boardDir string, dc *daemon.Clie
 			if err != nil {
 				return nil, err
 			}
+			if a, err := reg.ForID(executor.Antigravity); err == nil {
+				sessions = append(sessions, liveRows(ctx, a)...)
+			}
 			if a, err := reg.ForID(executor.Junie); err == nil {
 				sessions = append(sessions, liveRows(ctx, a)...)
 			}

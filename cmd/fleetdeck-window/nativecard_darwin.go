@@ -89,6 +89,7 @@ func probeNativeCardForTest(f *frame) cardProbe {
 	run(c, "pick:/d/report.md")
 	C.fd_test_turn_run_loop(0.2)
 	out.states["card report"] = run(c, "report")
+	out.states["chat escape"] = run(c, "chat-escape")
 	c.close()
 
 	// The documents' list answered before the first snapshot brought the card,

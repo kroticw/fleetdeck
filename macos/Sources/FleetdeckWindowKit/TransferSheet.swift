@@ -29,6 +29,12 @@ struct TransferSheet: View {
 
     private var multiline: Bool { target == "claude" && draft.contains(where: { $0.isNewline }) }
     private var oversized: Bool { draft.utf8.count > 48000 }
+    private var targets: [String] {
+        var ids = ["claude", "codex"]
+        if card != nil && snapshot.junieEnabled { ids.append("junie") }
+        if card != nil && snapshot.antigravityEnabled { ids.append("antigravity") }
+        return ids
+    }
     private var recipient: String {
         let id = result?.executor ?? target
         return id == "junie" ? snapshot.junieLabel(helper: false) : t["executor_\(id)"]
@@ -61,7 +67,7 @@ struct TransferSheet: View {
                     if row.state == "preview" && !source.isEmpty { preview(row) }
                     if row.state == "waiting" {
                         RequestsView(model: requests)
-                        if row.canInterrupt {
+                        if row.canInterrupt && issue.isEmpty {
                             Button(t["transfer_interrupt"]) { interrupt = true }.buttonStyle(CapsuleButtonStyle(danger: true))
                         }
                     }
@@ -69,7 +75,7 @@ struct TransferSheet: View {
                     HStack {
                         Text(t["new_card_executor"]).font(Design.ui(13, .semibold))
                         Spacer()
-                        ForEach(card != nil && snapshot.junieEnabled ? ["claude", "codex", "junie"] : ["claude", "codex"], id: \.self) { value in
+                        ForEach(targets, id: \.self) { value in
                             Button(value == "junie" ? snapshot.junieLabel(helper: false) : t["executor_\(value)"]) { target = value; existing = ""; issue = "" }
                                 .buttonStyle(CapsuleButtonStyle(height: Design.button, primary: target == value))
                                 .disabled(busy || (value == "codex" && !snapshot.codexEnabled))
@@ -111,7 +117,7 @@ struct TransferSheet: View {
             requests.bind(source, endpoints, t)
             while !Task.isCancelled && result?.state == "waiting" {
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
-                requests.pollRequests(snapshot)
+                requests.pollRequests(snapshot, transfer: result)
                 if !busy { await run("wait") }
             }
         }

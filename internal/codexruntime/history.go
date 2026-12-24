@@ -11,10 +11,7 @@ import (
 
 // History is one page of a thread's conversation, oldest first; Next pages
 // further back.
-type History struct {
-	Entries []executor.Entry `json:"entries"`
-	Next    string           `json:"next,omitempty"`
-}
+type History = executor.HistoryPage
 
 type historyTurn struct {
 	ID     string            `json:"id"`

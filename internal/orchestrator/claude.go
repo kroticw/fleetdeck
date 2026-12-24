@@ -25,6 +25,7 @@ type Claude struct {
 	Stop      func(ctx context.Context, short string) error
 	Resume    func(short string) error
 	Attach    func(ctx context.Context, short string, cols, rows int) (executor.Terminal, error)
+	History   func(context.Context, executor.Key) ([]executor.Entry, error)
 	LastWords func(short string) (Said, error)
 
 	// Poll and StartWait mean what the Appointer's do. Zero is the default.
@@ -40,7 +41,7 @@ func ClaudeAdapter(c Claude) executor.Adapter {
 		}
 		return fallback
 	}
-	a := executor.Adapter{ID: executor.Claude}
+	a := executor.Adapter{ID: executor.Claude, History: c.History}
 	if c.Start != nil && c.List != nil {
 		a.Start = func(ctx context.Context, req executor.StartRequest) (executor.Session, error) {
 			start := c.Start

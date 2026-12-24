@@ -15,6 +15,8 @@ func TestCardExecutorSelection(t *testing.T) {
 		name, fields, session, want string
 		invalid                     bool
 	}{
+		{"Antigravity", "executor: antigravity\n", "antigravity:01a1a6d4-90a4-70f3-9130-a59ec873d0ba", "antigravity", false},
+		{"Antigravity with Codex key", "executor: antigravity\n", codexSession, "", true},
 		{"Junie", "executor: junie\n", "junie:01a1a6d4-90a4-70f3-9130-a59ec873d0ba", "junie", false},
 		{"Junie with Codex key", "executor: junie\n", codexSession, "", true},
 		{"legacy", "", "abc12345", "claude", false},

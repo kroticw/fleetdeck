@@ -158,7 +158,7 @@ public struct DocAuthor: Equatable, Sendable {
 
 /// What a document's author is doing, as its tab's dot shows it (authorState).
 public enum AuthorState: String, Sendable {
-    case orchestrator, unknown, dead, stopped, stalled, waiting, working
+    case orchestrator, unknown, dead, stopped, stalled, waiting, working, idle, unreported
 
     public var wordKey: String { "author_state_\(rawValue)" }
 
@@ -171,20 +171,24 @@ public enum AuthorState: String, Sendable {
         if s.lifecycle == "stopped" { return .stopped }
         if s.stalled { return .stalled }
         if s.isWaiting { return .waiting }
+        if s.state == "idle" { return .idle }
+        if s.state == "unknown" { return .unreported }
         return .working
     }
 }
 
 /// A live session's state as the board's badge says it (liveStates in board.js).
 public enum LiveState: String, Sendable {
-    case waiting, stalled, working
+    case waiting, stalled, working, idle, unreported
 
     public var wordKey: String { "dock_state_\(rawValue)" }
 
     /// nil when the snapshot does not list the session.
     public static func of(_ short: String, in snapshot: Snapshot?) -> LiveState? {
         guard !short.isEmpty, let s = snapshot?.sessions.first(where: { $0.short == short }) else { return nil }
-        return s.isWaiting ? .waiting : s.stalled ? .stalled : .working
+        if s.isWaiting { return .waiting }
+        if s.stalled { return .stalled }
+        return s.state == "idle" ? .idle : s.state == "unknown" ? .unreported : .working
     }
 }
 
@@ -233,14 +237,15 @@ extension Card {
 
     public var workerExecutor: String {
         if let executor, !executor.isEmpty { return executor }
+        if session?.hasPrefix("antigravity:") == true { return "antigravity" }
         if session?.hasPrefix("junie:") == true { return "junie" }
         return session?.hasPrefix("codex:") == true ? "codex" : "claude"
     }
 
     /// A menu choice may update a preference, but can never reassign a live worker directly.
-    public func executorChange(to target: String, codexEnabled: Bool, junieEnabled: Bool = false) -> ExecutorChange? {
+    public func executorChange(to target: String, codexEnabled: Bool, junieEnabled: Bool = false, antigravityEnabled: Bool = false) -> ExecutorChange? {
         guard parseError == nil, !(path ?? "").isEmpty, !(id ?? "").isEmpty,
-              target != workerExecutor, target == "claude" || (target == "codex" && codexEnabled) || (target == "junie" && junieEnabled) else { return nil }
+              target != workerExecutor, target == "claude" || (target == "codex" && codexEnabled) || (target == "junie" && junieEnabled) || (target == "antigravity" && antigravityEnabled) else { return nil }
         if (session ?? "").isEmpty { return stage == "new" ? .assign : nil }
         return CardSheet.jumpStages.contains(stage ?? "") ? .transfer : nil
     }

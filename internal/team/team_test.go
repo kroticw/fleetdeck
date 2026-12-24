@@ -188,24 +188,28 @@ func TestRejectHelperEvenIfItIsWrittenAsOwner(t *testing.T) {
 	}
 }
 
-func TestOnlyBoundJunieCanBeStoppedFromCard(t *testing.T) {
-	m, err := Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := board.Card{ID: "task", Stage: "active", Session: "junie:01a1a6d4-90a4-70f3-9130-a59ec873d0ba", Executor: "junie"}
-	var stopped []string
-	svc := Services{Card: func() (board.Card, error) { return c, nil }, Stop: func(_ context.Context, key string) error { stopped = append(stopped, key); return nil }}
-	q := Request{Owner: "stale", Action: "stopWorker"}
-	if _, err = m.Do(t.Context(), "fleet", svc, q); err == nil {
-		t.Fatal("stopped a stale assignment")
-	}
-	q.Owner = c.Session
-	if _, err = m.Do(t.Context(), "fleet", svc, q); err != nil {
-		t.Fatal(err)
-	}
-	if len(stopped) != 1 || stopped[0] != q.Owner {
-		t.Fatal(stopped)
+func TestOnlyBoundWorkerCanBeStoppedFromCard(t *testing.T) {
+	for _, provider := range []string{"junie", "antigravity"} {
+		t.Run(provider, func(t *testing.T) {
+			m, err := Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := board.Card{ID: "task", Stage: "active", Session: provider + ":01a1a6d4-90a4-70f3-9130-a59ec873d0ba", Executor: provider}
+			var stopped []string
+			svc := Services{Card: func() (board.Card, error) { return c, nil }, Stop: func(_ context.Context, key string) error { stopped = append(stopped, key); return nil }}
+			q := Request{Owner: "stale", Action: "stopWorker"}
+			if _, err = m.Do(t.Context(), "fleet", svc, q); err == nil {
+				t.Fatal("stopped a stale assignment")
+			}
+			q.Owner = c.Session
+			if _, err = m.Do(t.Context(), "fleet", svc, q); err != nil {
+				t.Fatal(err)
+			}
+			if len(stopped) != 1 || stopped[0] != q.Owner {
+				t.Fatal(stopped)
+			}
+		})
 	}
 }
 
@@ -503,5 +507,35 @@ func TestCompletedSessionCanResumeAndStopWithoutLosingAnswer(t *testing.T) {
 	}
 	if calls != 2 || m.View("board", "task").Jobs[0].Result != "answer" {
 		t.Fatal(calls)
+	}
+}
+
+func TestRevokingAntigravityDuringStartupPreventsDelivery(t *testing.T) {
+	m, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := board.Card{ID: "task", Stage: "active", Session: "abcdef"}
+	ctx := t.Context()
+	q := Request{Owner: c.Session, Action: "allow", Provider: "antigravity", Text: "read only"}
+	var stopped, delivered bool
+	svc := Services{Card: func() (board.Card, error) { return c, nil }, Checkout: func(context.Context, board.Card, string) (string, string, error) { return "tree", "head", nil },
+		Stop: func(context.Context, string) error { stopped = true; return nil },
+		Send: func(context.Context, string, string, string) error { delivered = true; return nil }}
+	svc.Start = func(context.Context, string, string, string) (string, error) {
+		deny := q
+		deny.Action = "deny"
+		if _, e := m.Do(ctx, "fleet", svc, deny); e != nil {
+			t.Fatal(e)
+		}
+		return "antigravity:01a1a6d4-90a4-70f3-9130-a59ec873d0ba", nil
+	}
+	if _, err = m.Do(ctx, "fleet", svc, q); err != nil {
+		t.Fatal(err)
+	}
+	q.Action = "delegate"
+	_, err = m.Do(ctx, "fleet", svc, q)
+	if !errors.Is(err, board.ErrStale) || delivered || !stopped {
+		t.Fatalf("revoked during startup: delivered=%v, stopped=%v, err=%v", delivered, stopped, err)
 	}
 }

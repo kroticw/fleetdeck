@@ -119,7 +119,7 @@ private struct Head: View {
         HStack(spacing: Design.gapSm) {
             Text(t["sessions_title"]).font(Design.ui(16, .semibold))
             if let live {
-                Text("\(live) \(t["sessions_live"])").font(Design.mono(Design.fs2xs)).foregroundStyle(Design.textFaint)
+                Text(t.countSessions(live, .live)).font(Design.mono(Design.fs2xs)).foregroundStyle(Design.textFaint)
                     .padding(.leading, 6)
             }
             Spacer(minLength: Design.gapSm)
@@ -345,10 +345,10 @@ private struct Counts: View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             if !live.isEmpty { Text("\(live.count)").font(Design.mono(Design.fs2xs)).foregroundStyle(Design.textFaint) }
             if waiting > 0 {
-                Text("\(strings["waiting"]) \(waiting)").font(Design.ui(Design.fsXs, .semibold)).foregroundStyle(Design.attn)
+                Text(strings.countSessions(waiting, .waiting)).font(Design.ui(Design.fsXs, .semibold)).foregroundStyle(Design.attn)
             }
             if stopped > 0 {
-                Text("\(stopped) \(strings["repo_stopped"])").font(Design.ui(Design.fsXs)).foregroundStyle(Design.textMuted)
+                Text(strings.countSessions(stopped, .stopped)).font(Design.ui(Design.fsXs)).foregroundStyle(Design.textMuted)
             }
         }
         .lineLimit(1)
@@ -380,7 +380,7 @@ private struct Rows: View {
             Button { model.toggle(fold) } label: {
                 HStack(spacing: Design.gapSm) {
                     Chevron(open: open)
-                    Text("\(stopped.count) \(model.strings["repo_stopped"])")
+                    Text(model.strings.countSessions(stopped.count, .stopped))
                     Spacer(minLength: 0)
                 }
                 .font(Design.ui(Design.fsXs))
@@ -413,7 +413,7 @@ private struct FleetLine: View {
             HStack(spacing: Design.gap) {
                 Text(name).fontWeight(.semibold).foregroundStyle(Design.text)
                 Text("\(t["fleet_sessions"]): \(running.count)").foregroundStyle(Design.textMuted)
-                if waiting > 0 { Text("\(t["fleet_waiting"]): \(waiting)").foregroundStyle(Design.attn) }
+                if waiting > 0 { Text(t.countSessions(waiting, .waiting)).foregroundStyle(Design.attn) }
                 Spacer(minLength: 0)
             }
             .padding(.vertical, Design.gapSm)
@@ -533,7 +533,7 @@ private struct SessionRow: View {
         let why = reason(s, strings: t)
         let (dot, halo): (Color, Color) = switch state {
         case .waiting: (Design.attn, Design.attnSoft)
-        case .stalled, .idle: (Design.textFaint, Design.neutralSoft)
+        case .stalled, .idle, .unreported: (Design.textFaint, Design.neutralSoft)
         case .starting, .working: (accent.color, accent.soft)
         }
         VStack(alignment: .leading, spacing: 0) {

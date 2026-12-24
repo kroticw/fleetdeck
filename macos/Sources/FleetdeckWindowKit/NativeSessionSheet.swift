@@ -9,11 +9,7 @@ import SwiftUI
 // around it (Frame.swift). Its calls to the window go out the way a page's do,
 // through fleetdeckSurfaceMessage, and are fired and forgotten.
 //
-// Top to bottom: the head, the one row of cards the session worked on, and
-// its live terminal (LiveTerminal.swift). Both rows are there, at their
-// height, before the terminal is fitted. A pending Codex request only adds a
-// header button. Only the operator opening its panel changes the space above
-// the terminal (live-terminal.md §6).
+// Only placing the terminal starts its stream.
 
 nonisolated(unsafe) private var liveSheets: Int32 = 0
 
@@ -84,6 +80,7 @@ final class SessionSheetModel {
         caller.origin = endpoints?.origin
         guard let endpoints else { return }
         fontWriter = TerminalFontWriter(endpoints: endpoints)
+        pending.bind(short, endpoints, strings)
         let url = endpoints.snapshot.appending(queryItems: [URLQueryItem(name: "participant", value: short)])
         feed.start(url, apply: { [weak self] snap in
             guard !Task.isCancelled else { return }
@@ -97,12 +94,13 @@ final class SessionSheetModel {
         made.onFontStep = { [weak self] value in self?.fontWriter?.write(value) }
         made.onReady = { [weak self] in self?.attached = true }
         terminal = made
+        pending.observe(made)
         terminalOpened = false
-        pending.bind(short, endpoints, strings)
     }
 
     func stop() {
         pending.reset()
+        attached = false
         feed.stop()
         fontWriter?.cancel()
         deliveryTask?.cancel()
@@ -122,6 +120,8 @@ final class SessionSheetModel {
     func apply(_ snap: Snapshot) {
         if snap != snapshot { snapshot = snap }
         if let request = history.snapshot(snap, short: short) { readCards(request) }
+        pending.strings = strings
+        pending.configure(snap)
         pending.pollRequests(snap)
         guard let terminal else { return }
         terminal.strings = strings
@@ -148,7 +148,7 @@ final class SessionSheetModel {
     }
 
     private func takeKeys() {
-        guard let terminal, let window = terminal.window else { return }
+        guard pending.terminalMode, let terminal, let window = terminal.window else { return }
         window.makeFirstResponder(terminal.terminal)
     }
 
@@ -196,7 +196,7 @@ final class SessionSheetModel {
         }
     }
 
-    nonisolated static func post(_ url: URL, _ body: RequestAnswer) async -> Refusal? {
+    nonisolated static func post<T: Encodable & Sendable>(_ url: URL, _ body: T) async -> Refusal? {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 30
@@ -260,15 +260,13 @@ struct SessionSheetRoot: View {
                     }.padding(10).background(Design.attnSoft, in: RoundedRectangle(cornerRadius: Design.radius))
                 }
                 VStack(spacing: 0) {
-                    RequestPanel(model: model.pending)
-                    if let terminal = model.terminal {
-                        TerminalHost(terminal: terminal) { model.placed($0) }
-                            .id(ObjectIdentifier(terminal))
+                    if let api = model.endpoints {
+                        ExecutorChat(short: model.short, endpoints: api, strings: model.strings, snapshot: model.snapshot,
+                                     pending: model.pending, terminal: model.terminal, placed: model.placed)
+                            .id(model.short)
                     }
                 }
-                .padding(Design.gap)
-                .background(RoundedRectangle(cornerRadius: Design.radius).fill(Design.surface))
-                .overlay(RoundedRectangle(cornerRadius: Design.radius).strokeBorder(Design.border, lineWidth: 1))
+                .padding(model.pending.terminalMode ? 0 : Design.gap)
                 .clipShape(RoundedRectangle(cornerRadius: Design.radius))
             }
             .padding(.horizontal, Design.gapLg)
@@ -298,7 +296,7 @@ private struct SheetHead: View {
                     // The name is the list's own, and two sessions may share it:
                     // the short id under the pointer tells them apart.
                     Text(head.title).font(Design.ui(15, .semibold)).lineLimit(1).truncationMode(.tail).help(model.short)
-                    StateChip(state: head.state, words: t[head.state.wordKey])
+                    StateChip(state: head.state, words: t[head.state == .idle ? "chat_ready" : head.state.wordKey])
                 }
                 Text(head.meta).font(Design.mono(Design.fs2xs)).foregroundStyle(Design.textFaint)
                     .lineLimit(1).truncationMode(.middle)
@@ -315,7 +313,6 @@ private struct SheetHead: View {
                 Button { model.openCard(path) } label: { Label(t["helper_back"], systemImage: "arrow.left") }
                     .buttonStyle(ChipButtonStyle())
             }
-            RequestButton(model: model.pending)
             Button { model.close() } label: { Text("✕") }
                 .buttonStyle(RoundIconButtonStyle(size: Design.button, foreground: Design.textMuted))
                 .help(t["close_session"])
@@ -334,7 +331,7 @@ private struct StateChip: View {
     var body: some View {
         switch state {
         case .waiting: Badge(text: words, fill: Design.attnSoft, foreground: Design.attn, dot: true)
-        case .idle: Badge(text: words, dot: true)
+        case .idle, .unreported: Badge(text: words, dot: true)
         case .working: Badge(text: words, fill: accent.soft, foreground: accent.color, dot: true)
         }
     }
@@ -443,19 +440,23 @@ private final class NativeSessionSheet {
             if model?.participation != nil { model?.close() }
         }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            MainActor.assumeIsolated {
-                guard let self, event.keyCode == 53, !event.isARepeat,
-                      event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
-                      let window = self.host.window, event.window === window, !self.host.isHiddenOrHasHiddenAncestor,
-                      self.model.participation != nil else { return false }
-                self.model.close()
-                return true
-            } ? nil : event
+            MainActor.assumeIsolated { self?.key(event) ?? false } ? nil : event
         }
         guard onStand else { return }
         standTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.reportOnStand() }
         }
+    }
+
+    func key(_ event: NSEvent) -> Bool {
+        guard event.keyCode == 53, !event.isARepeat,
+              event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+              let window = host.window, event.window === window, !host.isHiddenOrHasHiddenAncestor else { return false }
+        if let input = window.firstResponder as? ChatTextView, input.hasMarkedText() { return false }
+        if model.pending.chatDraft?.dismissMenu() == true { return true }
+        guard model.participation != nil else { return false }
+        model.close()
+        return true
     }
 
     private func cardsWord() -> String {
@@ -513,7 +514,7 @@ private final class NativeSessionSheet {
             "title": head.title, "mark": head.mark, "state": head.state.rawValue, "meta": head.meta,
             "origin": model.participation?.card.path ?? "", "needsDelivery": model.participation?.job.needsDelivery == true,
             "cards": cardsWord(), "terminal": model.terminal != nil, "inWindow": model.terminal?.window != nil,
-            "focused": focused, "requests": model.pending.requests.count,
+            "terminalMode": model.pending.terminalMode, "focused": focused, "requests": model.pending.requests.count,
         ]
         let data = (try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys])) ?? Data()
         return String(decoding: data, as: UTF8.self)
@@ -581,6 +582,10 @@ public func testNativeSheetRun(_ pointer: UnsafeMutableRawPointer, _ command: Un
     let text = autoreleasepool {
         MainActor.assumeIsolated {
             let made = sheet(pointer)
+            if command == "chat-paste" { return probeChatPaste(made.host) }
+            if command == "chat-escape" {
+                return probeChatEscape(made.host, made.model.pending, made.key)
+            }
             if command.hasPrefix("snapshot:"), let snap = try? Snapshot.decode(Data(command.dropFirst("snapshot:".count).utf8)) {
                 made.model.apply(snap)
             }
