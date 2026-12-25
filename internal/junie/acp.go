@@ -146,10 +146,14 @@ func (m *Manager) writeMCPLocation(k executor.Key, servers []acp.MCPServer) (str
 	}
 	entries := map[string]any{}
 	for _, s := range servers {
+		args := s.Args
+		if args == nil {
+			args = []string{}
+		}
 		entries[s.Name] = map[string]any{
 			"command": s.Command,
-			"args":    s.Args,
-			"env":     s.Env,
+			"args":    args,
+			"env":     s.EnvMap(),
 		}
 	}
 	raw, err := json.Marshal(map[string]any{"mcpServers": entries})

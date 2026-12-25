@@ -14,12 +14,53 @@ import (
 	"github.com/kroticw/fleetdeck/internal/executor"
 )
 
+// EnvVar is an ACP v1 stdio MCP server environment variable entry.
+type EnvVar struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
 // MCPServer describes one stdio MCP server injected into session/new or session/load.
 type MCPServer struct {
-	Name    string            `json:"name"`
-	Command string            `json:"command"`
-	Args    []string          `json:"args,omitempty"`
-	Env     map[string]string `json:"env,omitempty"`
+	Name    string   `json:"name"`
+	Command string   `json:"command"`
+	Args    []string `json:"args"`
+	Env     []EnvVar `json:"env"`
+}
+
+func (s MCPServer) MarshalJSON() ([]byte, error) {
+	type wire struct {
+		Name    string   `json:"name"`
+		Command string   `json:"command"`
+		Args    []string `json:"args"`
+		Env     []EnvVar `json:"env"`
+	}
+	w := wire{
+		Name:    s.Name,
+		Command: s.Command,
+		Args:    s.Args,
+		Env:     s.Env,
+	}
+	if w.Args == nil {
+		w.Args = []string{}
+	}
+	if w.Env == nil {
+		w.Env = []EnvVar{}
+	}
+	return json.Marshal(w)
+}
+
+func (s MCPServer) EnvMap() map[string]string {
+	if len(s.Env) == 0 {
+		return map[string]string{}
+	}
+	out := make(map[string]string, len(s.Env))
+	for _, kv := range s.Env {
+		if kv.Name != "" {
+			out[kv.Name] = kv.Value
+		}
+	}
+	return out
 }
 
 // ConfigOption describes an ACP v1 session configuration selector (used by Junie ACP).

@@ -391,6 +391,12 @@ func setSessionLabel(configPath string, collector *Collector, sessionID, label s
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "mcp" {
+		if err := mcpCommand(os.Args[2:]); err != nil {
+			log.Fatalf("fleetdeck mcp: %v", err)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "team" {
 		if err := teamCommand(os.Args[2:]); err != nil {
 			log.Fatalf("fleetdeck team: %v", err)
