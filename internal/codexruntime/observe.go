@@ -3,6 +3,7 @@ package codexruntime
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sync"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 // live connection nothing is known: activity and NeedsHuman become unknown.
 type observer struct {
 	mu        sync.Mutex
+	cwd       string
 	connected bool
 	status    string
 	flags     []string
@@ -22,6 +24,14 @@ type observer struct {
 	// when either was last reported.
 	primary, secondary *LimitWindow
 	limitsAt           time.Time
+
+	activeTurn  string
+	turnStarted int64
+	liveItems   []executor.Entry
+	outputs     map[string]string
+	models      []executor.ChatModel
+	model       string
+	effort      string
 }
 
 // ContextUse is the context the thread's last turn filled, as Codex
@@ -143,6 +153,77 @@ func (o *observer) handle(m nativeMessage) {
 			o.mergeLimits(p.RateLimits)
 		}
 		return
+	case "turn/started":
+		var p struct {
+			Turn struct {
+				ID string `json:"id"`
+			} `json:"turn"`
+		}
+		if json.Unmarshal(m.Params, &p) == nil {
+			o.mu.Lock()
+			o.activeTurn = p.Turn.ID
+			o.turnStarted = time.Now().UnixMilli()
+			o.liveItems = nil
+			o.mu.Unlock()
+		}
+		return
+	case "turn/completed":
+		o.mu.Lock()
+		o.activeTurn = ""
+		o.turnStarted = 0
+		o.liveItems = nil
+		o.mu.Unlock()
+		return
+	case "item/agentMessage/delta":
+		var p struct {
+			ItemID string `json:"itemId"`
+			Delta  string `json:"delta"`
+		}
+		if json.Unmarshal(m.Params, &p) == nil && p.Delta != "" {
+			o.mu.Lock()
+			now := time.Now()
+			idx := slices.IndexFunc(o.liveItems, func(e executor.Entry) bool { return e.ID == p.ItemID })
+			if idx >= 0 {
+				o.liveItems[idx].Text += p.Delta
+				o.liveItems[idx].Streaming = true
+			} else {
+				o.liveItems = append(o.liveItems, executor.Entry{
+					ID:        p.ItemID,
+					Role:      "assistant",
+					Text:      p.Delta,
+					Streaming: true,
+					At:        &now,
+				})
+			}
+			o.mu.Unlock()
+		}
+		return
+	case "item/started", "item/completed":
+		var p struct {
+			Item json.RawMessage `json:"item"`
+		}
+		if json.Unmarshal(m.Params, &p) == nil && len(p.Item) > 0 {
+			o.mu.Lock()
+			if e, out, ok := entry(o.cwd, p.Item); ok {
+				if m.Method == "item/completed" {
+					e.Streaming = false
+				}
+				idx := slices.IndexFunc(o.liveItems, func(old executor.Entry) bool { return old.ID == e.ID && e.ID != "" })
+				if idx >= 0 {
+					o.liveItems[idx] = e
+				} else {
+					o.liveItems = append(o.liveItems, e)
+				}
+				if out != "" && e.ID != "" {
+					if o.outputs == nil {
+						o.outputs = map[string]string{}
+					}
+					o.outputs[e.ID] = out
+				}
+			}
+			o.mu.Unlock()
+		}
+		return
 	case "thread/status/changed":
 	default:
 		return
@@ -224,8 +305,123 @@ func (l *nativeLink) reconcile(ctx context.Context, c *nativeControl) error {
 	// idle fleet's limits would otherwise go stale. A Codex that cannot say
 	// leaves them unmeasured.
 	l.readLimits(ctx, c)
+	l.readCatalog(ctx, c)
 	go l.pollLimits(ctx, c)
 	return nil
+}
+
+func (l *nativeLink) readCatalog(ctx context.Context, c *nativeControl) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var page struct {
+		Data []struct {
+			ID            string `json:"id"`
+			DisplayName   string `json:"displayName"`
+			Hidden        bool   `json:"hidden"`
+			IsDefault     bool   `json:"isDefault"`
+			DefaultEffort string `json:"defaultReasoningEffort"`
+			Efforts       []struct {
+				Effort string `json:"reasoningEffort"`
+			} `json:"supportedReasoningEfforts"`
+		} `json:"data"`
+	}
+	if c.call(ctx, "model/list", map[string]any{}, &page) != nil {
+		return
+	}
+	var models []executor.ChatModel
+	defModel := ""
+	for _, m := range page.Data {
+		if m.Hidden || m.ID == "" {
+			continue
+		}
+		var effs []string
+		for _, e := range m.Efforts {
+			if e.Effort != "" {
+				effs = append(effs, e.Effort)
+			}
+		}
+		name := m.DisplayName
+		if name == "" {
+			name = m.ID
+		}
+		models = append(models, executor.ChatModel{
+			ModelID:       m.ID,
+			Name:          name,
+			Efforts:       effs,
+			DefaultEffort: m.DefaultEffort,
+		})
+		if m.IsDefault && defModel == "" {
+			defModel = m.ID
+		}
+	}
+	l.obs.mu.Lock()
+	if len(models) > 0 {
+		l.obs.models = models
+		if l.obs.model == "" && defModel != "" {
+			l.obs.model = defModel
+		}
+	}
+	l.obs.mu.Unlock()
+}
+
+func (o *observer) chatState(pending int) (controls executor.ChatControls, live []executor.Entry, activeTurn string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	working := o.connected && o.status == "active"
+	var efforts []string
+	for _, m := range o.models {
+		if m.ModelID == o.model && len(m.Efforts) > 0 {
+			efforts = slices.Clone(m.Efforts)
+			break
+		}
+	}
+	if len(efforts) == 0 && len(o.models) > 0 {
+		efforts = slices.Clone(o.models[0].Efforts)
+	}
+	controls = executor.ChatControls{
+		Model:         o.model,
+		Effort:        o.effort,
+		Efforts:       efforts,
+		Models:        slices.Clone(o.models),
+		Images:        true,
+		Working:       working,
+		Started:       o.turnStarted,
+		CanSwitchView: true,
+		CanInterrupt:  true,
+		CanSteer:      true,
+		CanQueue:      true,
+	}
+	return controls, slices.Clone(o.liveItems), o.activeTurn
+}
+
+func (o *observer) setChoice(model, effort string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if model != "" {
+		o.model = model
+	}
+	if effort != "" {
+		o.effort = effort
+	}
+}
+
+func (o *observer) recordOutput(id, out string) {
+	if id == "" || out == "" {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.outputs == nil {
+		o.outputs = map[string]string{}
+	}
+	o.outputs[id] = out
+}
+
+func (o *observer) toolOutput(id string) (string, bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	out, ok := o.outputs[id]
+	return out, ok
 }
 
 // limitsPollEvery is how often a connected runtime asks for the account's

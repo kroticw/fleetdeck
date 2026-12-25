@@ -12,6 +12,11 @@ type Adapter struct {
 	Start        func(context.Context, StartRequest) (Session, error)
 	List         func(context.Context) ([]Session, error)
 	Send         func(context.Context, Key, Message) (Receipt, error)
+	Chat         func(context.Context, Key, ChatAction) error
+	Steer        func(context.Context, Key, Message) (Receipt, error)
+	SwitchView   func(ctx context.Context, key Key, mode string, interrupt bool) error
+	ViewMode     func(Key) string
+	ToolOutput   func(ctx context.Context, key Key, itemID string) (string, error)
 	Interrupt    func(context.Context, Key) error
 	Stop         func(context.Context, Key) error
 	Resume       func(context.Context, Key) (Session, error)

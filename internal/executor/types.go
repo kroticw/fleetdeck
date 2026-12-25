@@ -61,15 +61,24 @@ type Metric[T any] struct {
 }
 
 type Capabilities struct {
-	Terminal  bool `json:"terminal"`
-	Input     bool `json:"input"`
-	Send      bool `json:"send"`
-	Interrupt bool `json:"interrupt"`
-	Stop      bool `json:"stop"`
-	Resume    bool `json:"resume"`
-	History   bool `json:"history"`
-	Context   bool `json:"context"`
-	Limits    bool `json:"limits"`
+	Terminal      bool `json:"terminal"`
+	Chat          bool `json:"chat,omitempty"`
+	SwitchView    bool `json:"switchView,omitempty"`
+	Input         bool `json:"input"`
+	Send          bool `json:"send"`
+	Steer         bool `json:"steer,omitempty"`
+	Queue         bool `json:"queue,omitempty"`
+	Images        bool `json:"images,omitempty"`
+	Models        bool `json:"models,omitempty"`
+	Efforts       bool `json:"efforts,omitempty"`
+	SlashCommands bool `json:"slashCommands,omitempty"`
+	ToolDiffs     bool `json:"toolDiffs,omitempty"`
+	Interrupt     bool `json:"interrupt"`
+	Stop          bool `json:"stop"`
+	Resume        bool `json:"resume"`
+	History       bool `json:"history"`
+	Context       bool `json:"context"`
+	Limits        bool `json:"limits"`
 }
 
 // Session is an executor observation. NativeID is never used to route a request.
@@ -158,12 +167,18 @@ type HistoryPage struct {
 }
 
 type Entry struct {
-	ImageCount int        `json:"imageCount,omitempty"`
-	ToolSteps  []string   `json:"toolSteps,omitempty"`
-	ID         string     `json:"id"`
-	Role       string     `json:"role"`
-	Text       string     `json:"text"`
-	At         *time.Time `json:"at,omitempty"`
+	ImageCount int                `json:"imageCount,omitempty"`
+	ToolSteps  []string           `json:"toolSteps,omitempty"`
+	Streaming  bool               `json:"streaming,omitempty"`
+	Delivery   string             `json:"delivery,omitempty"`
+	Mentions   []string           `json:"mentions,omitempty"`
+	Tool       *ToolDetail        `json:"tool,omitempty"`
+	Subagent   *SubagentDetail    `json:"subagent,omitempty"`
+	TeamMsg    *TeamMessageDetail `json:"teamMessage,omitempty"`
+	ID         string             `json:"id"`
+	Role       string             `json:"role"`
+	Text       string             `json:"text"`
+	At         *time.Time         `json:"at,omitempty"`
 }
 
 type Said struct {

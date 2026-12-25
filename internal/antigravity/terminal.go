@@ -282,6 +282,11 @@ func (m *Manager) watchTerminal(d *dialog, listener *net.UnixListener, prompt st
 	h.process.Close()
 	cleanup()
 	d.mu.Lock()
+	if d.terminal != h {
+		// Transport was switched to ACP under d.owner lock; keep the dialog live.
+		d.mu.Unlock()
+		return
+	}
 	d.cancel()
 	if h.failure == nil {
 		d.stopping = true

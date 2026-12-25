@@ -18,6 +18,7 @@ import (
 type modelChange struct {
 	id     string
 	model  executor.ChatModel
+	effort string
 	result chan error
 }
 
@@ -34,11 +35,15 @@ func (m *Manager) chatPage(ctx context.Context, k executor.Key, cursor string) (
 	if d.terminal != nil {
 		d.mu.Unlock()
 		rows, e := m.history(ctx, k)
-		return executor.HistoryPage{Entries: rows}, e
+		ctrl := executor.ChatControls{ViewMode: "terminal", CanSwitchView: d.Session.NativeID != ""}
+		return executor.HistoryPage{Controls: &ctrl, Entries: rows}, e
 	}
 	defer d.mu.Unlock()
 	c := d.controls
 	c.Model = d.Session.ModelID
+	c.Effort = d.Session.Effort
+	c.ViewMode = "chat"
+	c.CanSwitchView = d.Session.NativeID != ""
 	c.Working = d.turn != ""
 	c.Changing = d.change != nil
 	return executor.HistoryPage{Controls: &c, Entries: slices.Clone(d.history())}, nil
@@ -75,8 +80,17 @@ func validateImages(pics []executor.ChatImage) error {
 
 // Chat never falls back to a text turn when the requested capability is absent.
 func (m *Manager) Chat(ctx context.Context, k executor.Key, q executor.ChatAction) error {
-	if q.Interrupt || len(q.Text) > 128<<10 {
+	if q.Interrupt {
+		return m.interrupt(ctx, k)
+	}
+	if len(q.Text) > 128<<10 {
 		return executor.ErrUnsupported
+	}
+	if q.Effort != "" && q.Model == "" {
+		if q.Text != "" || len(q.Images) > 0 {
+			return executor.ErrConflict
+		}
+		return m.selectEffort(ctx, k, q.Effort)
 	}
 	if q.Model != "" {
 		if q.Text != "" || len(q.Images) > 0 {
@@ -122,7 +136,13 @@ func (m *Manager) selectModel(ctx context.Context, k executor.Key, id string) er
 	}
 	change := &modelChange{id: rand.Text(), model: d.controls.Models[index], result: make(chan error, 1)}
 	d.change = change
-	err := d.write(frame{ID: change.id, Method: "session/set_model", Params: map[string]string{"sessionId": d.Session.NativeID, "modelId": id}})
+	method := "session/set_model"
+	var reqParams any = map[string]string{"sessionId": d.Session.NativeID, "modelId": id}
+	if d.hasConfigOpts {
+		method = "session/set_config_option"
+		reqParams = map[string]string{"sessionId": d.Session.NativeID, "configId": "model", "value": id}
+	}
+	err := d.write(frame{ID: change.id, Method: method, Params: reqParams})
 	if err != nil {
 		d.change = nil
 		d.cancel()
@@ -151,9 +171,180 @@ func (d *dialog) confirmModel(a packet) error {
 		change.result <- errors.New("model change rejected by Antigravity")
 		return nil
 	}
-	d.Session.ModelID = change.model.ModelID
-	d.Session.Model = &executor.Metric[string]{Value: change.model.Name, Source: "ACP", ObservedAt: time.Now()}
+	if change.effort != "" {
+		d.Session.Effort = change.effort
+		d.controls.Effort = change.effort
+	} else {
+		d.Session.ModelID = change.model.ModelID
+		d.Session.Model = &executor.Metric[string]{Value: change.model.Name, Source: "ACP", ObservedAt: time.Now()}
+	}
 	err := d.save()
 	change.result <- err
 	return err
+}
+
+func (m *Manager) selectEffort(ctx context.Context, k executor.Key, effort string) error {
+	d := m.lookup(k)
+	if d == nil {
+		return executor.ErrUnavailable
+	}
+	d.mu.Lock()
+	if d.terminal != nil || d.stopping || d.turn != "" || d.change != nil || len(d.pending) > 0 || !d.hasConfigOpts {
+		d.mu.Unlock()
+		return executor.ErrConflict
+	}
+	if len(d.controls.Efforts) > 0 && !slices.Contains(d.controls.Efforts, effort) {
+		d.mu.Unlock()
+		return executor.ErrUnsupported
+	}
+	if d.Session.Effort == effort {
+		d.mu.Unlock()
+		return nil
+	}
+	change := &modelChange{id: rand.Text(), effort: effort, result: make(chan error, 1)}
+	d.change = change
+	err := d.write(frame{ID: change.id, Method: "session/set_config_option", Params: map[string]string{"sessionId": d.Session.NativeID, "configId": "effort", "value": effort}})
+	if err != nil {
+		d.change = nil
+		d.cancel()
+		d.mu.Unlock()
+		return executor.ErrDeliveryUnknown
+	}
+	d.mu.Unlock()
+	select {
+	case err := <-change.result:
+		return err
+	case <-d.done:
+		return executor.ErrUnavailable
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(15 * time.Second):
+		return executor.ErrDeliveryUnknown
+	}
+}
+
+func (m *Manager) ViewMode(k executor.Key) string {
+	d := m.lookup(k)
+	if d == nil {
+		return ""
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.terminal != nil {
+		return "terminal"
+	}
+	return "chat"
+}
+
+func (m *Manager) ToolOutput(_ context.Context, k executor.Key, itemID string) (string, error) {
+	d := m.lookup(k)
+	if d == nil {
+		return "", executor.ErrUnavailable
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out, ok := d.toolOutputs[itemID]
+	if !ok {
+		return "", executor.ErrUnsupported
+	}
+	return out, nil
+}
+
+// SwitchView transitions a live Antigravity conversation between ACP chat mode
+// and interactive terminal mode while holding its flock and preserving its key.
+func (m *Manager) SwitchView(ctx context.Context, k executor.Key, mode string, interrupt bool) error {
+	if mode != "chat" && mode != "terminal" {
+		return executor.ErrUnsupported
+	}
+	d := m.lookup(k)
+	if d == nil {
+		return executor.ErrUnavailable
+	}
+	cli := m.cli()
+	if cli == "" {
+		return executor.ErrUnavailable
+	}
+
+	d.mu.Lock()
+	if d.stopping || d.Session.NativeID == "" {
+		d.mu.Unlock()
+		return executor.ErrNotResumable
+	}
+	curMode := "chat"
+	if d.terminal != nil {
+		curMode = "terminal"
+	}
+	if curMode == mode {
+		d.mu.Unlock()
+		return nil
+	}
+	if curMode == "chat" {
+		if (d.turn != "" || len(d.pending) > 0) && !interrupt {
+			d.mu.Unlock()
+			return executor.ErrConflict
+		}
+		if d.turn != "" {
+			_ = d.write(frame{Method: "session/cancel", Params: params{SessionID: d.Session.NativeID}})
+		}
+		oldProc := d.procDone
+		d.procDone = nil
+		d.turn = ""
+		clear(d.pending)
+		d.expire()
+		d.cancel()
+		if d.input != nil {
+			_ = d.input.Close()
+		}
+		d.mu.Unlock()
+		if oldProc != nil {
+			select {
+			case <-oldProc:
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(5 * time.Second):
+			}
+		}
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if d.stopping {
+			return executor.ErrUnavailable
+		}
+		_, err := m.reserveTerminal(ctx, d, cli, d.Session.ModelID)
+		if d.notify != nil {
+			go d.notify()
+		}
+		return err
+	}
+
+	// Switching terminal -> chat.
+	if d.Session.Activity == "working" && !interrupt {
+		d.mu.Unlock()
+		return executor.ErrConflict
+	}
+	d.refreshTranscript()
+	oldTerm := d.terminal
+	d.terminal = nil
+	if d.cancel != nil {
+		d.cancel()
+	}
+	d.mu.Unlock()
+	if oldTerm != nil && oldTerm.process != nil {
+		oldTerm.process.Close()
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.stopping {
+		return executor.ErrUnavailable
+	}
+	cmd, err := m.startACP(ctx, d, cli, d.Session.ModelID)
+	if err != nil {
+		return err
+	}
+	procDone := make(chan struct{})
+	d.procDone = procDone
+	go m.run(d, cmd, procDone)
+	if d.notify != nil {
+		go d.notify()
+	}
+	return nil
 }

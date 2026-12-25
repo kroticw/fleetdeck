@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/kroticw/fleetdeck/internal/acp"
 	"github.com/kroticw/fleetdeck/internal/executor"
 )
 
@@ -64,6 +65,14 @@ func (d *dialog) ask(a packet) error {
 	}
 	switch a.Method {
 	case "session/request_permission":
+		if d.readOnly && acp.IsMutatingPermission(p.ToolCall.Kind, p.ToolCall.Title) {
+			for _, o := range p.Options {
+				if o.Kind == "reject_once" {
+					return d.write(frame{ID: a.ID, Result: map[string]any{"outcome": map[string]string{"outcome": "selected", "optionId": o.OptionID}}})
+				}
+			}
+			return d.write(frame{ID: a.ID, Result: map[string]any{"outcome": map[string]string{"outcome": "cancelled"}}})
+		}
 		r.view.Kind = "command"
 		if p.ToolCall.Kind == "edit" {
 			r.view.Kind = "fileChange"

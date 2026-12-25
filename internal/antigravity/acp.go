@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
+	"github.com/kroticw/fleetdeck/internal/acp"
 	"github.com/kroticw/fleetdeck/internal/executor"
 )
 
@@ -37,6 +37,11 @@ type packet struct {
 			SessionUpdate, Title, Status, Kind, ToolCallID string
 			AvailableCommands                              []executor.ChatCommand
 			Content                                        json.RawMessage
+			RawInput                                       json.RawMessage
+			RawOutput                                      json.RawMessage
+			Locations                                      []struct {
+				Path string `json:"path"`
+			}
 		}
 		Mode, Message   string
 		RequestedSchema struct{ Properties map[string]property }
@@ -58,6 +63,7 @@ type packet struct {
 			CurrentModelID  string
 			AvailableModels []executor.ChatModel
 		}
+		ConfigOptions []acp.ConfigOption `json:"configOptions"`
 	}
 }
 
@@ -103,8 +109,16 @@ func (d *dialog) initialize(model string) error {
 		return errors.New("unsupported Antigravity ACP version")
 	}
 	d.controls.Images = a.Result.AgentCapabilities.PromptCapabilities.Image
+	d.controls.ViewMode = "chat"
+	d.controls.CanSwitchView = true
+	d.controls.CanInterrupt = true
+	d.controls.CanQueue = true
 	s := &d.Session
-	p := map[string]any{"cwd": s.CWD, "mcpServers": []any{}}
+	mcps := make([]any, 0, len(d.mcpServers))
+	for _, srv := range d.mcpServers {
+		mcps = append(mcps, srv)
+	}
+	p := map[string]any{"cwd": s.CWD, "mcpServers": mcps}
 	method := "session/new"
 	old := d.Entries
 	if s.NativeID != "" {
@@ -136,11 +150,19 @@ func (d *dialog) initialize(model string) error {
 	d.earlyCommands = nil
 	models := a.Result.Models
 	d.controls.Models = models.AvailableModels
-	s.ModelID = cmp.Or(model, models.CurrentModelID)
+	curModel := models.CurrentModelID
+	if cfgModels, cfgCur, efforts, curEffort, hasCfg := acp.ParseConfigModels(a.Result.ConfigOptions); hasCfg {
+		d.hasConfigOpts = true
+		d.controls.Models = cfgModels
+		d.controls.Efforts = efforts
+		d.controls.Effort = cmp.Or(s.Effort, curEffort)
+		curModel = cfgCur
+	}
+	s.ModelID = cmp.Or(model, curModel)
 	label := s.ModelID
-	if model != "" && model != models.CurrentModelID {
+	if model != "" && model != curModel {
 		found := false
-		for _, v := range models.AvailableModels {
+		for _, v := range d.controls.Models {
 			if v.ModelID == model {
 				found = true
 				label = v.Name
@@ -150,7 +172,13 @@ func (d *dialog) initialize(model string) error {
 		if !found {
 			return fmt.Errorf("selected Antigravity model %q unavailable for this account", model)
 		}
-		if _, err = d.call("session/set_model", map[string]string{"sessionId": s.NativeID, "modelId": model}); err != nil {
+		method := "session/set_model"
+		params := map[string]string{"sessionId": s.NativeID, "modelId": model}
+		if d.hasConfigOpts {
+			method = "session/set_config_option"
+			params = map[string]string{"sessionId": s.NativeID, "configId": "model", "value": model}
+		}
+		if _, err = d.call(method, params); err != nil {
 			return err
 		}
 	}
@@ -205,11 +233,17 @@ func (d *dialog) update(a packet) {
 		}
 		if n := len(d.Entries); n > 0 && d.Entries[n-1].Role == role {
 			d.Entries[n-1].Text += c.Text
+			if role == "assistant" && d.turn != "" {
+				d.Entries[n-1].Streaming = true
+			}
 			return
 		}
 		d.appendEntry(role, c.Text)
+		if role == "assistant" && d.turn != "" {
+			d.Entries[len(d.Entries)-1].Streaming = true
+		}
 	case "tool_call", "tool_call_update":
-		d.updateTool(u.ToolCallID, u.Kind, u.Status)
+		d.updateTool(u.ToolCallID, u.Kind, u.Title, u.Status, u.RawInput, u.RawOutput, u.Locations, u.Content)
 	}
 }
 
@@ -230,6 +264,9 @@ func (d *dialog) receive() error {
 	}
 	if d.turn == "" || string(a.ID) != fmt.Sprintf("%q", d.turn) {
 		return errors.New("unexpected ACP turn response")
+	}
+	for i := range d.Entries {
+		d.Entries[i].Streaming = false
 	}
 	d.expire()
 	clear(d.pending)
@@ -253,41 +290,32 @@ func (d *dialog) receive() error {
 	return d.save()
 }
 
-// Updates may omit the title and kind. Keep only protocol categories, never
-// the command, arguments, file paths or output supplied by the tool.
-func (d *dialog) updateTool(id, kind, status string) {
-	switch kind {
-	case "read", "edit", "delete", "move", "search", "execute", "think", "fetch", "switch_mode":
-	default:
-		kind = "tool"
+func (d *dialog) updateTool(id, kind, title, status string, rawIn, rawOut json.RawMessage, locs []struct {
+	Path string `json:"path"`
+}, content json.RawMessage) {
+	if d.toolRows == nil {
+		d.toolRows = make(map[string]*acp.TrackedTool)
 	}
-	switch status {
-	case "pending", "in_progress", "completed", "failed":
-	default:
-		status = ""
+	if d.toolOutputs == nil {
+		d.toolOutputs = make(map[string]string)
 	}
-	if i, ok := d.toolRows[id]; ok {
-		e := &d.Entries[i]
-		old, state, _ := strings.Cut(e.Text, " ")
-		if state == "failed" || status == "" || status == state || state == "completed" && status != "failed" {
-			return
+	var contentSlice []json.RawMessage
+	if len(content) > 0 {
+		if json.Unmarshal(content, &contentSlice) != nil {
+			contentSlice = []json.RawMessage{content}
 		}
-		if kind == "tool" {
-			kind = old
-		}
-		e.Text = kind + " " + status
-		// A snapshot can still be reading the previous slice.
-		e.ToolSteps = append(e.ToolSteps[:len(e.ToolSteps):len(e.ToolSteps)], status)
-		return
 	}
-	status = cmp.Or(status, "pending")
-	d.appendEntry("tool", kind+" "+status)
-	index := len(d.Entries) - 1
-	d.Entries[index].ToolSteps = []string{status}
-	if id != "" {
-		if d.toolRows == nil {
-			d.toolRows = make(map[string]int)
-		}
-		d.toolRows[id] = index
+	idx, out := acp.ApplyToolUpdate(d.Session.CWD, &d.Entries, d.toolRows, acp.ToolUpdate{
+		ToolCallID: id,
+		Kind:       kind,
+		Title:      title,
+		Status:     status,
+		RawInput:   rawIn,
+		RawOutput:  rawOut,
+		Locations:  locs,
+		Content:    contentSlice,
+	}, time.Now())
+	if out != "" && idx >= 0 && idx < len(d.Entries) {
+		d.toolOutputs[d.Entries[idx].ID] = out
 	}
 }

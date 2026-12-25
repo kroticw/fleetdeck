@@ -51,7 +51,7 @@ for line in sys.stdin:
 		return New(ctx, dir, func() string { return cli }, func(executor.Role) (bool, string) { return true, "" }).Adapter()
 	}
 	a := makeAdapter()
-	if _, err := a.Start(ctx, executor.StartRequest{Role: executor.Orchestrator}); !errors.Is(err, executor.ErrUnsupported) {
+	if _, err := a.Start(ctx, executor.StartRequest{Role: executor.Standalone, CWD: dir}); !errors.Is(err, executor.ErrUnsupported) {
 		t.Fatal(err)
 	}
 	s, err := a.Start(ctx, executor.StartRequest{Role: executor.Worker, CWD: dir})

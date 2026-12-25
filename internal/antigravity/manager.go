@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/kroticw/fleetdeck/internal/acp"
 	"github.com/kroticw/fleetdeck/internal/executor"
 	"github.com/kroticw/fleetdeck/internal/userenv"
 )
@@ -27,6 +28,9 @@ import (
 type Manager struct {
 	// TerminalMode is sampled once, on Start or Resume.
 	TerminalMode func() bool
+	MCPServers   func(executor.Key, executor.Role) []acp.MCPServer
+	ReadOnly     func(executor.Key) bool
+	OnChange     func(executor.Key)
 	ctx          context.Context
 	dir          string
 	cli          func() string
@@ -45,7 +49,25 @@ func (m *Manager) Installed() bool {
 }
 
 func (m *Manager) Adapter() executor.Adapter {
-	return executor.Adapter{ID: executor.Antigravity, OpenTerminal: m.openTerminal, Start: m.start, Resume: m.resume, List: m.list, History: m.history, HistoryPage: m.chatPage, Send: m.send, LastWords: m.words, Stop: m.stop, Interrupt: m.interrupt, Requests: m.requests, Respond: m.respond}
+	return executor.Adapter{
+		ID:           executor.Antigravity,
+		OpenTerminal: m.openTerminal,
+		Start:        m.start,
+		Resume:       m.resume,
+		List:         m.list,
+		History:      m.history,
+		HistoryPage:  m.chatPage,
+		Send:         m.send,
+		Chat:         m.Chat,
+		SwitchView:   m.SwitchView,
+		ViewMode:     m.ViewMode,
+		ToolOutput:   m.ToolOutput,
+		LastWords:    m.words,
+		Stop:         m.stop,
+		Interrupt:    m.interrupt,
+		Requests:     m.requests,
+		Respond:      m.respond,
+	}
 }
 
 type record struct {
@@ -106,13 +128,19 @@ type dialog struct {
 	controls      executor.ChatControls
 	change        *modelChange
 	earlyCommands map[string][]executor.ChatCommand
-	toolRows      map[string]int // Native call IDs are scoped to a turn and never persisted.
+	toolRows      map[string]*acp.TrackedTool // Native call IDs are scoped to a turn and never persisted.
+	toolOutputs   map[string]string
+	mcpServers    []acp.MCPServer
+	readOnly      bool
+	hasConfigOpts bool
+	notify        func()
 	mu            sync.Mutex
 	record
 	path     string
 	output   *bufio.Scanner
 	input    io.WriteCloser
 	cancel   context.CancelFunc
+	procDone chan struct{}
 	done     chan struct{}
 	turn     string
 	pending  map[string]request
@@ -264,7 +292,7 @@ func (m *Manager) resume(ctx context.Context, k executor.Key) (executor.Session,
 func (m *Manager) launch(ctx context.Context, r record) (executor.Session, error) {
 	s := r.Session
 	role := executor.Role(s.Role)
-	if role != executor.Worker && role != executor.Helper {
+	if role != executor.Worker && role != executor.Helper && role != executor.Orchestrator {
 		return s, executor.ErrUnsupported
 	}
 	enabled, model := m.options(role)
@@ -282,7 +310,26 @@ func (m *Manager) launch(ctx context.Context, r record) (executor.Session, error
 		return s, err
 	}
 
-	d := &dialog{record: r, path: m.path(s.Key), stopping: true, done: make(chan struct{}), pending: make(map[string]request)}
+	var mcps []acp.MCPServer
+	if m.MCPServers != nil {
+		mcps = m.MCPServers(s.Key, role)
+	}
+	ro := m.ReadOnly != nil && m.ReadOnly(s.Key)
+	d := &dialog{
+		record:      r,
+		path:        m.path(s.Key),
+		stopping:    true,
+		done:        make(chan struct{}),
+		pending:     make(map[string]request),
+		toolOutputs: make(map[string]string),
+		mcpServers:  mcps,
+		readOnly:    ro,
+		notify: func() {
+			if m.OnChange != nil {
+				m.OnChange(s.Key)
+			}
+		},
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	m.mu.Lock()
@@ -303,7 +350,7 @@ func (m *Manager) launch(ctx context.Context, r record) (executor.Session, error
 		m.release(d)
 		return s, executor.ErrConflict
 	}
-	if role == executor.Worker && m.TerminalMode != nil && m.TerminalMode() {
+	if (role == executor.Worker || role == executor.Orchestrator) && m.TerminalMode != nil && m.TerminalMode() {
 		if s.NativeID != "" {
 			model = s.ModelID
 		}
@@ -316,7 +363,9 @@ func (m *Manager) launch(ctx context.Context, r record) (executor.Session, error
 		return s, err
 	}
 	d.stopping = false
-	go m.run(d, cmd)
+	procDone := make(chan struct{})
+	d.procDone = procDone
+	go m.run(d, cmd, procDone)
 	return d.Session, nil
 }
 
@@ -366,7 +415,21 @@ func (m *Manager) startACP(ctx context.Context, d *dialog, cli, model string) (*
 	d.Session.NeedsHuman = executor.No
 	d.Session.Reason = ""
 	d.Session.ObservedAt = time.Now()
-	d.Session.Capabilities = executor.Capabilities{Send: true, Interrupt: true, Stop: true, Resume: true, History: true}
+	d.Session.Capabilities = executor.Capabilities{
+		Chat:          true,
+		SwitchView:    true,
+		Send:          true,
+		Queue:         true,
+		Images:        d.controls.Images,
+		Models:        len(d.controls.Models) > 0,
+		Efforts:       len(d.controls.Efforts) > 0,
+		SlashCommands: true,
+		ToolDiffs:     true,
+		Interrupt:     true,
+		Stop:          true,
+		Resume:        true,
+		History:       true,
+	}
 	if err = d.save(); err != nil {
 		return nil, err
 	}
@@ -384,12 +447,21 @@ func (m *Manager) release(d *dialog) {
 	close(d.done)
 }
 
-func (m *Manager) run(d *dialog, cmd *exec.Cmd) {
+func (m *Manager) run(d *dialog, cmd *exec.Cmd, procDone chan struct{}) {
 	err := readACP(d, cmd)
+	close(procDone)
 	d.mu.Lock()
+	if d.procDone != procDone {
+		// Transport was switched under d.owner lock; do not tear down the dialog.
+		d.mu.Unlock()
+		return
+	}
 	d.finish(err)
 	d.mu.Unlock()
 	m.release(d)
+	if d.notify != nil {
+		d.notify()
+	}
 }
 
 func readACP(d *dialog, cmd *exec.Cmd) error {
@@ -397,7 +469,11 @@ func readACP(d *dialog, cmd *exec.Cmd) error {
 	for d.output.Scan() {
 		d.mu.Lock()
 		err = d.receive()
+		notify := d.notify
 		d.mu.Unlock()
+		if notify != nil {
+			notify()
+		}
 		if err != nil {
 			break
 		}

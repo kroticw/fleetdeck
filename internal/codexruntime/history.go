@@ -39,39 +39,161 @@ func listTurns(ctx context.Context, native *nativeControl, thread, cursor string
 }
 
 type historyItem struct {
-	Type    string `json:"type"`
-	ID      string `json:"id"`
-	Text    string `json:"text"`
-	Phase   string `json:"phase"`
+	Type             string `json:"type"`
+	ID               string `json:"id"`
+	Text             string `json:"text"`
+	Phase            string `json:"phase"`
+	Command          string `json:"command"`
+	CWD              string `json:"cwd"`
+	Status           string `json:"status"`
+	ExitCode         *int   `json:"exitCode"`
+	DurationMs       *int64 `json:"durationMs"`
+	AggregatedOutput string `json:"aggregatedOutput"`
+	Server           string `json:"server"`
+	Tool             string `json:"tool"`
+	Changes          []struct {
+		Path string `json:"path"`
+		Diff string `json:"diff"`
+	} `json:"changes"`
 	Content []struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
 	} `json:"content"`
 }
 
-// entry keeps only conversation text: tool calls, reasoning and outputs are
-// not history entries.
-func entry(raw json.RawMessage) (executor.Entry, bool) {
+func mapCodexToolStatus(raw string, exitCode *int) string {
+	switch raw {
+	case "inProgress":
+		return "in_progress"
+	case "completed":
+		if exitCode != nil && *exitCode != 0 {
+			return "failed"
+		}
+		return "completed"
+	case "failed", "declined":
+		return "failed"
+	default:
+		return "pending"
+	}
+}
+
+// entry maps conversation messages and structured tool items; hidden reasoning
+// blocks stay excluded.
+func entry(cwd string, raw json.RawMessage) (executor.Entry, string, bool) {
 	var item historyItem
 	if json.Unmarshal(raw, &item) != nil {
-		return executor.Entry{}, false
+		return executor.Entry{}, "", false
 	}
 	switch item.Type {
 	case "userMessage":
 		var parts []string
+		images := 0
 		for _, c := range item.Content {
-			if c.Type == "text" {
+			switch c.Type {
+			case "text":
 				parts = append(parts, c.Text)
+			case "image", "localImage":
+				images++
 			}
 		}
-		return executor.Entry{ID: item.ID, Role: "user", Text: strings.Join(parts, "\n")}, true
+		return executor.Entry{ID: item.ID, Role: "user", Text: strings.Join(parts, "\n"), ImageCount: images}, "", true
 	case "agentMessage":
-		return executor.Entry{ID: item.ID, Role: "assistant", Text: item.Text}, true
+		return executor.Entry{ID: item.ID, Role: "assistant", Text: item.Text}, "", true
+	case "commandExecution":
+		st := mapCodexToolStatus(item.Status, item.ExitCode)
+		baseCWD := cwd
+		if baseCWD == "" {
+			baseCWD = item.CWD
+		}
+		target := executor.CleanTarget(baseCWD, item.Command, false)
+		var dur int64
+		if item.DurationMs != nil && *item.DurationMs > 0 {
+			dur = *item.DurationMs
+		}
+		out := executor.RedactSecrets(item.AggregatedOutput)
+		errTail := ""
+		if st == "failed" {
+			errTail = executor.ExtractErrorTail(out)
+		}
+		if len(out) > 256<<10 {
+			out = out[:256<<10]
+		}
+		return executor.Entry{
+			ID:        item.ID,
+			Role:      "tool",
+			Text:      "execute " + st,
+			ToolSteps: []string{st},
+			Tool: &executor.ToolDetail{
+				Category:      "execute",
+				Name:          "Command",
+				Target:        target,
+				Status:        st,
+				DurationMs:    dur,
+				ErrorTail:     errTail,
+				HasFullOutput: out != "",
+			},
+		}, out, true
+	case "fileChange":
+		st := mapCodexToolStatus(item.Status, nil)
+		var paths []string
+		var diffs []string
+		totalAdd, totalDel, anyTrunc := 0, 0, false
+		for _, ch := range item.Changes {
+			if ch.Path != "" {
+				paths = append(paths, executor.CleanTarget(cwd, ch.Path, true))
+			}
+			if ch.Diff != "" {
+				comp, a, d, tr := executor.SummarizeDiff(ch.Diff)
+				diffs = append(diffs, comp)
+				totalAdd += a
+				totalDel += d
+				anyTrunc = anyTrunc || tr
+			}
+		}
+		combinedDiff, _, _, trunc2 := executor.SummarizeDiff(strings.Join(diffs, "\n"))
+		return executor.Entry{
+			ID:        item.ID,
+			Role:      "tool",
+			Text:      "edit " + st,
+			ToolSteps: []string{st},
+			Tool: &executor.ToolDetail{
+				Category:      "edit",
+				Name:          "FileChange",
+				Target:        strings.Join(paths, ", "),
+				Status:        st,
+				Additions:     totalAdd,
+				Deletions:     totalDel,
+				Diff:          combinedDiff,
+				DiffTruncated: anyTrunc || trunc2,
+			},
+		}, "", true
+	case "mcpToolCall", "dynamicToolCall":
+		st := mapCodexToolStatus(item.Status, nil)
+		name := item.Tool
+		if item.Server != "" && name != "" {
+			name = item.Server + "/" + name
+		}
+		return executor.Entry{
+			ID:        item.ID,
+			Role:      "tool",
+			Text:      "tool " + st,
+			ToolSteps: []string{st},
+			Tool: &executor.ToolDetail{
+				Category: "tool",
+				Name:     name,
+				Target:   name,
+				Status:   st,
+			},
+		}, "", true
 	}
-	return executor.Entry{}, false
+	return executor.Entry{}, "", false
 }
 
 func readHistory(ctx context.Context, native *nativeControl, thread, cursor string, limit int) (History, error) {
+	return readHistoryWithCWD(ctx, native, thread, "", cursor, limit, nil)
+}
+
+func readHistoryWithCWD(ctx context.Context, native *nativeControl, thread, cwd, cursor string, limit int, outputs map[string]string) (History, error) {
 	turns, next, err := listTurns(ctx, native, thread, cursor, limit)
 	if err != nil {
 		return History{}, err
@@ -79,8 +201,11 @@ func readHistory(ctx context.Context, native *nativeControl, thread, cursor stri
 	h := History{Next: next}
 	for _, turn := range slices.Backward(turns) {
 		for _, raw := range turn.Items {
-			if e, ok := entry(raw); ok {
+			if e, out, ok := entry(cwd, raw); ok {
 				h.Entries = append(h.Entries, e)
+				if out != "" && outputs != nil && e.ID != "" {
+					outputs[e.ID] = out
+				}
 			}
 		}
 	}

@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kroticw/fleetdeck/internal/acp"
 	"github.com/kroticw/fleetdeck/internal/codexruntime"
 	"github.com/kroticw/fleetdeck/internal/executor"
 	"github.com/kroticw/fleetdeck/internal/userenv"
@@ -34,11 +35,16 @@ type Model struct {
 	Efforts     []string `json:"efforts"`
 }
 type Manager struct {
-	Options  func(executor.Role) Options
-	ctx      context.Context
-	dir, cli string
-	mu       sync.Mutex
-	live     map[executor.Key]*worker
+	Options    func(executor.Role) Options
+	ChatMode   func() bool
+	MCPServers func(executor.Key, executor.Role) []acp.MCPServer
+	ReadOnly   func(executor.Key) bool
+	OnChange   func(executor.Key)
+	ctx        context.Context
+	dir, cli   string
+	mu         sync.Mutex
+	live       map[executor.Key]*worker
+	acpLive    map[executor.Key]*acpWorker
 }
 type worker struct {
 	role     executor.Role
@@ -54,7 +60,13 @@ type worker struct {
 }
 
 func New(ctx context.Context, dir, cli string) *Manager {
-	return &Manager{ctx: ctx, dir: dir, cli: cli, live: make(map[executor.Key]*worker)}
+	return &Manager{
+		ctx:     ctx,
+		dir:     dir,
+		cli:     cli,
+		live:    make(map[executor.Key]*worker),
+		acpLive: make(map[executor.Key]*acpWorker),
+	}
 }
 
 func (m *Manager) path(k executor.Key, suffix string) string {
@@ -123,11 +135,29 @@ func (m *Manager) selectModel(ctx context.Context, s *executor.Session) error {
 }
 
 func (m *Manager) Adapter() executor.Adapter {
-	return executor.Adapter{ID: executor.Junie, Start: m.start, List: m.list, Stop: m.stop, Resume: m.resume, Send: m.send, OpenTerminal: m.view, History: m.history, LastWords: m.words}
+	return executor.Adapter{
+		ID:           executor.Junie,
+		Start:        m.start,
+		List:         m.list,
+		Stop:         m.stop,
+		Resume:       m.resume,
+		Send:         m.send,
+		Chat:         m.Chat,
+		Interrupt:    m.Interrupt,
+		Requests:     m.Requests,
+		Respond:      m.Respond,
+		SwitchView:   m.SwitchView,
+		ViewMode:     m.ViewMode,
+		ToolOutput:   m.ToolOutput,
+		OpenTerminal: m.view,
+		History:      m.history,
+		HistoryPage:  m.HistoryPage,
+		LastWords:    m.words,
+	}
 }
 
 func (m *Manager) start(ctx context.Context, r executor.StartRequest) (executor.Session, error) {
-	if r.Role != executor.Worker && r.Role != executor.Helper {
+	if r.Role != executor.Worker && r.Role != executor.Helper && r.Role != executor.Orchestrator {
 		return executor.Session{}, executor.ErrUnsupported
 	}
 	var b [16]byte
@@ -137,13 +167,20 @@ func (m *Manager) start(ctx context.Context, r executor.StartRequest) (executor.
 	b[6] = b[6]&15 | 64
 	b[8] = b[8]&63 | 128
 	k := executor.Key(fmt.Sprintf("junie:%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:]))
-	return m.launch(ctx, executor.Session{Key: k, Executor: executor.Junie, Role: string(r.Role), CWD: r.CWD, Name: r.Name})
+	sess := executor.Session{Key: k, Executor: executor.Junie, Role: string(r.Role), CWD: r.CWD, Name: r.Name}
+	if m.ChatMode != nil && m.ChatMode() {
+		return m.launchACP(ctx, sess)
+	}
+	return m.launch(ctx, sess)
 }
 
 func (m *Manager) resume(ctx context.Context, k executor.Key) (executor.Session, error) {
 	s, _, err := m.read(k)
 	if err != nil || s.NativeID == "" {
 		return executor.Session{}, executor.ErrNotResumable
+	}
+	if m.ChatMode != nil && m.ChatMode() {
+		return m.launchACP(ctx, s)
 	}
 	return m.launch(ctx, s)
 }
@@ -192,6 +229,13 @@ func (m *Manager) launch(ctx context.Context, s executor.Session) (executor.Sess
 		args = append(args, "--effort", s.Effort)
 	}
 	args = append(args, "--config-location", config)
+	if m.MCPServers != nil {
+		if mcps := m.MCPServers(k, executor.Role(s.Role)); len(mcps) > 0 {
+			if mcpDir, mcpErr := m.writeMCPLocation(k, mcps); mcpErr == nil {
+				args = append(args, "--mcp-location", mcpDir)
+			}
+		}
+	}
 	if s.NativeID != "" {
 		args = append(args, "--resume", "--session-id", s.NativeID)
 	}
@@ -290,7 +334,10 @@ func (m *Manager) view(ctx context.Context, k executor.Key, cols, rows int) (exe
 	return nil, executor.ErrUnavailable
 }
 
-func (m *Manager) stop(_ context.Context, k executor.Key) error {
+func (m *Manager) stop(ctx context.Context, k executor.Key) error {
+	if aw := m.getACP(k); aw != nil {
+		return m.stopACP(ctx, aw)
+	}
 	m.mu.Lock()
 	w := m.live[k]
 	if w != nil && w.terminal == nil {
@@ -341,6 +388,9 @@ func (m *Manager) events(k executor.Key, offset int64, visit func(event)) error 
 }
 
 func (m *Manager) read(k executor.Key) (executor.Session, []executor.Entry, error) {
+	if s, entries, ok := m.readACPState(k); ok {
+		return s, entries, nil
+	}
 	var s executor.Session
 	if id, _, err := executor.ParseKey(string(k)); err != nil || id != executor.Junie {
 		return s, nil, executor.ErrInvalidKey
@@ -467,6 +517,9 @@ func (m *Manager) words(_ context.Context, k executor.Key) (executor.Said, error
 // The first prompt travels through native onboarding. Later deliveries need
 // a ready input field. Only a matching submission hook confirms delivery.
 func (m *Manager) send(ctx context.Context, k executor.Key, msg executor.Message) (executor.Receipt, error) {
+	if aw := m.getACP(k); aw != nil {
+		return m.sendACP(aw, msg, nil, nil, false)
+	}
 	return m.deliver(ctx, k, msg, false)
 }
 
