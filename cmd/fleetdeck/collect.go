@@ -16,6 +16,7 @@ import (
 
 	"github.com/kroticw/fleetdeck/internal/antigravity"
 	"github.com/kroticw/fleetdeck/internal/board"
+	"github.com/kroticw/fleetdeck/internal/clauderaw"
 	"github.com/kroticw/fleetdeck/internal/config"
 	"github.com/kroticw/fleetdeck/internal/daemon"
 	"github.com/kroticw/fleetdeck/internal/domains"
@@ -127,6 +128,7 @@ type Collector struct {
 	views       *sessionViews
 	antigravity *antigravity.Manager
 	junie       *junie.Manager
+	clauderaw   *clauderaw.Manager
 	cfg         config.Config
 	cfgMu       sync.RWMutex // guards cfg; everything else in Collector has its own mutex already
 
@@ -645,6 +647,24 @@ func (c *Collector) Collect(ctx context.Context) state.Snapshot {
 		}
 	}
 	entries := mergeStopped(sessions, records)
+	if c.clauderaw != nil {
+		for _, rawSess := range c.clauderaw.List() {
+			row := sessionRow(rawSess)
+			row.view = "chat"
+			row.session.SessionID = rawSess.NativeID
+			replaced := false
+			for idx := range entries {
+				if entries[idx].session.Short == row.session.Short {
+					entries[idx] = row
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				entries = append([]listedSession{row}, entries...)
+			}
+		}
+	}
 	worktrees := map[string]string{}
 	for _, r := range records {
 		if r.WorktreePath != "" {
@@ -701,6 +721,8 @@ func (c *Collector) Collect(ctx context.Context) state.Snapshot {
 			snap.Sessions[i].ExecutorView = entries[i].view
 		} else if snap.Sessions[i].Short != snap.OrchestratorSession {
 			snap.Sessions[i].ExecutorView = c.views.mode(snap.Sessions[i], snap.ExecutorView)
+		} else if explicit := c.views.explicit(snap.Sessions[i].Short); explicit != "" {
+			snap.Sessions[i].ExecutorView = explicit
 		}
 		snap.Sessions[i].LastState = entries[i].lastState
 		if model := entries[i].model; model != nil {

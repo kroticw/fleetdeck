@@ -461,6 +461,9 @@ func (b transferBackend) operations(o runOpts, c *Collector, dc *daemon.Client, 
 					return "", err
 				}
 				req.Name, req.Role = p.Name, executor.Orchestrator
+				if req.CWD == "" {
+					req.CWD = p.Workspace
+				}
 			}
 			if r.TargetSession != "" {
 				return r.TargetSession, nil

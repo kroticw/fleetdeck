@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
-
-	"path/filepath"
 
 	"github.com/kroticw/fleetdeck/internal/board"
 	"github.com/kroticw/fleetdeck/internal/codexruntime"
@@ -217,7 +217,7 @@ func fleetAppointer(o runOpts, f fleet.Fleet, dc *daemon.Client, collector *Coll
 		if err := checkClaims(collector.Config().FleetList(), short, "", ""); err != nil {
 			return server.ErrOrchestratorTaken
 		}
-		if !isClaude(short) {
+		if strings.HasPrefix(short, "codex:") {
 			store, e := codexruntime.OpenStore(o.runtimeDir())
 			if e != nil {
 				return e
@@ -226,6 +226,25 @@ func fleetAppointer(o runOpts, f fleet.Fleet, dc *daemon.Client, collector *Coll
 			record, e := store.Read(short)
 			root, pe := filepath.EvalSymlinks(f.BoardPath)
 			if e != nil || pe != nil || record.Role != executor.Orchestrator || record.Board != root {
+				return server.ErrOrchestratorTaken
+			}
+		} else if !isClaude(short) {
+			adapter, _, e := a.Executors.ForKey(short)
+			if e != nil || adapter.List == nil {
+				return server.ErrOrchestratorTaken
+			}
+			sessions, e := adapter.List(context.Background())
+			if e != nil {
+				return e
+			}
+			found := false
+			for _, s := range sessions {
+				if string(s.Key) == short && s.Lifecycle == "live" && s.Role != string(executor.Worker) && s.Role != string(executor.Helper) {
+					found = true
+					break
+				}
+			}
+			if !found {
 				return server.ErrOrchestratorTaken
 			}
 		}

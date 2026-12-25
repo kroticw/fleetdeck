@@ -31,6 +31,7 @@ import (
 
 	"github.com/kroticw/fleetdeck/internal/executor"
 
+	"github.com/kroticw/fleetdeck/internal/acp"
 	"github.com/kroticw/fleetdeck/internal/antigravity"
 	"github.com/kroticw/fleetdeck/internal/board"
 	"github.com/kroticw/fleetdeck/internal/buildinfo"
@@ -525,6 +526,7 @@ func run(configPath, standSocket string, owner int) error {
 // runOpts is what the command line hands the panel.
 type runOpts struct {
 	views                   *sessionViews
+	bridge                  *chatBridge
 	teamConnect             func(context.Context, string, executor.Key) (codexruntime.Record, teamRPC, error)
 	teams                   *team.Manager
 	teamPort                int
@@ -693,6 +695,11 @@ func serve(parent context.Context, o runOpts) error {
 	collector.codexState = o.runtimeDir()
 	o.views = loadSessionViews(filepath.Dir(codexStateDir(o.configPath)))
 	collector.views = o.views
+	o.bridge = newChatBridge(ctx, o)
+	if o.bridge.clauderaw != nil {
+		o.bridge.clauderaw.OnChange = o.bridge.notifySessionChanged
+		collector.clauderaw = o.bridge.clauderaw
+	}
 	if o.standSocket == "" && !o.shareSessions {
 		o.junie = junie.New(ctx, filepath.Join(filepath.Dir(codexStateDir(o.configPath)), "junie"), junie.Executable())
 		o.junie.Options = func(role executor.Role) junie.Options {
@@ -704,6 +711,12 @@ func serve(parent context.Context, o runOpts) error {
 			}
 			return choice
 		}
+		o.junie.ChatMode = func() bool { return collector.Config().UI.SessionView() == "chat" }
+		o.junie.OnChange = o.bridge.notifySessionChanged
+		o.junie.ReadOnly = func(k executor.Key) bool { return o.teams != nil && o.teams.IsReadOnlySession(string(k)) }
+		o.junie.MCPServers = func(k executor.Key, r executor.Role) []acp.MCPServer {
+			return o.bridge.mcpServersFor(collector, o.teams, k, r)
+		}
 		collector.junie = o.junie
 		o.antigravity = antigravity.New(ctx, filepath.Join(filepath.Dir(codexStateDir(o.configPath)), "antigravity"), antigravity.Executable, func(role executor.Role) (bool, string) {
 			current := collector.Config()
@@ -714,6 +727,11 @@ func serve(parent context.Context, o runOpts) error {
 			return current.Antigravity.Enabled, model
 		})
 		o.antigravity.TerminalMode = func() bool { return collector.Config().UI.SessionView() == "terminal" }
+		o.antigravity.OnChange = o.bridge.notifySessionChanged
+		o.antigravity.ReadOnly = func(k executor.Key) bool { return o.teams != nil && o.teams.IsReadOnlySession(string(k)) }
+		o.antigravity.MCPServers = func(k executor.Key, r executor.Role) []acp.MCPServer {
+			return o.bridge.mcpServersFor(collector, o.teams, k, r)
+		}
 		collector.antigravity = o.antigravity
 		o.teamPort = ln.Addr().(*net.TCPAddr).Port
 		o.teamExe, err = os.Executable()
@@ -762,7 +780,12 @@ func serve(parent context.Context, o runOpts) error {
 	// every socket hears of it at once rather than at its next tick. The queues
 	// outlive ctx by the few seconds shutdown gives them to finish.
 	updates := server.NewNotifier()
-	p.published = updates.Notify
+	p.published = func() {
+		updates.Notify()
+		if o.bridge != nil {
+			o.bridge.observeSnapshot(ctx, p.snapshot(), d)
+		}
+	}
 	queuesCtx, stopQueues := context.WithCancel(context.WithoutCancel(ctx))
 	boardQueues = newCommitQueues(queuesCtx, updates.Notify)
 	// However serve ends — a shutdown or a server that failed — what is queued
@@ -795,6 +818,14 @@ func serve(parent context.Context, o runOpts) error {
 	d.OrchestratorPreview, d.Appoint, d.SetOrchestratorSession, d.StartWork = first.OrchestratorPreview, first.Appoint, first.SetOrchestratorSession, first.StartWork
 	d.SendToSession, d.CleanupSession = first.SendToSession, first.CleanupSession
 	d.ReviewWorkdir = first.ReviewWorkdir
+	if o.bridge != nil {
+		regForChat := executors(o, cfg, orchestrator.Claude{
+			List:    dc.ListSessions,
+			History: claudeHistory(projectsDir(claudeDirOf(cfg)), dc.ListSessions),
+			Resume:  d.ResumeSession,
+		})
+		wireChatDeps(ctx, o, dc, collector, regForChat, &d)
+	}
 	var wg sync.WaitGroup
 	d.HandOver = func() { handedOver.Store(true) }
 	if pollTools := wireFleetAutomation(ctx, o, collector, &d); pollTools != nil {

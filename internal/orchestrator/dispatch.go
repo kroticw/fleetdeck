@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -57,8 +58,43 @@ type Dispatcher struct {
 	// in Home/<repo>, the checkout its card names, and a card naming none that
 	// exists is refused rather than started somewhere else (Workdir).
 	Home string
+	// MaxConcurrent bounds parallel dispatches of distinct cards on one fleet.
+	// Zero defaults to 4. Dispatching the same card twice concurrently still
+	// immediately returns ErrBusy.
+	MaxConcurrent int
 
-	busy sync.Mutex
+	mu       sync.Mutex
+	inFlight map[string]bool
+	active   int
+}
+
+func (d *Dispatcher) acquireCard(cardPath string) bool {
+	clean := filepath.Clean(cardPath)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.inFlight == nil {
+		d.inFlight = make(map[string]bool)
+	}
+	limit := d.MaxConcurrent
+	if limit <= 0 {
+		limit = 4
+	}
+	if d.inFlight[clean] || d.active >= limit {
+		return false
+	}
+	d.inFlight[clean] = true
+	d.active++
+	return true
+}
+
+func (d *Dispatcher) releaseCard(cardPath string) {
+	clean := filepath.Clean(cardPath)
+	d.mu.Lock()
+	delete(d.inFlight, clean)
+	if d.active > 0 {
+		d.active--
+	}
+	d.mu.Unlock()
 }
 
 // Dispatch hands one card to a session. An error means the request was refused
@@ -80,6 +116,9 @@ func (d *Dispatcher) Dispatch(ctx context.Context, w Work) (Result, error) {
 	if card.Session != "" {
 		return Result{}, fmt.Errorf("%w: %s", ErrCardTaken, card.Session)
 	}
+	if err := board.CheckCardUnblocked(card); err != nil {
+		return Result{}, err
+	}
 	var adapter executor.Adapter
 	if d.Executors != nil {
 		adapter, err = d.Executors.ForID(executor.ID(card.Executor))
@@ -91,10 +130,10 @@ func (d *Dispatcher) Dispatch(ctx context.Context, w Work) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if !d.busy.TryLock() {
+	if !d.acquireCard(w.Card) {
 		return Result{}, ErrBusy
 	}
-	defer d.busy.Unlock()
+	defer d.releaseCard(w.Card)
 
 	var res Result
 	refuse := func(name string, err error) (Result, error) {

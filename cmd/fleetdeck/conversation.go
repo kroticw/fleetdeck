@@ -22,24 +22,36 @@ func claudeHistory(projects string, list func(context.Context) ([]daemon.Session
 	cache := journalCache{read: transcript.ClaudeConversation}
 	return func(ctx context.Context, key executor.Key) ([]executor.Entry, error) {
 		sessions, err := list(ctx)
+		if err == nil {
+			for _, s := range sessions {
+				if s.Short != string(key) {
+					continue
+				}
+				if s.SessionID == "" {
+					return nil, nil
+				}
+				path, lErr := transcript.Locate(projects, s.SessionID)
+				if errors.Is(lErr, transcript.ErrNoTranscript) {
+					return nil, nil
+				}
+				if lErr != nil {
+					return nil, lErr
+				}
+				return cache.history(ctx, path)
+			}
+		}
+		// Stopped or clauderaw-hosted Claude sessions resolve their transcript via the job store.
+		if jobStoreDir != "" {
+			if rec, rErr := findRecord(jobStoreDir, string(key)); rErr == nil && rec.ResumeID() != "" {
+				path := locateTranscript(projects, rec, rec.ResumeID())
+				if path == "" {
+					return nil, nil
+				}
+				return cache.history(ctx, path)
+			}
+		}
 		if err != nil {
 			return nil, err
-		}
-		for _, s := range sessions {
-			if s.Short != string(key) {
-				continue
-			}
-			if s.SessionID == "" {
-				return nil, nil
-			}
-			path, err := transcript.Locate(projects, s.SessionID)
-			if errors.Is(err, transcript.ErrNoTranscript) {
-				return nil, nil
-			}
-			if err != nil {
-				return nil, err
-			}
-			return cache.history(ctx, path)
 		}
 		return nil, executor.ErrUnavailable
 	}

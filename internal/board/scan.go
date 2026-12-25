@@ -55,6 +55,7 @@ func scan(dir string, parse func(string) (Card, error)) ([]Card, error) {
 		return nil, fmt.Errorf("read board cards dir: %w", err)
 	}
 	sort.Slice(cards, func(i, j int) bool { return cards[i].Path < cards[j].Path })
+	ResolveBlockedBy(cards)
 	return cards, nil
 }
 

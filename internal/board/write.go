@@ -142,6 +142,9 @@ func withField(fm frontmatter, field, normalized string) frontmatter {
 		fm.Session = normalized
 	case "repo":
 		fm.Repo = strings.Trim(normalized, `"`)
+	case "depends_on":
+		ids, _ := ParseDependsOn(strings.Trim(normalized, `"`))
+		fm.DependsOn = ids
 	}
 	return fm
 }
@@ -181,6 +184,17 @@ func normalizeField(field, value string) (string, error) {
 			// Quoted: a bare ~ or an empty value is YAML's null.
 			normalized = `""`
 		}
+	case "depends_on":
+		ids, err := ParseDependsOn(value)
+		if err != nil {
+			return "", err
+		}
+		formatted := FormatDependsOn(ids)
+		if formatted == "" {
+			normalized = `""`
+		} else {
+			normalized = formatted
+		}
 	default:
 		return "", fmt.Errorf("%w: %s", ErrUnknownField, field)
 	}
@@ -197,6 +211,8 @@ func fieldValue(field string, fm frontmatter) string {
 		return strconv.Itoa(fm.Progress)
 	case "repo":
 		return fm.Repo
+	case "depends_on":
+		return FormatDependsOn(fm.DependsOn)
 	default:
 		return fm.Session
 	}
@@ -257,6 +273,13 @@ func RepoDir(home, value string) (string, error) {
 // and "080" and "80" are the same progress. A value that is no progress at all
 // is left as it came and simply fails to match.
 func normalize(field, value string) string {
+	if field == "depends_on" {
+		ids, err := ParseDependsOn(value)
+		if err != nil {
+			return value
+		}
+		return FormatDependsOn(ids)
+	}
 	if field != "progress" {
 		return value
 	}
@@ -277,7 +300,7 @@ func normalize(field, value string) string {
 // the ordinary card — the field is optional. Both are on the board and legal.
 func writeFrontmatterField(raw []byte, field, value string) ([]byte, error) {
 	out, err := substituteField(raw, field, value)
-	if err == nil || (field != "session" && field != "repo") || !errors.Is(err, ErrNoSuchField) {
+	if err == nil || (field != "session" && field != "repo" && field != "depends_on") || !errors.Is(err, ErrNoSuchField) {
 		return out, err
 	}
 	return insertField(raw, field, value)
@@ -288,8 +311,9 @@ func writeFrontmatterField(raw []byte, field, value string) ([]byte, error) {
 // session. A card without that line takes the field after progress, and a card
 // without either at the end of the block.
 var insertAfter = map[string][]string{
-	"session": {"progress"},
-	"repo":    {"session", "progress"},
+	"session":    {"progress"},
+	"repo":       {"session", "progress"},
+	"depends_on": {"repo", "executor", "session", "progress"},
 }
 
 // insertField adds "field: value" to the frontmatter, after the line

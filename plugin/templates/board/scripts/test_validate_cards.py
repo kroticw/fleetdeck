@@ -496,5 +496,25 @@ class DocFrontmatterTest(unittest.TestCase):
                 self.assertEqual(main(["validate_cards.py", str(path)]), 0)
 
 
+class DependsOnValidationTest(unittest.TestCase):
+    def test_valid_depends_on_and_cycle_detection(self):
+        self.assertEqual(validate_card("T-002-ui.md", card(id="T-002", depends_on="T-001")), [])
+        self.assertTrue(validate_card("T-001-self.md", card(id="T-001", depends_on="T-001")))
+        self.assertTrue(validate_card("T-002-bad.md", card(id="T-002", depends_on="bad-id")))
+
+        cards_cycle = [
+            ("T-001-a.md", card(id="T-001", depends_on="T-002")),
+            ("T-002-b.md", card(id="T-002", depends_on="T-001")),
+        ]
+        errs = validate_collection(cards_cycle, set())
+        self.assertTrue(any("цикл в depends_on" in e for e in errs), errs)
+
+        cards_missing = [
+            ("T-001-a.md", card(id="T-001", depends_on="T-099")),
+        ]
+        errs_missing = validate_collection(cards_missing, set())
+        self.assertTrue(any("несуществующую карточку T-099" in e for e in errs_missing), errs_missing)
+
+
 if __name__ == "__main__":
     unittest.main()

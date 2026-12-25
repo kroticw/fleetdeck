@@ -195,8 +195,15 @@ func teamServices(o runOpts, c *Collector, f fleet.Fleet, d *orchestrator.Dispat
 				}
 				return false, e
 			},
-			Card:    read,
-			Context: func(card board.Card) string { return transferText(server.LinkedContext(card, f.DocsPaths)) },
+			Card:        read,
+			LeadWorkdir: reviewWorkdir(jobStoreDir, o.runtimeDir()),
+			Context:     func(card board.Card) string { return transferText(server.LinkedContext(card, f.DocsPaths)) },
+			Deliver:     sendVia(reg),
+			OnChange: func(cardID string, view team.Reply) {
+				if o.bridge != nil {
+					o.bridge.notifyTeamChanged(f.BoardPath, cardID, view)
+				}
+			},
 			Checkout: func(ctx context.Context, card board.Card, id string) (string, string, error) {
 				a, k, err := reg.ForKey(card.Session)
 				if err != nil {
@@ -300,7 +307,7 @@ func teamServices(o runOpts, c *Collector, f fleet.Fleet, d *orchestrator.Dispat
 				return "", nil
 			},
 		}
-		if (q.Action == "delegate" || q.Action == "retry" || q.Action == "resume" || q.Action == "resend" || q.Action == "stopWorker" || q.Action == "stop") && o.transfers != nil {
+		if (q.Action == "delegate" || q.Action == "spawn" || q.Action == "send" || q.Action == "integrate" || q.Action == "prune" || q.Action == "retry" || q.Action == "resume" || q.Action == "resend" || q.Action == "stopWorker" || q.Action == "stop") && o.transfers != nil {
 			if !o.transfers.Gate.TryRLock() {
 				return team.Reply{}, executor.ErrConflict
 			}

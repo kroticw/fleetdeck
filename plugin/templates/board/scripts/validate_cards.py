@@ -16,7 +16,7 @@ STAGES = ("new", "active", "review", "done", "blocked")
 STARTED_STAGES = ("active", "review", "done", "blocked")
 PROGRESS_VALUES = (0, 10, 20, 40, 60, 80, 100)
 REQUIRED_FIELDS = ("id", "zone", "stage", "progress", "created")
-KNOWN_FIELDS = ("id", "zone", "stage", "progress", "session", "executor", "repo", "worktree", "created")
+KNOWN_FIELDS = ("id", "zone", "stage", "progress", "session", "executor", "repo", "worktree", "depends_on", "created")
 # Панель свойств Obsidian сама дописывает эти поля во frontmatter карточки.
 # Они не часть схемы доски, но валидатор не вправе их удалять — терпим.
 OBSIDIAN_FIELDS = ("tags", "aliases", "cssclasses", "cssclass")
@@ -140,6 +140,19 @@ def validate_card(name: str, text: str) -> list[str]:
     worktree = strip_quotes(fields.get("worktree", ""))
     if worktree and not worktree.startswith("/"):
         errors.append(f"{name}: worktree must be an absolute path, got {worktree!r}")
+
+    raw_deps = strip_quotes(fields.get("depends_on", "")).strip()
+    if raw_deps.startswith("[") and raw_deps.endswith("]"):
+        raw_deps = raw_deps[1:-1].strip()
+    if raw_deps:
+        for token in raw_deps.split(","):
+            dep = strip_quotes(token.strip())
+            if not dep:
+                continue
+            if not ID_RE.match(dep):
+                errors.append(f"{name}: depends_on содержит некорректный id {dep!r}, ожидался формат T-NNN")
+            elif card_id and dep == card_id:
+                errors.append(f"{name}: depends_on не может ссылаться на саму карточку {card_id}")
 
     executor = fields.get("executor", "claude")
     if executor not in ("claude", "codex", "junie", "antigravity"):
@@ -374,6 +387,44 @@ def validate_collection(
             target = raw.split("|")[0].split("#")[0].strip()
             if target and target not in vault:
                 errors.append(f"{name}: ссылка [[{target}]] никуда не ведёт")
+
+    deps_graph: dict[str, list[str]] = {}
+    for name, text in cards:
+        fields = parse_frontmatter(text) or {}
+        cid = fields.get("id")
+        raw_deps = strip_quotes(fields.get("depends_on", "")).strip()
+        if raw_deps.startswith("[") and raw_deps.endswith("]"):
+            raw_deps = raw_deps[1:-1].strip()
+        if not raw_deps:
+            continue
+        parsed_deps = [strip_quotes(t.strip()) for t in raw_deps.split(",") if strip_quotes(t.strip())]
+        for dep in parsed_deps:
+            if ID_RE.match(dep) and seen and dep not in seen:
+                errors.append(f"{name}: depends_on ссылается на несуществующую карточку {dep}")
+        if cid:
+            deps_graph[cid] = [d for d in parsed_deps if ID_RE.match(d)]
+
+    color: dict[str, int] = {}
+    stack: list[str] = []
+
+    def dfs(u: str) -> None:
+        color[u] = 1
+        stack.append(u)
+        for v in deps_graph.get(u, []):
+            st = color.get(v, 0)
+            if st == 1:
+                idx = stack.index(v) if v in stack else 0
+                chain = " -> ".join(stack[idx:] + [v])
+                owner_name = seen.get(u, u)
+                errors.append(f"{owner_name}: цикл в depends_on: {chain}")
+            elif st == 0 and v in deps_graph:
+                dfs(v)
+        stack.pop()
+        color[u] = 2
+
+    for cid in sorted(deps_graph):
+        if color.get(cid, 0) == 0:
+            dfs(cid)
 
     return errors
 
