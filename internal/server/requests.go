@@ -16,13 +16,13 @@ func (d Deps) handleSessionRequests(w http.ResponseWriter, r *http.Request) {
 		unavailable(w, "Codex")
 		return
 	}
-	if id, _, _ := executor.ParseKey(r.PathValue("id")); id == executor.Antigravity {
-		if d.OperatorPID < 1 || d.callerPID(r) != d.OperatorPID {
-			fail(w, http.StatusForbidden, "only the owning window can inspect Antigravity requests")
+	if d.OperatorPID > 0 && d.callerPID(r) != d.OperatorPID {
+		if id, _, _ := executor.ParseKey(r.PathValue("id")); id == executor.Antigravity || id == executor.Junie {
+			fail(w, http.StatusForbidden, "only the owning window can inspect session requests")
 			return
 		}
-		w.Header().Set("Cache-Control", "no-store")
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	list, err := d.SessionRequests(r.Context(), r.PathValue("id"))
 	if err != nil {
 		requestFailure(w, err)
@@ -38,8 +38,8 @@ func (d Deps) handleRespondRequest(w http.ResponseWriter, r *http.Request) {
 		unavailable(w, "Codex")
 		return
 	}
-	if id, _, _ := executor.ParseKey(r.PathValue("id")); id == executor.Antigravity && (d.OperatorPID < 1 || d.callerPID(r) != d.OperatorPID) {
-		fail(w, http.StatusForbidden, "only the owning window can answer Antigravity")
+	if id, _, _ := executor.ParseKey(r.PathValue("id")); (id == executor.Antigravity || id == executor.Junie) && (d.OperatorPID < 1 || d.callerPID(r) != d.OperatorPID) {
+		fail(w, http.StatusForbidden, "only the owning window can answer session requests")
 		return
 	}
 	var a codexruntime.Answer
@@ -101,6 +101,7 @@ func (d Deps) handleConversation(w http.ResponseWriter, r *http.Request) {
 			requestFailure(w, err)
 			return
 		}
+		page.Controls = d.enrichControlsWithQueue(id, page.Controls)
 		if query.Has("cursor") {
 			writeJSON(w, http.StatusOK, page)
 		} else {
@@ -115,19 +116,41 @@ func (d Deps) handleConversation(w http.ResponseWriter, r *http.Request) {
 	}
 	var q executor.ChatAction
 	limit := int64(128 << 10)
-	if provider == executor.Antigravity {
+	if provider == executor.Antigravity || d.SessionChat != nil {
 		limit = 9 << 20 // 6 MiB expands to 8 MiB in base64, plus the envelope.
 	}
 	if !decodeBodyLimit(w, r, &q, limit) {
 		return
 	}
-	rich := q.Model != "" || len(q.Images) > 0
-	if rich && (provider != executor.Antigravity || d.AntigravityChat == nil || q.Interrupt) {
+	rich := q.Model != "" || q.Effort != "" || len(q.Images) > 0
+	if rich && q.Interrupt {
 		fail(w, http.StatusBadRequest, "invalid chat action")
+		return
+	}
+	if rich && d.SessionChat == nil && (provider != executor.Antigravity || d.AntigravityChat == nil) {
+		fail(w, http.StatusBadRequest, "invalid chat action")
+		return
+	}
+	if q.Mode == "queue" && d.SessionQueue != nil && !q.Interrupt {
+		if _, err := d.SessionQueue.Enqueue(id, q); err != nil {
+			fail(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		d.publishQueueUpdate(id)
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	var err error
 	switch {
+	case d.SessionChat != nil && !q.Interrupt:
+		if _, ok := d.forFleet(w, r); !ok {
+			return
+		}
+		err = d.SessionChat(r.Context(), r.URL.Query().Get(fleetParam), key, q)
+		if errors.Is(err, executor.ErrUnsupported) {
+			fail(w, http.StatusBadRequest, "this command, model or attachment is unavailable in this session")
+			return
+		}
 	case provider == executor.Antigravity && !q.Interrupt && d.AntigravityChat != nil:
 		if _, ok := d.forFleet(w, r); !ok {
 			return

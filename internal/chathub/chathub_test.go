@@ -1,0 +1,128 @@
+package chathub
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/kroticw/fleetdeck/internal/executor"
+)
+
+func TestBrokerReplayAndLiveDelivery(t *testing.T) {
+	b := NewBroker()
+	topic := SessionTopic("codex:123")
+	s1 := b.Publish(topic, Event{Kind: "text_delta", ItemID: "m1", Delta: "hel"})
+	s2 := b.Publish(topic, Event{Kind: "text_delta", ItemID: "m1", Delta: "lo"})
+	if s1 != 1 || s2 != 2 {
+		t.Fatalf("unexpected seqs %d %d", s1, s2)
+	}
+
+	// Reconnecting from seq=1 replays seq=2 without needing a full snapshot.
+	replay, curSeq, needSnap, stream, cancel := b.Subscribe(topic, 1)
+	defer cancel()
+	if needSnap || curSeq != 2 || len(replay) != 1 || replay[0].Delta != "lo" {
+		t.Fatalf("unexpected replay: needSnap=%v curSeq=%d replay=%+v", needSnap, curSeq, replay)
+	}
+
+	b.Publish(topic, Event{Kind: "entry_upsert", Entry: &executor.Entry{ID: "m1", Role: "assistant", Text: "hello"}})
+	live := <-stream
+	if live.Seq != 3 || live.Entry == nil || live.Entry.Text != "hello" {
+		t.Fatalf("unexpected live event: %+v", live)
+	}
+
+	// Subscribing from 0 requests an initial snapshot.
+	_, _, needSnap0, _, cancel0 := b.Subscribe(topic, 0)
+	defer cancel0()
+	if !needSnap0 {
+		t.Fatal("expected initial subscription to request snapshot")
+	}
+}
+
+func TestQueuePausesOnErrorOrPendingRequestAndDrainsOnCleanIdle(t *testing.T) {
+	qm := NewQueueManager()
+	sess := "claude:abcdef12"
+	item1, err := qm.Enqueue(sess, executor.ChatAction{Text: "step 1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item2, err := qm.Enqueue(sess, executor.ChatAction{Text: "step 2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := qm.Edit(sess, item2.ID, "step 2 edited"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pending human request pauses auto-drain!
+	if _, ok := qm.PopNextIfReady(sess, true, true, false); ok {
+		t.Fatal("drained queue while pending request was active")
+	}
+	items, paused := qm.Snapshot(sess)
+	if !paused || len(items) != 2 {
+		t.Fatalf("expected paused queue of 2, got paused=%v len=%d", paused, len(items))
+	}
+
+	// Stays paused even after request clears until operator explicitly resumes.
+	if _, ok := qm.PopNextIfReady(sess, true, false, false); ok {
+		t.Fatal("drained paused queue without explicit resume")
+	}
+	qm.Resume(sess)
+
+	// Clean idle drains item1.
+	next, ok := qm.PopNextIfReady(sess, true, false, false)
+	if !ok || next.ClientID != item1.ID || next.Text != "step 1" {
+		t.Fatalf("expected item1, got ok=%v next=%+v", ok, next)
+	}
+
+	// Turn error pauses remaining item2.
+	if _, ok := qm.PopNextIfReady(sess, true, false, true); ok {
+		t.Fatal("drained after turn error")
+	}
+	_, paused = qm.Snapshot(sess)
+	if !paused {
+		t.Fatal("expected pause on turn error")
+	}
+
+	if err := qm.Remove(sess, item2.ID); err != nil {
+		t.Fatal(err)
+	}
+	items, paused = qm.Snapshot(sess)
+	if len(items) != 0 || paused {
+		t.Fatalf("expected empty unpaused queue after removing last item: %v %v", items, paused)
+	}
+}
+
+func TestFileIndexSearchPrefersBasenameAndExcludesDotfiles(t *testing.T) {
+	dir := t.TempDir()
+	for _, sub := range []string{filepath.Join("internal", "server"), filepath.Join("internal", "chat"), ".git"} {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, rel := range []string{
+		"README.md",
+		"internal/server/chat_routes.go",
+		"internal/chat/model.go",
+		".git/config",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, rel), []byte("ok"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fi := NewFileIndex()
+	hits, err := fi.Search(t.Context(), dir, "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 2 || hits[0] != "internal/server/chat_routes.go" {
+		t.Fatalf("expected basename prefix match first, got %v", hits)
+	}
+	all, err := fi.Search(t.Context(), dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(all, ".git/config") {
+		t.Fatalf("leaked .git file: %v", all)
+	}
+}
