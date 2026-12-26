@@ -79,7 +79,7 @@ func TestChatBridgeMCPToolsForOrchestratorAndCrossReviewer(t *testing.T) {
 	b := newChatBridge(t.Context(), o)
 
 	d := server.Deps{
-		Fleet: func(name string) (server.FleetDeps, error) {
+		Fleet: func(_ string) (server.FleetDeps, error) {
 			return server.FleetDeps{
 				BoardDir: f.BoardPath,
 				CreateCard: func(c board.NewCard) (string, error) {
@@ -102,17 +102,17 @@ func TestChatBridgeMCPToolsForOrchestratorAndCrossReviewer(t *testing.T) {
 		Role:       executor.Orchestrator,
 	}
 	// Create base card T-001 and dependent card T-002 via MCP tools.
-	_, err = b.handleMCPTool(t.Context(), o, collector, d, nil, orchGrant, "fleet_create_card",
+	_, err = b.handleMCPTool(t.Context(), o, collector, d, orchGrant, "fleet_create_card",
 		json.RawMessage(`{"title":"Base","zone":"planned","repo":"src/test","description":"step 1","executor":"claude"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = b.handleMCPTool(t.Context(), o, collector, d, nil, orchGrant, "fleet_create_card",
+	_, err = b.handleMCPTool(t.Context(), o, collector, d, orchGrant, "fleet_create_card",
 		json.RawMessage(`{"title":"Child","zone":"planned","repo":"src/test","description":"step 2","executor":"codex","depends_on":["T-001"]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	statusRes, err := b.handleMCPTool(t.Context(), o, collector, d, nil, orchGrant, "fleet_status", json.RawMessage(`{}`))
+	statusRes, err := b.handleMCPTool(t.Context(), o, collector, d, orchGrant, "fleet_status", json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestChatBridgeMCPToolsForOrchestratorAndCrossReviewer(t *testing.T) {
 		Role:       executor.Helper,
 		AgentRole:  "reviewer",
 	}
-	_, err = b.handleMCPTool(t.Context(), o, collector, d, nil, revGrant, "review_submit_findings",
+	_, err = b.handleMCPTool(t.Context(), o, collector, d, revGrant, "review_submit_findings",
 		json.RawMessage(`{"verdict":"changes_requested","summary":"Missing mutex","comments":[{"file":"internal/app.go","line":42,"body":"Lock before reading map"}]}`))
 	if err != nil {
 		t.Fatalf("review_submit_findings failed: %v", err)

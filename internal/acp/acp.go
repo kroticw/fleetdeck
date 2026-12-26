@@ -35,12 +35,7 @@ func (s MCPServer) MarshalJSON() ([]byte, error) {
 		Args    []string `json:"args"`
 		Env     []EnvVar `json:"env"`
 	}
-	w := wire{
-		Name:    s.Name,
-		Command: s.Command,
-		Args:    s.Args,
-		Env:     s.Env,
-	}
+	w := wire(s)
 	if w.Args == nil {
 		w.Args = []string{}
 	}

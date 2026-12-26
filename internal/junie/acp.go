@@ -11,7 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	_ "image/jpeg"
+	_ "image/jpeg" // Accepted ACP image formats.
 	_ "image/png"
 	"io"
 	"maps"
@@ -829,7 +829,7 @@ func (m *Manager) stopACP(ctx context.Context, aw *acpWorker) error {
 	}
 }
 
-func (m *Manager) HistoryPage(ctx context.Context, k executor.Key, cursor string) (executor.HistoryPage, error) {
+func (m *Manager) HistoryPage(_ context.Context, k executor.Key, cursor string) (executor.HistoryPage, error) {
 	if cursor != "" {
 		return executor.HistoryPage{}, executor.ErrUnsupported
 	}

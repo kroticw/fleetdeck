@@ -24,7 +24,7 @@ func TestChatWebSocketStreamsSnapshotAndDeltasForOperatorOnly(t *testing.T) {
 	d.TeamPID = func(context.Context, string, string) int { return caller }
 	d.ChatBroker = chathub.NewBroker()
 	d.SessionQueue = chathub.NewQueueManager()
-	d.Conversation = func(_ context.Context, id, _ string) (executor.HistoryPage, error) {
+	d.Conversation = func(_ context.Context, _, _ string) (executor.HistoryPage, error) {
 		return executor.HistoryPage{
 			Controls: &executor.ChatControls{Model: "sonnet", ViewMode: "chat", CanSwitchView: true},
 			Entries:  []executor.Entry{{ID: "e1", Role: "assistant", Text: "initial"}},

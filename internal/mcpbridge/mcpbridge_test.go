@@ -19,7 +19,7 @@ func TestRoleScopedMCPStdioAndRevocation(t *testing.T) {
 			"role":  g.Role,
 			"card":  g.CardID,
 			"tool":  tool,
-			"args":  json.RawMessage(args),
+			"args":  args,
 		}, nil
 	})
 	if err != nil {

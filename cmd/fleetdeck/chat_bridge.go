@@ -609,7 +609,7 @@ func wireChatDeps(ctx context.Context, o runOpts, dc *daemon.Client, collector *
 
 	if o.standSocket == "" && !o.shareSessions && o.teamExe != "" {
 		hub, err := mcpbridge.Listen(o.runtimeDir(), o.teamExe, func(mCtx context.Context, g mcpbridge.Grant, tool string, args json.RawMessage) (any, error) {
-			return b.handleMCPTool(mCtx, o, collector, *d, reg, g, tool, args)
+			return b.handleMCPTool(mCtx, o, collector, *d, g, tool, args)
 		})
 		if err == nil {
 			b.mcp = hub
@@ -726,7 +726,7 @@ func resolveTeamCardForSession(boardDir string, teams *team.Manager, session str
 	return "", ""
 }
 
-func (b *chatBridge) handleMCPTool(ctx context.Context, o runOpts, collector *Collector, d server.Deps, reg *executor.Registry, g mcpbridge.Grant, tool string, args json.RawMessage) (any, error) {
+func (b *chatBridge) handleMCPTool(ctx context.Context, o runOpts, collector *Collector, d server.Deps, g mcpbridge.Grant, tool string, args json.RawMessage) (any, error) {
 	cfg := collector.Config()
 	f, err := fleet.Select(cfg.FleetList(), g.Fleet)
 	if err != nil {

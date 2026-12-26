@@ -45,10 +45,7 @@ func (fi *FileIndex) Search(ctx context.Context, dir, query string) ([]string, e
 	if err != nil || !info.IsDir() {
 		return nil, os.ErrNotExist
 	}
-	files, err := fi.listAll(ctx, filepath.Clean(dir))
-	if err != nil {
-		return nil, err
-	}
+	files := fi.listAll(ctx, filepath.Clean(dir))
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
 		limit := min(len(files), maxReturnedHits)
@@ -82,12 +79,12 @@ func (fi *FileIndex) Search(ctx context.Context, dir, query string) ([]string, e
 	return out, nil
 }
 
-func (fi *FileIndex) listAll(ctx context.Context, dir string) ([]string, error) {
+func (fi *FileIndex) listAll(ctx context.Context, dir string) []string {
 	fi.mu.Lock()
 	if hit, ok := fi.cache[dir]; ok && time.Since(hit.at) < fileCacheTTL {
 		out := hit.files
 		fi.mu.Unlock()
-		return out, nil
+		return out
 	}
 	fi.mu.Unlock()
 
@@ -100,7 +97,7 @@ func (fi *FileIndex) listAll(ctx context.Context, dir string) ([]string, error) 
 	fi.mu.Lock()
 	fi.cache[dir] = cachedFiles{at: time.Now(), files: files}
 	fi.mu.Unlock()
-	return files, nil
+	return files
 }
 
 func gitListFiles(ctx context.Context, dir string) []string {

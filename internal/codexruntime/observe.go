@@ -364,7 +364,7 @@ func (l *nativeLink) readCatalog(ctx context.Context, c *nativeControl) {
 	l.obs.mu.Unlock()
 }
 
-func (o *observer) chatState(pending int) (controls executor.ChatControls, live []executor.Entry, activeTurn string) {
+func (o *observer) chatState() (controls executor.ChatControls, live []executor.Entry, activeTurn string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	working := o.connected && o.status == "active"

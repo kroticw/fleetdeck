@@ -256,7 +256,7 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 			if json.Unmarshal(params, &req) != nil {
 				return nil, ErrInvalidFrame
 			}
-			ctrl, _, _ := obs.chatState(0)
+			ctrl, _, _ := obs.chatState()
 			return deliverRich(ctx, native, state, req.OperationID, req.Text, nil, ctrl.Model, ctrl.Effort)
 		case "steer":
 			var req struct {
@@ -267,7 +267,7 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 			if json.Unmarshal(params, &req) != nil {
 				return nil, ErrInvalidFrame
 			}
-			_, _, activeTurn := obs.chatState(0)
+			_, _, activeTurn := obs.chatState()
 			return steer(ctx, native, record.ThreadID, activeTurn, req.OperationID, req.Text, req.Images)
 		case "chat.action":
 			var q executor.ChatAction
@@ -297,7 +297,7 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 			if op == "" {
 				op = rand.Text()
 			}
-			ctrl, _, activeTurn := obs.chatState(0)
+			ctrl, _, activeTurn := obs.chatState()
 			if q.Mode == "steer" || (ctrl.Working && activeTurn != "") {
 				if q.Mode == "steer" {
 					_, err := steer(ctx, native, record.ThreadID, activeTurn, op, q.Text, q.Images)
@@ -333,7 +333,7 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 				obs.recordOutput(id, out)
 			}
 			if req.Cursor == "" {
-				ctrl, live, _ := obs.chatState(len(pendingRequests(native)))
+				ctrl, live, _ := obs.chatState()
 				seen := map[string]bool{}
 				for _, e := range h.Entries {
 					if e.ID != "" {

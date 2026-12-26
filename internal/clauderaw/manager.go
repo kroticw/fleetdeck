@@ -16,7 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	_ "image/jpeg"
+	_ "image/jpeg" // Accepted chat attachment formats.
 	_ "image/png"
 	"io"
 	"maps"
