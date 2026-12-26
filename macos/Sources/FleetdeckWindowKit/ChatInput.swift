@@ -103,17 +103,21 @@ final class ChatDraft {
     var mentions: [String] = []
 
     var suggestions: [ChatCommand] {
-        guard !showModels, !showEfforts, dismissed != text else { return [] }
+        guard !showModels, !showEfforts, !showPermissions, dismissed != text else { return [] }
         return ChatCommand.matches(text, commands)
     }
 
     var unifiedSuggestions: [ChatSuggestion] {
-        guard !showModels, !showEfforts, dismissed != text else { return [] }
+        guard !showModels, !showEfforts, !showPermissions, dismissed != text else { return [] }
         let cmds = suggestions
         if !cmds.isEmpty {
             return cmds.map { cmd in
-                ChatSuggestion(kind: .command, label: "/" + cmd.name, subtitle: cmd.description ?? "",
-                               replacement: "/" + cmd.name + (cmd.input == nil ? "" : " "), tokenRangeStart: 0)
+                // Pickers open locally; argument-taking engine commands keep a trailing space.
+                let picker = cmd.local?.hasPrefix("picker:") == true
+                return ChatSuggestion(kind: .command, label: "/" + cmd.name, hint: cmd.input?.hint ?? "",
+                                      subtitle: cmd.description ?? "",
+                                      replacement: "/" + cmd.name + (cmd.input == nil || picker ? "" : " "),
+                                      localAction: cmd.local, tokenRangeStart: 0)
             }
         }
         guard let trigger = ChatLinks.activeTrigger(in: text) else { return [] }
@@ -159,16 +163,32 @@ final class ChatDraft {
     }
 
     func dismissMenu() -> Bool {
-        guard showModels || showEfforts || !unifiedSuggestions.isEmpty else { return false }
+        guard showModels || showEfforts || showPermissions || !unifiedSuggestions.isEmpty else { return false }
         dismissed = text
         showModels = false
         showEfforts = false
+        showPermissions = false
+        return true
+    }
+
+    /// Opens a local picker for `/model`, `/effort`, `/permissions` typed without an argument.
+    /// Returns true when the draft was consumed by a picker instead of being sent.
+    func openPicker(for text: String) -> Bool {
+        switch text.trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "/model": showModels = true
+        case "/effort": showEfforts = true
+        case "/permissions": showPermissions = true
+        default: return false
+        }
+        self.text = ""
+        focus += 1
         return true
     }
 
     var index = 0
     var showModels = false
     var showEfforts = false
+    var showPermissions = false
     var error = ""
     var height: CGFloat = 32
     var focus = 0
@@ -182,6 +202,10 @@ final class ChatDraft {
     func applySuggestion(_ item: ChatSuggestion) {
         if item.kind == .command {
             text = item.replacement
+            if let local = item.localAction, local.hasPrefix("picker:"), openPicker(for: item.replacement) {
+                dismissed = nil
+                return
+            }
         } else {
             let safeOffset = max(0, min(text.count, item.tokenRangeStart))
             let idx = text.index(text.startIndex, offsetBy: safeOffset)
@@ -340,13 +364,22 @@ struct ChatInput: NSViewRepresentable {
                 else { draft.index = (draft.index + (event.keyCode == 125 ? 1 : -1) + menu.count) % menu.count }
             case 53:
                 return draft.dismissMenu()
+            case 48:
+                // Tab completes the highlighted suggestion without running it, like a console.
+                guard !menu.isEmpty, menu.indices.contains(draft.index), draft.unifiedSuggestions == menu else { return false }
+                draft.applySuggestion(menu[draft.index])
             case 36, 76:
-                if event.isARepeat || draft.showModels || draft.showEfforts { return true }
+                if event.isARepeat || draft.showModels || draft.showEfforts || draft.showPermissions { return true }
                 switch ChatKey.enter(marked: false, shift: event.modifierFlags.contains(.shift), menu: !menu.isEmpty, blocked: blocked) {
                 case .compose, .newline: return false
                 case .select:
                     guard menu.indices.contains(draft.index), draft.unifiedSuggestions == menu else { return true }
-                    draft.applySuggestion(menu[draft.index])
+                    let item = menu[draft.index]
+                    draft.applySuggestion(item)
+                    // Argument-less commands run immediately on Enter, like the CLI.
+                    if item.kind == .command, item.localAction == "exec" || item.localAction == "clear" || (item.localAction == nil && !item.replacement.hasSuffix(" ")) {
+                        send()
+                    }
                 case .send: send()
                 case .ignore: break
                 }

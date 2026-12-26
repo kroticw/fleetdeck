@@ -176,16 +176,45 @@ public struct ChatHistory: Sendable {
 
     public mutating func refresh(_ page: ChatPage) {
         let rows = page.entries ?? []
+        let pendingOptimistic = entries.filter { opt in
+            guard opt.delivery == "sending" else { return false }
+            let rawID = opt.id.hasPrefix("chat:") ? String(opt.id.dropFirst(5)) : opt.id
+            return !rows.contains { r in
+                r.id == opt.id || r.id == rawID || (r.role == "user" && r.text == opt.text)
+            }
+        }
+        var mergedRows = rows
+        if !pendingOptimistic.isEmpty {
+            mergedRows.append(contentsOf: pendingOptimistic)
+        }
         if let cursor = page.next, !cursor.isEmpty, let first = rows.first,
            let boundary = entries.firstIndex(where: { $0.id == first.id }) {
-            if entries[boundary...].elementsEqual(rows) { return }
-            entries.replaceSubrange(boundary..., with: rows)
+            if entries[boundary...].elementsEqual(mergedRows) { return }
+            entries.replaceSubrange(boundary..., with: mergedRows)
         } else {
             next = page.next ?? ""
-            guard entries != rows else { return }
-            entries = rows
+            guard entries != mergedRows else { return }
+            entries = mergedRows
         }
         groups = ChatGroup.group(entries)
+    }
+
+    public mutating func insertOptimistic(_ entry: ChatEntry) {
+        entries.append(entry)
+        groups = ChatGroup.group(entries)
+    }
+
+    public mutating func removeEntry(id: String) {
+        entries.removeAll { $0.id == id }
+        groups = ChatGroup.group(entries)
+    }
+
+    /// Drops an optimistic bubble the engine never echoed. A real row that
+    /// reuses the same id is left alone.
+    public mutating func settleOptimistic(id: String) {
+        let before = entries.count
+        entries.removeAll { $0.id == id && $0.delivery == "sending" }
+        if entries.count != before { groups = ChatGroup.group(entries) }
     }
 
     public mutating func prepend(_ page: ChatPage) {
@@ -253,11 +282,22 @@ public struct ChatGroup: Identifiable, Sendable {
 }
 
 public struct ChatCommand: Decodable, Sendable, Equatable, Identifiable {
-    public struct Input: Decodable, Equatable, Sendable { public let hint: String? }
+    public struct Input: Decodable, Equatable, Sendable {
+        public let hint: String?
+        public init(hint: String? = nil) { self.hint = hint }
+    }
     public let name: String
     public let description: String?
+    public let local: String?
     public let input: Input?
     public var id: String { name }
+
+    public init(name: String, description: String? = nil, local: String? = nil, input: Input? = nil) {
+        self.name = name
+        self.description = description
+        self.local = local
+        self.input = input
+    }
 
     public static func matches(_ text: String, _ commands: [Self]) -> [Self] {
         guard text.hasPrefix("/"), !text.contains(where: \.isWhitespace) else { return [] }
@@ -283,17 +323,22 @@ public struct ChatSuggestion: Equatable, Sendable, Identifiable {
     }
     public let kind: Kind
     public let label: String
+    public let hint: String
     public let subtitle: String
     public let replacement: String
+    public let localAction: String?
     public let tokenRangeStart: Int
 
     public var id: String { "\(kind.rawValue):\(label)" }
 
-    public init(kind: Kind, label: String, subtitle: String = "", replacement: String, tokenRangeStart: Int) {
+    public init(kind: Kind, label: String, hint: String = "", subtitle: String = "",
+                replacement: String, localAction: String? = nil, tokenRangeStart: Int) {
         self.kind = kind
         self.label = label
+        self.hint = hint
         self.subtitle = subtitle
         self.replacement = replacement
+        self.localAction = localAction
         self.tokenRangeStart = tokenRangeStart
     }
 }
@@ -418,6 +463,38 @@ public struct ChatControls: Decodable, Sendable, Equatable {
         public let imageCount: Int?
     }
 
+    public struct MCPServerInfo: Decodable, Sendable, Equatable, Identifiable {
+        public let name: String
+        public let status: String
+        public let tools: Int?
+        public var id: String { name }
+    }
+
+    public struct SessionMeta: Decodable, Sendable, Equatable {
+        public let nativeId: String?
+        public let cwd: String?
+        public let gitBranch: String?
+        public let contextTokens: Int64?
+        public let contextWindow: Int64?
+        public let contextPercent: Int?
+        public let costUsd: Double?
+        public let sandbox: String?
+        public let permissionMode: String?
+        public let availablePermissions: [String]?
+        public let mcpServers: [MCPServerInfo]?
+
+        public var shortFolder: String {
+            guard let cwd, !cwd.isEmpty else { return "" }
+            return cwd.replacing(#/^/(Users|home)/[^/]+/#, with: "~", maxReplacements: 1)
+        }
+
+        public static func compactTokens(_ n: Int64) -> String {
+            if n >= 1_000_000 { return String(format: "%.1fM", Double(n) / 1_000_000.0) }
+            if n >= 1_000 { return "\((n + 500) / 1_000)K" }
+            return "\(n)"
+        }
+    }
+
     public let model: String
     public let effort: String?
     public let efforts: [String]?
@@ -432,10 +509,11 @@ public struct ChatControls: Decodable, Sendable, Equatable {
     public let canQueue: Bool?
     public let queuePaused: Bool?
     public let queue: [QueuedItem]?
+    public let session: SessionMeta?
 
     enum CodingKeys: String, CodingKey {
         case model, effort, efforts, models, commands, images, working, changing, started
-        case viewMode, canSwitchView, canInterrupt, canSteer, canQueue, queuePaused, queue
+        case viewMode, canSwitchView, canInterrupt, canSteer, canQueue, queuePaused, queue, session
     }
 
     public init(from decoder: Decoder) throws {
@@ -456,5 +534,6 @@ public struct ChatControls: Decodable, Sendable, Equatable {
         canQueue = try c.decodeIfPresent(Bool.self, forKey: .canQueue)
         queuePaused = try c.decodeIfPresent(Bool.self, forKey: .queuePaused)
         queue = try c.decodeIfPresent([QueuedItem].self, forKey: .queue)
+        session = try c.decodeIfPresent(SessionMeta.self, forKey: .session)
     }
 }

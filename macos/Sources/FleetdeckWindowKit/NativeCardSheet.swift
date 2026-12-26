@@ -373,6 +373,21 @@ final class CardSheetModel {
         }
     }
 
+    func requestCrossReview(_ provider: String) {
+        guard let client, let card, let id = card.id, !updatingTeam else { return }
+        let snap = snapshot
+        updatingTeam = true
+        teamError = ""
+        tasks.run { [weak self] in
+            defer { self?.updatingTeam = false }
+            do throws(Refusal) {
+                try await CrossReview.run(client: client, card: card, snapshot: snap, provider: provider)
+            } catch {
+                if self?.card?.id == id { self?.teamError = error.text }
+            }
+        }
+    }
+
     func assignExecutor(_ value: String) {
         guard let client, let snapshot, pending["executor"] == nil,
               card?.executorChange(to: value, codexEnabled: snapshot.codexEnabled, junieEnabled: snapshot.junieEnabled, antigravityEnabled: snapshot.antigravityEnabled) == .assign else { return }
@@ -1160,25 +1175,12 @@ private struct TeamSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if card.stage != "done", let snap = model.snapshot {
-                HStack {
-                    Text(t["team_title"].uppercased())
-                        .font(Design.ui(Design.fs2xs, .semibold)).tracking(0.8).foregroundStyle(Design.textFaint)
-                    Spacer()
-                    if card.stage == "active", !(card.session ?? "").isEmpty, !allowed.isEmpty {
-                        Menu {
-                            ForEach(allowed, id: \.self) { provider in
-                                Button("\(t["team_request_review"]) · \(provider == "junie" ? "Junie" : t["executor_\(provider)"])") {
-                                    model.changeTeam("spawn", provider: provider, role: "reviewer",
-                                                     text: "Perform a cross-model code review of the current diff and submit findings via review_submit_findings.")
-                                }
-                            }
-                        } label: {
-                            Label(t["team_request_review"], systemImage: "checkmark.shield")
-                        }
-                        .menuStyle(.borderlessButton)
-                        .fixedSize()
-                    }
-                }
+                CrossReviewCard(card: card, snapshot: snap, strings: t, busy: model.updatingTeam,
+                                start: { model.requestCrossReview($0) },
+                                openReview: { model.openReview() },
+                                openSession: { model.openParticipant($0) })
+                Text(t["team_title"].uppercased())
+                    .font(Design.ui(Design.fs2xs, .semibold)).tracking(0.8).foregroundStyle(Design.textFaint)
                 HelperChoices(selected: allowed, codex: snap.codexEnabled, junie: snap.junieEnabled, antigravity: snap.antigravityEnabled,
                               junieLabel: snap.junieLabel(helper: true)) { id in
                     model.changeTeam(allowed.contains(id) ? "deny" : "allow", provider: id)

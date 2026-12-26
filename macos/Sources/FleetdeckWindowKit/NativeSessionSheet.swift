@@ -333,7 +333,7 @@ private struct StateChip: View {
     var body: some View {
         switch state {
         case .waiting: Badge(text: words, fill: Design.attnSoft, foreground: Design.attn, dot: true)
-        case .idle, .unreported: Badge(text: words, dot: true)
+        case .idle, .unreported, .stopped: Badge(text: words, dot: true)
         case .working: Badge(text: words, fill: accent.soft, foreground: accent.color, dot: true)
         }
     }

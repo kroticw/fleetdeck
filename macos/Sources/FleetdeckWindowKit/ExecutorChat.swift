@@ -72,6 +72,7 @@ struct ExecutorChat: View {
         var interrupt = false
         var model: String?
         var effort: String?
+        var permission: String?
         var mode: String?
         var target: String?
         var mentions: [String]?
@@ -102,10 +103,12 @@ struct ExecutorChat: View {
         if mode == "steer" {
             guard canSteer else { return }
         } else {
+            if !interrupt, draft.openPicker(for: draft.text) { return }
             guard !posting, interrupt || canSend else { return }
         }
         let pictures = interrupt ? [] : draft.pictures
         let explicitTarget = interrupt ? nil : (draft.targetHandle ?? defaultTarget)
+        let clientID: String? = !interrupt ? UUID().uuidString.lowercased() : nil
         let message = Message(
             text: interrupt ? "" : draft.text,
             interrupt: interrupt,
@@ -113,8 +116,27 @@ struct ExecutorChat: View {
             target: explicitTarget,
             mentions: draft.mentions.isEmpty ? nil : draft.mentions,
             images: pictures.isEmpty ? nil : pictures.map(\.payload),
-            clientId: !interrupt ? UUID().uuidString.lowercased() : nil
+            clientId: clientID
         )
+        // Local console commands (/mcp, /status, …) never become user turns.
+        let isCommand = message.text.trimmingCharacters(in: .whitespaces).hasPrefix("/")
+        var optimisticID: String?
+        if !interrupt, let clientID, !isCommand, explicitTarget == nil {
+            // Show the message at once instead of after the POST and the next page read.
+            let id = "chat:" + clientID
+            optimisticID = id
+            history.insertOptimistic(ChatEntry(id: id, role: "user", text: message.text,
+                                               imageCount: pictures.isEmpty ? nil : pictures.count,
+                                               delivery: "sending", mentions: message.mentions))
+            if !pictures.isEmpty { draft.remember(pictures, clientID: clientID) }
+            scroll = ChatScroll()
+        }
+        if !interrupt {
+            draft.text = ""
+            draft.targetHandle = nil
+            draft.mentions = []
+            draft.pictures.removeAll()
+        }
         posting = true
         stopping = interrupt
         if !interrupt { sentAt = Date() }
@@ -122,6 +144,7 @@ struct ExecutorChat: View {
         draft.error = ""
         draft.showModels = false
         draft.showEfforts = false
+        draft.showPermissions = false
         Task {
             let failure = await SessionSheetModel.post(endpoints.conversation(id: short), message)
             posting = false
@@ -129,16 +152,22 @@ struct ExecutorChat: View {
             if let failure {
                 sentAt = nil
                 stopping = false
+                if let optimisticID { history.removeEntry(id: optimisticID) }
+                if !interrupt, draft.text.isEmpty, draft.pictures.isEmpty {
+                    draft.text = message.text
+                    draft.pictures = pictures
+                }
                 error = failure.text + " " + strings["chat_again"]
             } else if !interrupt {
-                if draft.text == message.text { draft.text = "" }
-                draft.targetHandle = nil
-                draft.mentions = []
                 if let id = message.clientId { draft.submitted(id, text: message.text, pictures: pictures) }
-                let ids = Set(pictures.map(\.id))
-                draft.pictures.removeAll { ids.contains($0.id) }
                 draft.focus += 1
+                if isCommand { sentAt = nil }
                 await fetchSnapshotPage()
+                if let optimisticID {
+                    // Keep the bubble until the engine echoes the turn; drop it if it never does.
+                    try? await Task.sleep(for: .seconds(4))
+                    history.settleOptimistic(id: optimisticID)
+                }
             }
         }
     }
@@ -219,6 +248,28 @@ struct ExecutorChat: View {
             await fetchSnapshotPage()
             draft.focus += 1
         }
+    }
+
+    private func changePermission(_ mode: String) {
+        draft.showPermissions = false
+        guard !posting, !changing, !waiting, controls?.session?.permissionMode != mode else { return }
+        changing = true
+        error = ""
+        Task {
+            let failure = await SessionSheetModel.post(endpoints.conversation(id: short), Message(permission: mode))
+            changing = false
+            if let failure { error = failure.text }
+            revision += 1
+            await fetchSnapshotPage()
+            draft.focus += 1
+        }
+    }
+
+    /// Runs a console command from the inspector as if typed.
+    private func runCommand(_ text: String) {
+        guard !posting, !waiting else { return }
+        draft.text = text
+        send(interrupt: false)
     }
 
     private var availableEfforts: [String] {
@@ -594,6 +645,7 @@ struct ExecutorChat: View {
                 if !draft.pictures.isEmpty { thumbnails }
                 if draft.showModels, let controls { modelList(controls) }
                 else if draft.showEfforts, !availableEfforts.isEmpty { effortList(availableEfforts) }
+                else if draft.showPermissions { permissionList(controls?.session?.availablePermissions ?? []) }
                 else if !unifiedSuggestions.isEmpty { suggestionList }
                 else if !supported && draft.dismissed != draft.text {
                     Text(strings["chat_unavailable"]).font(.callout).foregroundStyle(Design.attn)
@@ -619,13 +671,15 @@ struct ExecutorChat: View {
                     .frame(height: draft.height)
                     .overlay(alignment: .topLeading) {
                         if draft.text.isEmpty {
-                            Text(strings["chat_message"]).font(Design.ui(15)).padding(5)
+                            Text(strings["chat_message_hint"]).font(Design.ui(15)).padding(5).lineLimit(1)
                                 .foregroundStyle(Design.textFaint).allowsHitTesting(false)
                         }
                     }
                     .accessibilityLabel(strings["chat_message"])
             }
             if session != nil { progress }
+            if let meta = controls?.session { SessionStatusLine(meta: meta, strings: strings, commands: commands,
+                                                                change: changePermission, run: runCommand) }
             HStack(spacing: 6) {
                 if controls?.images != false {
                     icon("paperclip", strings["chat_attach"]) { draft.pick(strings) }
@@ -750,29 +804,62 @@ struct ExecutorChat: View {
         }
     }
 
+    private func permissionList(_ modes: [String]) -> some View {
+        VStack(alignment: .leading) {
+            Text(strings["chat_permissions"]).font(.callout.bold())
+            if modes.isEmpty {
+                Text(controls?.session?.permissionMode ?? "—").foregroundStyle(Design.textMuted)
+            }
+            VStack(spacing: 3) {
+                ForEach(modes, id: \.self) { mode in
+                    let current = controls?.session?.permissionMode == mode
+                    Button { changePermission(mode) } label: {
+                        HStack {
+                            Text(mode).font(.body.monospaced())
+                            Spacer()
+                            if current { Image(systemName: "checkmark").foregroundStyle(accent.color) }
+                        }.padding(8).background(current ? accent.soft : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
     private var suggestionList: some View {
         let items = unifiedSuggestions
-        return VStack(alignment: .leading) {
-            Text(items.first?.kind == .command ? strings["chat_commands"] : strings["chat_mentions"]).font(.callout.bold())
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(items.first?.kind == .command ? strings["chat_commands"] : strings["chat_mentions"]).font(.callout.bold())
+                Spacer()
+                if items.first?.kind == .command {
+                    Text(strings["chat_slash_keys"]).font(Design.ui(Design.fs2xs)).foregroundStyle(Design.textFaint)
+                }
+            }
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(spacing: 3) {
+                    VStack(spacing: 2) {
                         ForEach(Array(items.enumerated()), id: \.offset) { offset, item in
                             Button { draft.applySuggestion(item) } label: {
-                                HStack {
-                                    Text(item.label).font(.body.monospaced().bold())
-                                    if !item.subtitle.isEmpty {
-                                        Text(item.subtitle).foregroundStyle(Design.textMuted).lineLimit(1)
+                                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                    Text(item.label).font(Design.mono(13, .semibold))
+                                        .frame(minWidth: item.kind == .command ? 120 : 0, alignment: .leading)
+                                    if !item.hint.isEmpty {
+                                        Text(item.hint).font(Design.mono(Design.fs2xs)).foregroundStyle(Design.textFaint)
                                     }
-                                    Spacer()
-                                }.padding(8).background(draft.index == offset ? accent.soft : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                                    if !item.subtitle.isEmpty {
+                                        Text(item.subtitle).foregroundStyle(Design.textMuted).lineLimit(1).truncationMode(.tail)
+                                    }
+                                    Spacer(minLength: 0)
+                                }.padding(.horizontal, 8).padding(.vertical, 6)
+                                    .background(draft.index == offset ? accent.soft : Color.clear, in: RoundedRectangle(cornerRadius: 7))
                                     .contentShape(Rectangle())
                             }.buttonStyle(.plain).id(offset)
                         }
                     }
                 }
                 .onChange(of: draft.index) { _, value in proxy.scrollTo(value) }
-                .frame(height: min(180, CGFloat(items.count) * 42))
+                .frame(height: min(260, CGFloat(items.count) * 32))
             }
         }
     }
@@ -805,10 +892,22 @@ private struct ChatRow: View {
                     Label("\(strings["chat_images"]) · \(count)", systemImage: "photo")
                 }
                 if !entry.text.isEmpty { Text(verbatim: entry.text).textSelection(.enabled).font(Design.ui(14)) }
+                if entry.delivery == "sending" {
+                    Text(strings["chat_sending"]).font(Design.ui(Design.fs2xs)).foregroundStyle(Design.textFaint)
+                }
             }
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .background(accent.soft, in: RoundedRectangle(cornerRadius: Design.radiusLg))
+                .opacity(entry.delivery == "sending" ? 0.7 : 1)
                 .padding(.leading, 26).frame(maxWidth: .infinity, alignment: .trailing)
+        case "system":
+            VStack(alignment: .leading, spacing: 4) {
+                Label("fleetdeck", systemImage: "terminal").font(Design.ui(Design.fs2xs, .semibold)).foregroundStyle(Design.textFaint)
+                MarkdownFlow(text: MarkdownRenderer.render(Markdown.parse(entry.text), images: [:], style: .doc)) { _ in }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Design.neutralSoft, in: RoundedRectangle(cornerRadius: Design.radius))
         case "assistant":
             VStack(alignment: .leading, spacing: 6) {
                 HStack {

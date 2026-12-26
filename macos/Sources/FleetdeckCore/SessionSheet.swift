@@ -20,7 +20,7 @@ public func metaLine(model: String?, cwd: String?) -> String {
 /// named by its short id, never by nothing.
 public struct SessionHead: Equatable, Sendable {
     public enum State: String, Sendable {
-        case waiting, idle, working, unreported
+        case waiting, idle, working, unreported, stopped
 
         /// The key of its words: the panel's own verdict, never recomputed.
         public var wordKey: String {
@@ -29,6 +29,7 @@ public struct SessionHead: Equatable, Sendable {
             case .unreported: "dock_state_unreported"
             case .idle: "session_state_idle"
             case .working: "dock_state_working"
+            case .stopped: "dock_state_stopped"
             }
         }
     }
@@ -43,6 +44,12 @@ public struct SessionHead: Equatable, Sendable {
     public static func of(_ snapshot: Snapshot?, short: String) -> SessionHead {
         guard let s = snapshot?.sessions.first(where: { $0.short == short }) else {
             return SessionHead(mark: fromShort(short), title: short, state: .working, meta: "", cost: "", context: "")
+        }
+        if s.lifecycle == "stopped" || s.lifecycle == "dead" || s.state == "stopped" {
+            return SessionHead(mark: sessionMark(s), title: s.title, state: .stopped,
+                               meta: metaLine(model: s.model, cwd: s.cwd),
+                               cost: costLabel(s) ?? "",
+                               context: contextReading(s.context).map { "\($0.percent)%" } ?? "")
         }
         let pending = snapshot?.participation(of: short)?.job.needsDelivery == true
         let state: State = s.isWaiting || pending ? .waiting : s.state == "idle" ? .idle : s.state == "unknown" ? .unreported : .working

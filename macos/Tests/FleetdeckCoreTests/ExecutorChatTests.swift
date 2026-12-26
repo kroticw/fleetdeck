@@ -149,3 +149,32 @@ import Testing
     #expect(snap.teams["T-010"]?.jobs?[0].displayHandle == "@rev-1")
     #expect(snap.teams["T-010"]?.jobs?[0].isReadOnly == true)
 }
+
+@Test func stoppedSessionIsNotWorkingAndOptimisticSendReconciles() throws {
+    let json = #"{"sessions":[{"short":"antigravity:ed55c282-fc35-4d12-b8b5-148c361e97b2","state":"stopped","lifecycle":"stopped"}]}"#
+    let snap = try Snapshot.decode(Data(json.utf8))
+    #expect(SessionHead.of(snap, short: "antigravity:ed55c282-fc35-4d12-b8b5-148c361e97b2").state == .stopped)
+
+    var h = ChatHistory()
+    h.insertOptimistic(ChatEntry(id: "chat:c1", role: "user", text: "hi", delivery: "sending"))
+    #expect(h.entries.count == 1)
+    // Snapshot arriving before the server records the turn must keep the bubble.
+    h.refresh(ChatPage(entries: [ChatEntry(id: "e0", role: "assistant", text: "ready")]))
+    #expect(h.entries.map(\.id) == ["e0", "chat:c1"])
+    // Once the engine echoes the message, the optimistic bubble disappears without duplicating.
+    h.refresh(ChatPage(entries: [ChatEntry(id: "e0", role: "assistant", text: "ready"),
+                                 ChatEntry(id: "chat:c1", role: "user", text: "hi")]))
+    #expect(h.entries.map(\.id) == ["e0", "chat:c1"])
+    #expect(h.entries.last?.delivery == nil)
+
+    let ctrlJSON = """
+    {"model":"gpt-6.3","commands":[{"name":"mcp","description":"MCP","local":"exec"}],
+     "session":{"cwd":"/Users/alice/opensource/fleetdeck","gitBranch":"master","contextTokens":33000,"contextWindow":828000,"contextPercent":4,"permissionMode":"never","sandbox":"workspace-write","mcpServers":[{"name":"hansard","status":"bearer","tools":18}]}}
+    """
+    let ctrl = try JSONDecoder().decode(ChatControls.self, from: Data(ctrlJSON.utf8))
+    #expect(ctrl.commands?.first?.local == "exec")
+    #expect(ctrl.session?.shortFolder == "~/opensource/fleetdeck")
+    #expect(ctrl.session?.gitBranch == "master")
+    #expect(ChatControls.SessionMeta.compactTokens(828_000) == "828K")
+    #expect(ctrl.session?.mcpServers?.first?.tools == 18)
+}

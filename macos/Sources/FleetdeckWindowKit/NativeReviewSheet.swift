@@ -56,6 +56,8 @@ final class ReviewSheetModel {
     private(set) var terminal: LiveTerminal?
     private(set) var resuming = false
     private(set) var resumeError = ""
+    private(set) var requestingCrossReview = false
+    private(set) var crossReviewError = ""
 
     @ObservationIgnored private(set) var endpoints: PanelEndpoints?
     @ObservationIgnored private var client: PanelClient?
@@ -92,10 +94,26 @@ final class ReviewSheetModel {
     var review: Review? { state.review }
     /// The card's session, docked beside the diff.
     var author: String? {
-        guard let session = snapshot?.cards.first(where: { $0.path == card })?.session, !session.isEmpty else { return nil }
+        guard let session = boardCard?.session, !session.isEmpty else { return nil }
         return session
     }
+    var boardCard: Card? { snapshot?.cards.first { $0.path == card } }
     var authorState: AuthorState? { author.map { AuthorState.of($0, in: snapshot) } }
+
+    func requestCrossReview(_ provider: String) {
+        guard let client, let card = boardCard, !requestingCrossReview else { return }
+        let snap = snapshot
+        requestingCrossReview = true
+        crossReviewError = ""
+        tasks.run { [weak self] in
+            defer { self?.requestingCrossReview = false }
+            do throws(Refusal) {
+                try await CrossReview.run(client: client, card: card, snapshot: snap, provider: provider)
+            } catch {
+                self?.crossReviewError = error.text
+            }
+        }
+    }
 
     // --- reading ---------------------------------------------------------------------------
 
@@ -118,7 +136,9 @@ final class ReviewSheetModel {
     }
 
     func apply(_ snap: Snapshot) {
+        let prevDone = completedReviewers(in: snapshot)
         if snap != snapshot { snapshot = snap }
+        if completedReviewers(in: snap) > prevDone { reload() }
         if let terminal {
             terminal.strings = strings
             if terminal.cards != snap.cards { terminal.cards = snap.cards }
@@ -144,6 +164,11 @@ final class ReviewSheetModel {
             case .failure(let refusal): state.loadFailed(refusal, strings: strings)
             }
         }
+    }
+
+    private func completedReviewers(in snap: Snapshot?) -> Int {
+        guard let id = snap?.cards.first(where: { $0.path == card })?.id else { return 0 }
+        return (snap?.teams[id]?.jobs ?? []).filter { $0.effectiveRole == "reviewer" && $0.state == "completed" }.count
     }
 
     func loaded(_ review: Review) {
@@ -438,6 +463,9 @@ struct ReviewSheetRoot: View {
         let t = model.strings
         VStack(alignment: .leading, spacing: Design.gap) {
             ReviewHead(model: model)
+            if !model.crossReviewError.isEmpty {
+                Text(model.crossReviewError).font(Design.ui(Design.fsSm)).foregroundStyle(Design.danger)
+            }
             if !model.state.notice.isEmpty {
                 Text(model.state.notice).font(Design.ui(Design.fsSm)).foregroundStyle(Design.textMuted)
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
@@ -483,6 +511,7 @@ private struct ReviewHead: View {
                 .buttonStyle(CapsuleButtonStyle(height: Design.button))
             Text(t["review_title"]).font(Design.ui(Design.fsMd, .bold)).lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            crossReviewControl(t)
             HStack(spacing: 2) {
                 Button("A−") { model.stepFont(-1) }.disabled(!font.smaller).help(help.smaller).accessibilityLabel(help.smaller)
                 Button(font.label) { model.stepFont(0) }.disabled(!font.reset).help(help.reset).accessibilityLabel(help.reset)
@@ -493,6 +522,25 @@ private struct ReviewHead: View {
                 .buttonStyle(CapsuleButtonStyle(height: Design.button, primary: true))
                 .disabled(!model.state.canSend)
             HeadButton(glyph: "✕", words: t["review_close"]) { model.close() }
+        }
+    }
+
+    @ViewBuilder private func crossReviewControl(_ t: Strings) -> some View {
+        if let card = model.boardCard, let snap = model.snapshot, CrossReview.canRun(on: card) {
+            let jobs = (snap.teams[card.id ?? ""]?.jobs ?? []).filter { $0.effectiveRole == "reviewer" }
+            if let running = jobs.last(where: { ["starting", "running"].contains($0.state) }) {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("\(t["cross_review_running"]) \(running.displayHandle)").font(Design.ui(Design.fsXs, .medium))
+                }
+                .padding(.horizontal, 10).frame(height: 28)
+                .background(Capsule().fill(Design.neutralSoft))
+            } else {
+                CrossReviewMenu(title: t["team_request_review"],
+                                choices: CrossReview.choices(for: card, in: snap),
+                                strings: t, busy: model.requestingCrossReview,
+                                pick: { model.requestCrossReview($0) })
+            }
         }
     }
 }
