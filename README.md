@@ -10,7 +10,7 @@ Manage Claude Code, Codex, Junie Lite and Antigravity sessions, their shared Mar
 
 Run more than two or three background sessions and you start losing them. One stops to ask something and nobody notices for an hour. Reading what another is doing means squinting at a terminal full of spinners.
 
-Choose Claude Code, Codex, Junie Lite or Antigravity for each new card. Claude Code and Codex can also coordinate the fleet. To switch during a task, review the context that will go to the next session. Fleetdeck keeps the worktree and review in place. The assigned worker can delegate subtasks to approved helpers in separate Git worktrees. [Getting started](docs/en/getting-started.md) covers the workflow.
+Choose Claude Code, Codex, Junie Lite or Antigravity for each new card or as the fleet orchestrator, and switch any session live between unified native Chat (streaming deltas, structured tool diffs, follow-up queue, mid-turn steering, attachments, and `/`, `@`, `[[` autocomplete) and its PTY Terminal. Cards can declare `depends_on` DAG prerequisites for parallel dispatch, and each card's lead worker can coordinate a multi-turn Card Team (`implementer`, `tester`, `reviewer`, `researcher`) over a shared `@handle` Team Bus with role-scoped MCP tools (`fleetdeck mcp`), worktree diff/integration, and cross-model code review. [Getting started](docs/en/getting-started.md) covers the workflow.
 
 One panel serves several fleets, switched the way an IDE switches projects.
 
