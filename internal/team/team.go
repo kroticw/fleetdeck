@@ -501,12 +501,13 @@ func (m *Manager) Do(ctx context.Context, fleet string, s Services, q Request) (
 }
 
 func (m *Manager) delegate(ctx context.Context, fleet, key string, c board.Card, s Services, q Request) (Reply, error) {
-	if c.Session == "" || c.Stage != "active" || strings.TrimSpace(q.Text) == "" || len(q.Text) > 8192 || s.Start == nil || s.Checkout == nil {
-		return Reply{}, executor.ErrConflict
-	}
 	role, err := NormalizeRole(q.Role)
 	if err != nil {
 		return Reply{}, err
+	}
+	allowedStage := c.Stage == "active" || (role == "reviewer" && (c.Stage == "review" || c.Stage == "blocked"))
+	if c.Session == "" || !allowedStage || strings.TrimSpace(q.Text) == "" || len(q.Text) > 8192 || s.Start == nil || s.Checkout == nil {
+		return Reply{}, executor.ErrConflict
 	}
 	j := Job{ID: rand.Text(), Role: role, Owner: c.Session, Provider: q.Provider, Task: q.Text, State: "starting"}
 	err = m.change(key, func(r *Reply) error {
@@ -557,7 +558,8 @@ func (m *Manager) delegate(ctx context.Context, fleet, key string, c board.Card,
 	j.Worktree, j.Base, err = s.Checkout(ctx, c, j.ID)
 	stillAllowed := func() bool {
 		current, e := s.Card()
-		return e == nil && current.ID == c.ID && current.Session == c.Session && current.Stage == "active" && current.Worktree == c.Worktree && slices.Contains(m.view(key).Allowed, q.Provider)
+		stageOK := current.Stage == "active" || (role == "reviewer" && (current.Stage == "review" || current.Stage == "blocked"))
+		return e == nil && current.ID == c.ID && current.Session == c.Session && stageOK && current.Worktree == c.Worktree && slices.Contains(m.view(key).Allowed, q.Provider)
 	}
 	if err == nil && !stillAllowed() {
 		err = board.ErrStale

@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,6 +48,7 @@ type chatBridge struct {
 	mu            sync.Mutex
 	knownUnblocks map[string]bool
 	lastActivity  map[string]string
+	localNotices  map[string][]executor.Entry
 }
 
 func newChatBridge(ctx context.Context, o runOpts) *chatBridge {
@@ -55,6 +58,7 @@ func newChatBridge(ctx context.Context, o runOpts) *chatBridge {
 		files:         chathub.NewFileIndex(),
 		knownUnblocks: make(map[string]bool),
 		lastActivity:  make(map[string]string),
+		localNotices:  make(map[string][]executor.Entry),
 	}
 	if o.standSocket == "" && !o.shareSessions {
 		b.clauderaw = clauderaw.New(ctx, func() []string {
@@ -317,6 +321,9 @@ func wireChatDeps(ctx context.Context, o runOpts, dc *daemon.Client, collector *
 			}
 			if page, ok := b.clauderaw.Page(key, base); ok {
 				prepareConversation(page.Entries)
+				if cursor == "" {
+					b.enrichPage(session, o, collector, d.Snapshot(), &page)
+				}
 				return page, nil
 			}
 		}
@@ -335,6 +342,9 @@ func wireChatDeps(ctx context.Context, o runOpts, dc *daemon.Client, collector *
 								CanQueue:      true,
 							}
 							localPage.Controls = ctrl
+							if cursor == "" {
+								b.enrichPage(session, o, collector, d.Snapshot(), &localPage)
+							}
 							return localPage, nil
 						}
 					}
@@ -357,6 +367,9 @@ func wireChatDeps(ctx context.Context, o runOpts, dc *daemon.Client, collector *
 				CanInterrupt:  true,
 				CanQueue:      true,
 			}
+		}
+		if cursor == "" {
+			b.enrichPage(session, o, collector, d.Snapshot(), &page)
 		}
 		return page, nil
 	}
@@ -511,6 +524,11 @@ func wireChatDeps(ctx context.Context, o runOpts, dc *daemon.Client, collector *
 			return err
 		}
 
+		// Handle instant zero-token console slash commands (/mcp, /status, /clear, /compact, /model <id>, /effort <lvl>, /permissions <mode>).
+		if handled, hErr := b.tryHandleSlashCommand(cCtx, session, key, a, collector, d, &q); handled {
+			return hErr
+		}
+
 		// Auto-resume stopped sessions when operator sends a message or attachment!
 		isLive := true
 		if a.ID == executor.Claude && b.clauderaw != nil && b.clauderaw.Has(key) {
@@ -564,7 +582,7 @@ func wireChatDeps(ctx context.Context, o runOpts, dc *daemon.Client, collector *
 			return err
 		}
 
-		if q.Model != "" || q.Effort != "" || len(q.Images) > 0 {
+		if q.Model != "" || q.Effort != "" || q.Permission != "" || len(q.Images) > 0 {
 			// Lazily transition a live Claude daemon session to clauderaw when rich chat features are invoked!
 			if a.ID == executor.Claude && b.clauderaw != nil {
 				if sErr := b.switchClaudeView(cCtx, o, collector, dc, d.ResumeSession, key, "chat", false); sErr == nil {
@@ -1217,3 +1235,448 @@ func (b *chatBridge) handleMCPTool(ctx context.Context, o runOpts, collector *Co
 
 // suppress unused import if codexruntime is only used in sibling files
 var _ = codexruntime.ProtocolVersion
+
+func (b *chatBridge) appendNotice(session, text string) {
+	if b == nil || strings.TrimSpace(text) == "" {
+		return
+	}
+	now := time.Now()
+	entry := executor.Entry{
+		ID:   "sys:" + rand.Text(),
+		Role: "system",
+		Text: text,
+		At:   &now,
+	}
+	b.mu.Lock()
+	list := append(b.localNotices[session], entry)
+	if len(list) > 20 {
+		list = slices.Clone(list[len(list)-20:])
+	}
+	b.localNotices[session] = list
+	b.mu.Unlock()
+
+	if b.broker != nil {
+		b.broker.Publish(chathub.SessionTopic(session), chathub.Event{
+			Kind:    "entry_upsert",
+			Session: session,
+			Entry:   &entry,
+		})
+	}
+	b.notifySessionChanged(executor.Key(session))
+}
+
+func (b *chatBridge) clearNotices(session string) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	delete(b.localNotices, session)
+	b.mu.Unlock()
+	b.notifySessionChanged(executor.Key(session))
+}
+
+func (b *chatBridge) getNotices(session string) []executor.Entry {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.localNotices[session])
+}
+
+func (b *chatBridge) enrichPage(session string, o runOpts, collector *Collector, snap state.Snapshot, page *executor.HistoryPage) {
+	if page == nil {
+		return
+	}
+	if page.Controls == nil {
+		page.Controls = &executor.ChatControls{
+			ViewMode:      "chat",
+			CanSwitchView: true,
+			CanQueue:      true,
+		}
+	}
+	ctrl := page.Controls
+	provider, _, _ := executor.ParseKey(session)
+	cfg := collector.Config()
+
+	if ctrl.Session == nil {
+		ctrl.Session = &executor.SessionMeta{}
+	}
+	meta := ctrl.Session
+
+	for _, sv := range snap.Sessions {
+		if sv.Short != session {
+			continue
+		}
+		if meta.CWD == "" {
+			meta.CWD = sv.CWD
+		}
+		if meta.NativeID == "" && sv.SessionID != "" {
+			meta.NativeID = sv.SessionID
+		}
+		if ctrl.Model == "" && sv.Model != "" {
+			ctrl.Model = sv.Model
+		}
+		if meta.ContextWindow == 0 && sv.Context != nil && sv.Context.Window > 0 {
+			meta.ContextTokens = int64(sv.Context.Tokens)
+			meta.ContextWindow = int64(sv.Context.Window)
+			meta.ContextPercent = int((meta.ContextTokens*100 + meta.ContextWindow/2) / meta.ContextWindow)
+		}
+		if meta.CostUSD == nil && sv.CostUSD != nil {
+			cost := *sv.CostUSD
+			meta.CostUSD = &cost
+		}
+		break
+	}
+
+	if provider == executor.Claude && jobStoreDir != "" {
+		if rec, rErr := jobRecord(jobStoreDir, session); rErr == nil {
+			if rec.WorktreePath != "" {
+				meta.CWD = rec.WorktreePath
+			} else if meta.CWD == "" {
+				meta.CWD = rec.CWD
+			}
+			if meta.NativeID == "" {
+				meta.NativeID = rec.ResumeID()
+			}
+		}
+	}
+
+	if meta.GitBranch == "" && meta.CWD != "" {
+		meta.GitBranch = executor.ReadGitBranch(meta.CWD)
+	}
+
+	readOnly := o.teams != nil && o.teams.IsReadOnlySession(session)
+	if readOnly && meta.Sandbox == "" {
+		meta.Sandbox = "read-only"
+	}
+
+	switch provider {
+	case executor.Claude:
+		if meta.PermissionMode == "" {
+			meta.PermissionMode = cmp.Or(cfg.Workers.PermissionMode, "default")
+		}
+		if !readOnly && len(meta.AvailablePermissions) == 0 {
+			meta.AvailablePermissions = []string{"default", "acceptEdits", "plan", "bypassPermissions"}
+		}
+		if len(meta.MCPServers) == 0 {
+			meta.MCPServers = readConfiguredClaudeMCPNames()
+		}
+	case executor.Codex:
+		if meta.Sandbox == "" {
+			meta.Sandbox = cmp.Or(cfg.Codex.Sandbox, "workspace-write")
+		}
+		if meta.PermissionMode == "" {
+			meta.PermissionMode = cmp.Or(cfg.Codex.ApprovalPolicy, "on-request")
+		}
+		if !readOnly && len(meta.AvailablePermissions) == 0 {
+			meta.AvailablePermissions = []string{"never", "on-request", "untrusted"}
+		}
+	case executor.Junie:
+		if meta.PermissionMode == "" && o.teams != nil && o.teams.IsHelper(session) {
+			meta.PermissionMode = cfg.JunieHelperTrust()
+		}
+	}
+
+	// Ensure Fleetdeck's own role-scoped MCP bridge / dynamic toolset appears in MCP inventory.
+	grant := b.resolveGrant(collector, o.teams, session, executor.Worker)
+	roleTools := mcpbridge.ToolsForGrant(grant)
+	if len(roleTools) > 0 && !slices.ContainsFunc(meta.MCPServers, func(s executor.MCPServerInfo) bool { return s.Name == "fleetdeck" }) {
+		if b.mcp != nil || provider == executor.Codex {
+			meta.MCPServers = append([]executor.MCPServerInfo{{
+				Name:   "fleetdeck",
+				Status: "stdio",
+				Tools:  len(roleTools),
+			}}, meta.MCPServers...)
+		}
+	}
+
+	hasPerm := len(meta.AvailablePermissions) > 0
+	canCompact := provider == executor.Codex || provider == executor.Claude
+	builtins := executor.BuiltinChatCommands(len(ctrl.Models) > 0 || provider == executor.Claude, len(ctrl.Efforts) > 0, hasPerm, canCompact)
+	ctrl.Commands = executor.MergeCommands(builtins, ctrl.Commands)
+
+	if notices := b.getNotices(session); len(notices) > 0 {
+		page.Entries = append(slices.Clone(page.Entries), notices...)
+	}
+}
+
+func readConfiguredClaudeMCPNames() []executor.MCPServerInfo {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(filepath.Join(home, ".claude.json"))
+	if err != nil {
+		return nil
+	}
+	var doc struct {
+		MCPServers map[string]struct {
+			Disabled bool `json:"disabled"`
+		} `json:"mcpServers"`
+	}
+	if json.Unmarshal(raw, &doc) != nil || len(doc.MCPServers) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(doc.MCPServers))
+	for name := range doc.MCPServers {
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	out := make([]executor.MCPServerInfo, 0, len(names))
+	for _, name := range names {
+		st := "configured"
+		if doc.MCPServers[name].Disabled {
+			st = "disabled"
+		}
+		out = append(out, executor.MCPServerInfo{Name: name, Status: st})
+	}
+	return out
+}
+
+func (b *chatBridge) tryHandleSlashCommand(ctx context.Context, session string, key executor.Key, a executor.Adapter, collector *Collector, d *server.Deps, q *executor.ChatAction) (bool, error) {
+	if q.Interrupt || len(q.Images) > 0 || q.Model != "" || q.Effort != "" || q.Permission != "" {
+		return false, nil
+	}
+	trimmed := strings.TrimSpace(q.Text)
+	if !strings.HasPrefix(trimmed, "/") {
+		return false, nil
+	}
+	fields := strings.Fields(trimmed)
+	cmd := strings.ToLower(strings.TrimPrefix(fields[0], "/"))
+	arg := ""
+	if len(fields) > 1 {
+		arg = strings.TrimSpace(strings.TrimPrefix(trimmed, fields[0]))
+	}
+	ru := collector.Config().UI.Language == "ru"
+
+	switch cmd {
+	case "clear":
+		b.clearNotices(session)
+		return true, nil
+
+	case "mcp":
+		if a.ID == executor.Codex && a.Chat != nil {
+			_ = a.Chat(ctx, key, executor.ChatAction{Text: "/mcp"})
+		}
+		var page executor.HistoryPage
+		if d.Conversation != nil {
+			page, _ = d.Conversation(ctx, session, "")
+		}
+		b.appendNotice(session, formatMCPNotice(session, page.Controls, ru))
+		return true, nil
+
+	case "status":
+		var page executor.HistoryPage
+		if d.Conversation != nil {
+			page, _ = d.Conversation(ctx, session, "")
+		}
+		var snap state.Snapshot
+		if d.Snapshot != nil {
+			snap = d.Snapshot()
+		}
+		b.appendNotice(session, formatStatusNotice(session, page.Controls, snap, ru))
+		return true, nil
+
+	case "model":
+		if arg == "" {
+			return false, nil
+		}
+		q.Model = arg
+		q.Text = ""
+		return false, nil
+
+	case "effort":
+		if arg == "" {
+			return false, nil
+		}
+		q.Effort = arg
+		q.Text = ""
+		return false, nil
+
+	case "permissions":
+		if arg == "" {
+			return false, nil
+		}
+		q.Permission = arg
+		q.Text = ""
+		return false, nil
+
+	case "compact":
+		if a.ID == executor.Codex && a.Chat != nil {
+			if err := a.Chat(ctx, key, executor.ChatAction{Text: "/compact"}); err != nil {
+				return true, err
+			}
+			msg := "Context compaction started for this Codex thread."
+			if ru {
+				msg = "Запущено нативное сжатие контекста сессии Codex (`/compact`)."
+			}
+			b.appendNotice(session, msg)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func formatMCPNotice(session string, ctrl *executor.ChatControls, ru bool) string {
+	var servers []executor.MCPServerInfo
+	if ctrl != nil && ctrl.Session != nil {
+		servers = ctrl.Session.MCPServers
+	}
+	if len(servers) == 0 {
+		if ru {
+			return "**MCP** — в этой сессии нет активных или настроенных MCP-серверов."
+		}
+		return "**MCP** — no active or configured MCP servers reported for this session."
+	}
+	var sb strings.Builder
+	if ru {
+		fmt.Fprintf(&sb, "**MCP-серверы сессии `%s` (%d)**\n\n", session, len(servers))
+		sb.WriteString("| Сервер | Статус | Инструменты |\n| :--- | :--- | :--- |\n")
+	} else {
+		fmt.Fprintf(&sb, "**Session MCP Servers `%s` (%d)**\n\n", session, len(servers))
+		sb.WriteString("| Server | Status | Tools |\n| :--- | :--- | :--- |\n")
+	}
+	for _, s := range servers {
+		statusLabel := s.Status
+		switch s.Status {
+		case "connected":
+			if ru {
+				statusLabel = "Подключён"
+			} else {
+				statusLabel = "Connected"
+			}
+		case "stdio":
+			if ru {
+				statusLabel = "Подключён (stdio)"
+			} else {
+				statusLabel = "Connected (stdio)"
+			}
+		case "oauth":
+			statusLabel = "OAuth"
+		case "bearer":
+			statusLabel = "Bearer token"
+		case "not_logged_in":
+			if ru {
+				statusLabel = "Не авторизован"
+			} else {
+				statusLabel = "Not logged in"
+			}
+		case "disabled":
+			if ru {
+				statusLabel = "Отключён"
+			} else {
+				statusLabel = "Disabled"
+			}
+		case "failed":
+			if ru {
+				statusLabel = "Ошибка"
+			} else {
+				statusLabel = "Failed"
+			}
+		case "configured":
+			if ru {
+				statusLabel = "Настроен"
+			} else {
+				statusLabel = "Configured"
+			}
+		}
+		toolsStr := "—"
+		if s.Tools > 0 {
+			toolsStr = fmt.Sprintf("%d", s.Tools)
+		}
+		fmt.Fprintf(&sb, "| `%s` | %s | %s |\n", s.Name, statusLabel, toolsStr)
+	}
+	return strings.TrimSpace(sb.String())
+}
+
+func formatStatusNotice(session string, ctrl *executor.ChatControls, snap state.Snapshot, ru bool) string {
+	provider, _, _ := executor.ParseKey(session)
+	model := string(provider)
+	effort := ""
+	var meta executor.SessionMeta
+	if ctrl != nil {
+		if ctrl.Model != "" {
+			model = ctrl.Model
+		}
+		effort = ctrl.Effort
+		if ctrl.Session != nil {
+			meta = *ctrl.Session
+		}
+	}
+	cardInfo := "—"
+	stateStr := "live"
+	for _, sv := range snap.Sessions {
+		if sv.Short == session {
+			if sv.Lifecycle != "" {
+				stateStr = sv.Lifecycle
+			}
+			if sv.State != "" && sv.Lifecycle == state.LifecycleLive {
+				stateStr = sv.State
+			}
+			if sv.CardID != "" {
+				cardInfo = sv.CardID
+			}
+			break
+		}
+	}
+	ctxStr := "—"
+	if meta.ContextWindow > 0 {
+		ctxStr = fmt.Sprintf("%s / %s (%d%%)", formatCompactTokens(meta.ContextTokens), formatCompactTokens(meta.ContextWindow), meta.ContextPercent)
+	}
+	costStr := "—"
+	if meta.CostUSD != nil {
+		costStr = fmt.Sprintf("$%.2f", *meta.CostUSD)
+	}
+	branchStr := cmp.Or(meta.GitBranch, "—")
+	cwdStr := cmp.Or(meta.CWD, "—")
+	permStr := cmp.Or(meta.PermissionMode, "—")
+	if meta.Sandbox != "" {
+		if permStr == "—" {
+			permStr = meta.Sandbox
+		} else {
+			permStr += " · " + meta.Sandbox
+		}
+	}
+	modelStr := model
+	if effort != "" {
+		modelStr += " (" + effort + ")"
+	}
+
+	var sb strings.Builder
+	if ru {
+		fmt.Fprintf(&sb, "**Статус сессии `%s`**\n\n", session)
+		fmt.Fprintf(&sb, "- **Движок / модель:** `%s` · `%s`\n", provider, modelStr)
+		fmt.Fprintf(&sb, "- **Состояние:** `%s` · **Карточка:** %s\n", stateStr, cardInfo)
+		fmt.Fprintf(&sb, "- **Контекст:** %s · **Стоимость:** %s\n", ctxStr, costStr)
+		fmt.Fprintf(&sb, "- **Папка / ветка:** `%s` (`%s`)\n", cwdStr, branchStr)
+		fmt.Fprintf(&sb, "- **Права / песочница:** `%s` · **MCP:** %d\n", permStr, len(meta.MCPServers))
+		if meta.NativeID != "" {
+			fmt.Fprintf(&sb, "- **Native ID:** `%s`\n", meta.NativeID)
+		}
+	} else {
+		fmt.Fprintf(&sb, "**Session Status `%s`**\n\n", session)
+		fmt.Fprintf(&sb, "- **Engine / model:** `%s` · `%s`\n", provider, modelStr)
+		fmt.Fprintf(&sb, "- **State:** `%s` · **Card:** %s\n", stateStr, cardInfo)
+		fmt.Fprintf(&sb, "- **Context:** %s · **Cost:** %s\n", ctxStr, costStr)
+		fmt.Fprintf(&sb, "- **Folder / branch:** `%s` (`%s`)\n", cwdStr, branchStr)
+		fmt.Fprintf(&sb, "- **Permissions / sandbox:** `%s` · **MCP:** %d\n", permStr, len(meta.MCPServers))
+		if meta.NativeID != "" {
+			fmt.Fprintf(&sb, "- **Native ID:** `%s`\n", meta.NativeID)
+		}
+	}
+	return strings.TrimSpace(sb.String())
+}
+
+func formatCompactTokens(n int64) string {
+	switch {
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+	case n >= 1_000:
+		return fmt.Sprintf("%dK", (n+500)/1_000)
+	default:
+		return fmt.Sprintf("%d", n)
+	}
+}

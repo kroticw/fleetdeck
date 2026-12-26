@@ -1,6 +1,7 @@
 package codexruntime
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -151,6 +153,9 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 	if m, ok := spec.Thread["model"].(string); ok {
 		obs.model = m
 	}
+	sbx, _ := spec.Thread["sandbox"].(string)
+	appr, _ := spec.Thread["approvalPolicy"].(string)
+	obs.setSessionConfig(record.ThreadID, cmp.Or(record.Sandbox, sbx), cmp.Or(record.ApprovalPolicy, appr))
 	if cfgMap, ok := spec.Thread["config"].(map[string]any); ok {
 		if eff, ok := cfgMap["model_reasoning_effort"].(string); ok {
 			obs.effort = eff
@@ -166,6 +171,7 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 		return err
 	}
 	record = state.snapshot()
+	obs.setSessionConfig(record.ThreadID, cmp.Or(record.Sandbox, sbx), cmp.Or(record.ApprovalPolicy, appr))
 	link.thread = record.ThreadID
 	link.resume = resumeParams(record, spec.Thread)
 	if err := link.reconcile(ctx, native); err != nil {
@@ -292,6 +298,27 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 					_ = state.update(func(r *Record) error { r.Model = q.Model; return nil })
 				}
 				return struct{}{}, nil
+			}
+			if q.Permission != "" {
+				if !slices.Contains([]string{"never", "on-request", "untrusted"}, q.Permission) {
+					return nil, executor.ErrUnsupported
+				}
+				_ = state.update(func(r *Record) error { r.ApprovalPolicy = q.Permission; return nil })
+				obs.setSessionConfig("", "", q.Permission)
+				_ = native.call(ctx, "thread/resume", map[string]any{
+					"threadId":       record.ThreadID,
+					"excludeTurns":   true,
+					"cwd":            record.CWD,
+					"approvalPolicy": q.Permission,
+				}, nil)
+				return struct{}{}, nil
+			}
+			switch strings.TrimSpace(q.Text) {
+			case "/mcp":
+				link.refreshMCP(ctx, native)
+				return struct{}{}, nil
+			case "/compact":
+				return struct{}{}, native.call(ctx, "thread/compact/start", map[string]any{"threadId": record.ThreadID}, nil)
 			}
 			op := q.ClientID
 			if op == "" {

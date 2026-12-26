@@ -46,6 +46,27 @@ func (m *Manager) chatPage(ctx context.Context, k executor.Key, cursor string) (
 	c.CanSwitchView = d.Session.NativeID != ""
 	c.Working = d.turn != ""
 	c.Changing = d.change != nil
+	meta := &executor.SessionMeta{
+		NativeID:  d.Session.NativeID,
+		CWD:       d.Session.CWD,
+		GitBranch: executor.ReadGitBranch(d.Session.CWD),
+	}
+	if d.readOnly {
+		meta.Sandbox = "read-only"
+	}
+	if d.Session.Context != nil && d.Session.Context.Value.Window > 0 {
+		tok := d.Session.Context.Value.Tokens
+		win := d.Session.Context.Value.Window
+		meta.ContextTokens = tok
+		meta.ContextWindow = win
+		meta.ContextPercent = int((tok*100 + win/2) / win)
+	}
+	for _, srv := range d.mcpServers {
+		if srv.Name != "" {
+			meta.MCPServers = append(meta.MCPServers, executor.MCPServerInfo{Name: srv.Name, Status: "connected"})
+		}
+	}
+	c.Session = meta
 	return executor.HistoryPage{Controls: &c, Entries: slices.Clone(d.history())}, nil
 }
 

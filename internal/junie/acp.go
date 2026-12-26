@@ -843,6 +843,20 @@ func (m *Manager) HistoryPage(_ context.Context, k executor.Key, cursor string) 
 		c.CanSwitchView = aw.record.Session.NativeID != ""
 		c.Working = aw.turn != ""
 		c.Changing = aw.change != nil
+		meta := &executor.SessionMeta{
+			NativeID:  aw.record.Session.NativeID,
+			CWD:       aw.record.Session.CWD,
+			GitBranch: executor.ReadGitBranch(aw.record.Session.CWD),
+		}
+		if aw.readOnly {
+			meta.Sandbox = "read-only"
+		}
+		for _, srv := range aw.mcpServers {
+			if srv.Name != "" {
+				meta.MCPServers = append(meta.MCPServers, executor.MCPServerInfo{Name: srv.Name, Status: "connected"})
+			}
+		}
+		c.Session = meta
 		return executor.HistoryPage{Controls: &c, Entries: slices.Clone(aw.record.Entries)}, nil
 	}
 	s, rows, err := m.read(k)

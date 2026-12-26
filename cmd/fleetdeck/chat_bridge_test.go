@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,7 +17,9 @@ import (
 	"github.com/kroticw/fleetdeck/internal/orchestrator"
 	"github.com/kroticw/fleetdeck/internal/review"
 	"github.com/kroticw/fleetdeck/internal/server"
+	"github.com/kroticw/fleetdeck/internal/state"
 	"github.com/kroticw/fleetdeck/internal/team"
+	"github.com/kroticw/fleetdeck/internal/transcript"
 )
 
 func TestStoppedClaudeHistoryResolvesViaJobStore(t *testing.T) {
@@ -144,5 +148,108 @@ func TestChatBridgeMCPToolsForOrchestratorAndCrossReviewer(t *testing.T) {
 	}
 	if len(loaded.Rounds) != 1 || loaded.Rounds[0].Author != "antigravity" || loaded.Rounds[0].AuthorHandle != "@rev-1" || len(loaded.Comments) != 1 {
 		t.Fatalf("unexpected saved review: %+v", loaded)
+	}
+}
+
+func TestChatBridgeSlashCommandsAndSessionMeta(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".git", "HEAD"), []byte("ref: refs/heads/feat/chat-meta\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, _ := settingsFixture(t)
+	collector := cfg.collector
+	o := runOpts{standSocket: "stand"}
+	b := newChatBridge(t.Context(), o)
+	o.bridge = b
+
+	sessKey := "codex:01a1a6d4-90a4-70f3-9130-a59ec873d0ba"
+	reg, err := executor.NewRegistry(executor.Adapter{
+		ID: executor.Codex,
+		HistoryPage: func(_ context.Context, _ executor.Key, _ string) (executor.HistoryPage, error) {
+			return executor.HistoryPage{
+				Controls: &executor.ChatControls{
+					Model: "gpt-5.3-codex",
+					Session: &executor.SessionMeta{
+						CWD:            repo,
+						Sandbox:        "workspace-write",
+						PermissionMode: "never",
+						MCPServers: []executor.MCPServerInfo{
+							{Name: "hansard", Status: "bearer", Tools: 18},
+							{Name: "figma", Status: "not_logged_in", Tools: 0},
+						},
+					},
+				},
+			}, nil
+		},
+		Chat: func(_ context.Context, _ executor.Key, _ executor.ChatAction) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cost := 0.42
+	d := server.Deps{
+		Conversation: func(cCtx context.Context, id, cursor string) (executor.HistoryPage, error) {
+			a, k, fErr := reg.ForKey(id)
+			if fErr != nil {
+				return executor.HistoryPage{}, fErr
+			}
+			return a.HistoryPage(cCtx, k, cursor)
+		},
+		Snapshot: func() state.Snapshot {
+			return state.Snapshot{
+				Sessions: []state.SessionView{{
+					Session:   daemon.Session{Short: sessKey, CWD: repo, State: "idle"},
+					Lifecycle: state.LifecycleLive,
+					Context:   &transcript.Usage{Tokens: 33120, Window: 828000},
+					CostUSD:   &cost,
+				}},
+			}
+		},
+	}
+	wireChatDeps(t.Context(), o, nil, collector, reg, &d)
+
+	page, err := d.Conversation(t.Context(), sessKey, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Controls == nil || page.Controls.Session == nil {
+		t.Fatalf("missing enriched session metadata: %+v", page.Controls)
+	}
+	meta := page.Controls.Session
+	if meta.GitBranch != "feat/chat-meta" || meta.ContextPercent != 4 || meta.ContextWindow != 828000 {
+		t.Fatalf("unexpected session meta: %+v", meta)
+	}
+	if !slices.ContainsFunc(page.Controls.Commands, func(c executor.ChatCommand) bool { return c.Name == "mcp" && c.Local == "exec" }) {
+		t.Fatalf("missing builtin /mcp command: %+v", page.Controls.Commands)
+	}
+
+	// Execute /mcp and /status without spending a model turn, then /clear.
+	if err := d.SessionChat(t.Context(), "", executor.Key(sessKey), executor.ChatAction{Text: "/mcp"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SessionChat(t.Context(), "", executor.Key(sessKey), executor.ChatAction{Text: "/status"}); err != nil {
+		t.Fatal(err)
+	}
+	pageAfter, err := d.Conversation(t.Context(), sessKey, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pageAfter.Entries) != 2 || !strings.Contains(pageAfter.Entries[0].Text, "hansard") || !strings.Contains(pageAfter.Entries[1].Text, "feat/chat-meta") {
+		t.Fatalf("unexpected local notices: %+v", pageAfter.Entries)
+	}
+	if err := d.SessionChat(t.Context(), "", executor.Key(sessKey), executor.ChatAction{Text: "/clear"}); err != nil {
+		t.Fatal(err)
+	}
+	pageCleared, err := d.Conversation(t.Context(), sessKey, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pageCleared.Entries) != 0 {
+		t.Fatalf("expected /clear to remove notices, got %+v", pageCleared.Entries)
 	}
 }

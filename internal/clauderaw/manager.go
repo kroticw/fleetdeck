@@ -79,23 +79,25 @@ type modelWait struct {
 }
 
 type host struct {
-	mu          sync.Mutex
-	opts        LaunchOptions
-	session     executor.Session
-	controls    executor.ChatControls
-	entries     []executor.Entry
-	operations  []string
-	tracked     map[string]*acp.TrackedTool
-	outputs     map[string]string
-	pending     map[string]pendingReq
-	modelChange *modelWait
-	input       io.WriteCloser
-	output      *bufio.Scanner
-	cancel      context.CancelFunc
-	done        chan struct{}
-	working     bool
-	stopping    bool
-	streamIdx   int
+	mu             sync.Mutex
+	opts           LaunchOptions
+	session        executor.Session
+	controls       executor.ChatControls
+	mcpServers     []executor.MCPServerInfo
+	permissionMode string
+	entries        []executor.Entry
+	operations     []string
+	tracked        map[string]*acp.TrackedTool
+	outputs        map[string]string
+	pending        map[string]pendingReq
+	modelChange    *modelWait
+	input          io.WriteCloser
+	output         *bufio.Scanner
+	cancel         context.CancelFunc
+	done           chan struct{}
+	working        bool
+	stopping       bool
+	streamIdx      int
 }
 
 func (m *Manager) notify(k executor.Key) {
@@ -359,9 +361,7 @@ func (h *host) initialize() error {
 			}
 			cc := executor.ChatCommand{Name: cmd.Name, Description: cmd.Description}
 			if cmd.ArgumentHint != "" {
-				cc.Input = &struct {
-					Hint string `json:"hint"`
-				}{Hint: cmd.ArgumentHint}
+				cc.Input = &executor.ChatCommandInput{Hint: cmd.ArgumentHint}
 			}
 			h.controls.Commands = append(h.controls.Commands, cc)
 		}
@@ -383,6 +383,7 @@ func (h *host) initialize() error {
 		cur := cmp.Or(h.opts.Model, "default")
 		h.controls.Model = cur
 		h.controls.Effort = h.opts.Effort
+		h.permissionMode = cmp.Or(h.opts.PermissionMode, "default")
 		h.session.ModelID = cur
 		for _, mod := range h.controls.Models {
 			if mod.ModelID == cur {
@@ -436,6 +437,43 @@ func (h *host) handleLine(line []byte) bool {
 	h.session.ObservedAt = now
 
 	switch head.Type {
+	case "system":
+		var sys struct {
+			Subtype        string   `json:"subtype"`
+			Model          string   `json:"model"`
+			PermissionMode string   `json:"permissionMode"`
+			SlashCommands  []string `json:"slash_commands"`
+			MCPServers     []struct {
+				Name   string `json:"name"`
+				Status string `json:"status"`
+			} `json:"mcp_servers"`
+		}
+		if json.Unmarshal(line, &sys) != nil || sys.Subtype != "init" {
+			return false
+		}
+		if sys.PermissionMode != "" {
+			h.permissionMode = sys.PermissionMode
+		}
+		if len(sys.MCPServers) > 0 {
+			servers := make([]executor.MCPServerInfo, 0, len(sys.MCPServers))
+			for _, s := range sys.MCPServers {
+				if s.Name != "" {
+					servers = append(servers, executor.MCPServerInfo{Name: s.Name, Status: cmp.Or(s.Status, "connected")})
+				}
+			}
+			h.mcpServers = servers
+		}
+		if len(sys.SlashCommands) > 0 {
+			var extra []executor.ChatCommand
+			for _, name := range sys.SlashCommands {
+				if name != "" {
+					extra = append(extra, executor.ChatCommand{Name: name})
+				}
+			}
+			h.controls.Commands = executor.MergeCommands(h.controls.Commands, extra)
+		}
+		return true
+
 	case "stream_event":
 		var ev struct {
 			Event struct {
@@ -646,6 +684,15 @@ func (h *host) handleLine(line []byte) bool {
 			IsError      bool    `json:"is_error"`
 			Result       string  `json:"result"`
 			TotalCostUSD float64 `json:"total_cost_usd"`
+			Usage        struct {
+				InputTokens         int64 `json:"input_tokens"`
+				OutputTokens        int64 `json:"output_tokens"`
+				CacheCreationTokens int64 `json:"cache_creation_input_tokens"`
+				CacheReadTokens     int64 `json:"cache_read_input_tokens"`
+			} `json:"usage"`
+			ModelUsage map[string]struct {
+				ContextWindow int64 `json:"contextWindow"`
+			} `json:"modelUsage"`
 		}
 		if json.Unmarshal(line, &res) != nil {
 			return false
@@ -660,6 +707,20 @@ func (h *host) handleLine(line []byte) bool {
 		clear(h.pending)
 		h.refreshWaiting()
 		h.session.Cost = &executor.Metric[float64]{Value: res.TotalCostUSD, Source: "claude-sdk", ObservedAt: now}
+		var maxWindow int64
+		for _, mu := range res.ModelUsage {
+			if mu.ContextWindow > maxWindow {
+				maxWindow = mu.ContextWindow
+			}
+		}
+		totalTok := res.Usage.InputTokens + res.Usage.OutputTokens + res.Usage.CacheCreationTokens + res.Usage.CacheReadTokens
+		if totalTok > 0 && maxWindow > 0 {
+			h.session.Context = &executor.Metric[executor.ContextUse]{
+				Value:      executor.ContextUse{Tokens: totalTok, Window: maxWindow},
+				Source:     "claude-sdk",
+				ObservedAt: now,
+			}
+		}
 		if res.IsError {
 			h.session.Activity = "error"
 			if res.Result != "" {
@@ -890,6 +951,9 @@ func (m *Manager) Chat(ctx context.Context, k executor.Key, q executor.ChatActio
 		}
 		return m.SelectModel(ctx, k, q.Model)
 	}
+	if q.Permission != "" {
+		return m.SetPermissionMode(k, q.Permission)
+	}
 	op := rand.Text()
 	if q.ClientID != "" {
 		op = "chat:" + strings.ToLower(q.ClientID)
@@ -990,6 +1054,34 @@ func (m *Manager) Stop(ctx context.Context, k executor.Key) error {
 	}
 }
 
+// SetPermissionMode updates Claude Code's runtime permission mode over control_request.
+func (m *Manager) SetPermissionMode(k executor.Key, mode string) error {
+	if !slices.Contains([]string{"default", "acceptEdits", "plan", "bypassPermissions"}, mode) {
+		return executor.ErrUnsupported
+	}
+	h := m.lookup(k)
+	if h == nil {
+		return executor.ErrUnavailable
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.stopping || h.opts.ReadOnly {
+		return executor.ErrConflict
+	}
+	if err := h.writeJSON(map[string]any{
+		"type":       "control_request",
+		"request_id": "perm-" + rand.Text(),
+		"request": map[string]any{
+			"subtype": "set_permission_mode",
+			"mode":    mode,
+		},
+	}); err != nil {
+		return err
+	}
+	h.permissionMode = mode
+	return nil
+}
+
 // Page returns the live entries and controls for key; baseEntries are prepended
 // when the session was resumed from an existing .jsonl transcript on disk.
 func (m *Manager) Page(k executor.Key, baseEntries []executor.Entry) (executor.HistoryPage, bool) {
@@ -1001,6 +1093,31 @@ func (m *Manager) Page(k executor.Key, baseEntries []executor.Entry) (executor.H
 	defer h.mu.Unlock()
 	c := h.controls
 	c.Changing = h.modelChange != nil
+	c.Commands = executor.MergeCommands(executor.BuiltinChatCommands(len(c.Models) > 0, len(c.Efforts) > 0, !h.opts.ReadOnly, true), c.Commands)
+	meta := &executor.SessionMeta{
+		NativeID:       h.session.NativeID,
+		CWD:            h.session.CWD,
+		GitBranch:      executor.ReadGitBranch(h.session.CWD),
+		PermissionMode: h.permissionMode,
+		MCPServers:     slices.Clone(h.mcpServers),
+	}
+	if !h.opts.ReadOnly {
+		meta.AvailablePermissions = []string{"default", "acceptEdits", "plan", "bypassPermissions"}
+	} else {
+		meta.Sandbox = "read-only"
+	}
+	if h.session.Context != nil && h.session.Context.Value.Window > 0 {
+		tok := h.session.Context.Value.Tokens
+		win := h.session.Context.Value.Window
+		meta.ContextTokens = tok
+		meta.ContextWindow = win
+		meta.ContextPercent = int((tok*100 + win/2) / win)
+	}
+	if h.session.Cost != nil {
+		cost := h.session.Cost.Value
+		meta.CostUSD = &cost
+	}
+	c.Session = meta
 	merged := make([]executor.Entry, 0, len(baseEntries)+len(h.entries))
 	seen := map[string]bool{}
 	for _, e := range baseEntries {

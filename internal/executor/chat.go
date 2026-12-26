@@ -4,15 +4,16 @@ import "time"
 
 // ChatAction is accepted only from the window owning the managed dialogue.
 type ChatAction struct {
-	ClientID  string      `json:"clientId,omitempty"`
-	Text      string      `json:"text,omitempty"`
-	Model     string      `json:"model,omitempty"`
-	Effort    string      `json:"effort,omitempty"`
-	Mode      string      `json:"mode,omitempty"`
-	Target    string      `json:"target,omitempty"`
-	Mentions  []string    `json:"mentions,omitempty"`
-	Images    []ChatImage `json:"images,omitempty"`
-	Interrupt bool        `json:"interrupt,omitempty"`
+	ClientID   string      `json:"clientId,omitempty"`
+	Text       string      `json:"text,omitempty"`
+	Model      string      `json:"model,omitempty"`
+	Effort     string      `json:"effort,omitempty"`
+	Permission string      `json:"permission,omitempty"`
+	Mode       string      `json:"mode,omitempty"`
+	Target     string      `json:"target,omitempty"`
+	Mentions   []string    `json:"mentions,omitempty"`
+	Images     []ChatImage `json:"images,omitempty"`
+	Interrupt  bool        `json:"interrupt,omitempty"`
 }
 
 type ChatImage struct {
@@ -28,12 +29,35 @@ type ChatModel struct {
 	DefaultEffort string   `json:"defaultEffort,omitempty"`
 }
 
+type ChatCommandInput struct {
+	Hint string `json:"hint"`
+}
+
 type ChatCommand struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Input       *struct {
-		Hint string `json:"hint"`
-	} `json:"input,omitempty"`
+	Name        string            `json:"name"`
+	Description string            `json:"description"`
+	Local       string            `json:"local,omitempty"`
+	Input       *ChatCommandInput `json:"input,omitempty"`
+}
+
+type MCPServerInfo struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Tools  int    `json:"tools,omitempty"`
+}
+
+type SessionMeta struct {
+	NativeID             string          `json:"nativeId,omitempty"`
+	CWD                  string          `json:"cwd,omitempty"`
+	GitBranch            string          `json:"gitBranch,omitempty"`
+	ContextTokens        int64           `json:"contextTokens,omitempty"`
+	ContextWindow        int64           `json:"contextWindow,omitempty"`
+	ContextPercent       int             `json:"contextPercent,omitempty"`
+	CostUSD              *float64        `json:"costUsd,omitempty"`
+	Sandbox              string          `json:"sandbox,omitempty"`
+	PermissionMode       string          `json:"permissionMode,omitempty"`
+	AvailablePermissions []string        `json:"availablePermissions,omitempty"`
+	MCPServers           []MCPServerInfo `json:"mcpServers,omitempty"`
 }
 
 type QueuedItem struct {
@@ -62,6 +86,7 @@ type ChatControls struct {
 	CanQueue      bool          `json:"canQueue,omitempty"`
 	QueuePaused   bool          `json:"queuePaused,omitempty"`
 	Queue         []QueuedItem  `json:"queue,omitempty"`
+	Session       *SessionMeta  `json:"session,omitempty"`
 }
 
 type ToolDetail struct {
