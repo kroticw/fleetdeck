@@ -1,17 +1,54 @@
 import Foundation
 
+public struct TeamBusMessage: Decodable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var from: String
+    public var to: String
+    public var kind: String
+    public var text: String
+    public var createdAt: String?
+}
+
+public struct TeamDiffSummary: Decodable, Sendable, Equatable {
+    public var worktree: String
+    public var base: String
+    public var files: [String]?
+    public var additions: Int
+    public var deletions: Int
+    public var diff: String
+    public var truncated: Bool?
+    public var clean: Bool
+}
+
 public struct CardTeam: Decodable, Sendable, Equatable {
     public var allowed: [String]?
     public var jobs: [Participant]?
+    public var messages: [TeamBusMessage]?
+    public var diff: TeamDiffSummary?
+    public var text: String?
+    public var maxParallel: Int?
+    public var maxAutonomousHops: Int?
+    public var autonomousHops: Int?
+    public var paused: Bool?
 }
 
 public struct Participant: Decodable, Sendable, Equatable, Identifiable {
     public var id, owner, provider, task, state, session, worktree, base, result: String
+    public var handle: String?
+    public var role: String?
+    public var integrated: Bool?
+    public var pruned: Bool?
+    public var additions: Int?
+    public var deletions: Int?
+    public var integratedAt: String?
     public var retriedBy: String?
     public var pendingDelivery: Bool?
     public var needsDelivery: Bool { pendingDelivery == true && state == "running" && provider == "junie" }
     public var hasTerminal: Bool { !session.isEmpty }
     public var canRetry: Bool { !hasTerminal && state == "failed" && (retriedBy ?? "").isEmpty }
+    public var displayHandle: String { "@\(handle.flatMap { $0.isEmpty ? nil : $0 } ?? String(id.prefix(6)).lowercased())" }
+    public var effectiveRole: String { role.flatMap { $0.isEmpty ? nil : $0 } ?? "implementer" }
+    public var isReadOnly: Bool { effectiveRole == "reviewer" || effectiveRole == "researcher" }
 }
 
 /// The panel's snapshot (internal/state.Snapshot, pushed on /ws) as the client
@@ -172,6 +209,8 @@ public struct Card: Decodable, Sendable, Equatable {
     public var executor: String?
     public var repo: String?
     public var worktree: String?
+    public var dependsOn: [String] = []
+    public var blockedBy: [String] = []
     public var created: String?
     public var title: String?
     public var body: String
@@ -182,7 +221,8 @@ public struct Card: Decodable, Sendable, Equatable {
 
     public init(path: String?, id: String?, title: String?, session: String? = nil, stage: String? = nil,
                 zone: String? = nil, progress: Int = 0, executor: String? = nil, repo: String? = nil,
-                worktree: String? = nil, created: String? = nil, body: String = "", links: [String] = [],
+                worktree: String? = nil, dependsOn: [String] = [], blockedBy: [String] = [],
+                created: String? = nil, body: String = "", links: [String] = [],
                 parseError: String? = nil) {
         self.path = path
         self.id = id
@@ -194,6 +234,8 @@ public struct Card: Decodable, Sendable, Equatable {
         self.executor = executor
         self.repo = repo
         self.worktree = worktree
+        self.dependsOn = dependsOn
+        self.blockedBy = blockedBy
         self.created = created
         self.body = body
         self.links = links
@@ -201,7 +243,7 @@ public struct Card: Decodable, Sendable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case path, id, zone, stage, progress, session, executor, repo, worktree, created, title, body, links, parseError, doneOrder
+        case path, id, zone, stage, progress, session, executor, repo, worktree, dependsOn, blockedBy, created, title, body, links, parseError, doneOrder
     }
 
     public init(from decoder: Decoder) throws {
@@ -215,6 +257,8 @@ public struct Card: Decodable, Sendable, Equatable {
         executor = try c.decodeIfPresent(String.self, forKey: .executor)
         repo = try c.decodeIfPresent(String.self, forKey: .repo)
         worktree = try c.decodeIfPresent(String.self, forKey: .worktree)
+        dependsOn = try c.decodeIfPresent([String].self, forKey: .dependsOn) ?? []
+        blockedBy = try c.decodeIfPresent([String].self, forKey: .blockedBy) ?? []
         created = try c.decodeIfPresent(String.self, forKey: .created)
         title = try c.decodeIfPresent(String.self, forKey: .title)
         body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""

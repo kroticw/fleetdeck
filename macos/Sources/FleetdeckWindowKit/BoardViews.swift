@@ -484,6 +484,18 @@ struct TileView: View {
                             .lineLimit(1).truncationMode(.middle).help(session)
                     }
                 }
+                if !tile.blockedBy.isEmpty {
+                    HStack(spacing: 4) {
+                        Image(systemName: "lock.fill").font(.system(size: 9))
+                        Text("\(t["card_blocked_by"]) \(tile.blockedBy.joined(separator: ", "))")
+                            .font(Design.mono(Design.fs2xs, .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(Design.attn)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Design.attnSoft, in: Capsule())
+                }
                 if let status = tile.status {
                     Text(t[status.wordKey])
                         .font(Design.ui(Design.fs2xs, status == .failed ? .semibold : .regular))

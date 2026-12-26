@@ -89,3 +89,63 @@ import Testing
         #expect(LiveState.of("antigravity:test", in: snap)?.rawValue != "working")
     }
 }
+
+@Test func streamingDeltasRichToolsAndWikiLinks() throws {
+    var h = ChatHistory()
+    h.applyDelta(itemID: "m1", delta: "Hel")
+    h.applyDelta(itemID: "m1", delta: "lo [[T-042]]")
+    #expect(h.entries.count == 1)
+    #expect(h.entries[0].text == "Hello [[T-042]]")
+    #expect(h.entries[0].streaming == true)
+
+    h.upsert(ChatEntry(id: "t1", role: "tool", text: "edit completed",
+                       tool: ChatToolDetail(category: "edit", name: "Edit", target: "main.go", status: "completed", additions: 5, deletions: 2)))
+    #expect(h.groups.count == 2)
+    #expect(h.groups[1].totalAdditions == 5)
+    #expect(h.groups[1].totalDeletions == 2)
+
+    let enriched = ChatLinks.enrichMarkdown("See [[T-042]] and `[[literal]]`")
+    #expect(enriched.contains("fleetdeck://wiki/T-042"))
+    #expect(enriched.contains("`[[literal]]`"))
+
+    let atTrigger = ChatLinks.activeTrigger(in: "ask @impl")
+    #expect(atTrigger?.prefix == "@")
+    #expect(atTrigger?.query == "impl")
+
+    let cardTrigger = ChatLinks.activeTrigger(in: "link [[T-01")
+    #expect(cardTrigger?.prefix == "[[")
+    #expect(cardTrigger?.query == "T-01")
+}
+
+@Test func cardDependenciesTeamHandlesAndFourEngineOrchestrator() throws {
+    let json = """
+    {
+      "junieEnabled": true,
+      "antigravityEnabled": true,
+      "sessions": [
+        {"short": "junie:01a1a6d4-90a4-70f3-9130-a59ec873d0ba", "state": "idle", "lifecycle": "live"},
+        {"short": "antigravity:01a1a6d4-90a4-70f3-9130-a59ec873d0ba", "state": "idle", "lifecycle": "live"}
+      ],
+      "cards": [
+        {"id": "T-010", "path": "/b/cards/T-010.md", "title": "UI", "stage": "new", "zone": "planned", "dependsOn": ["T-009"], "blockedBy": ["T-009"]}
+      ],
+      "teams": {
+        "T-010": {
+          "allowed": ["codex", "antigravity"],
+          "paused": true,
+          "autonomousHops": 6,
+          "jobs": [
+            {"id": "j1", "handle": "rev-1", "role": "reviewer", "owner": "abc", "provider": "antigravity", "task": "audit", "state": "running", "session": "s1", "worktree": "/w", "base": "b", "result": ""}
+          ]
+        }
+      }
+    }
+    """
+    let snap = try Snapshot.decode(Data(json.utf8))
+    #expect(canAppoint(snap.sessions[0], in: snap))
+    #expect(canAppoint(snap.sessions[1], in: snap))
+    #expect(snap.cards[0].blockedBy == ["T-009"])
+    #expect(snap.teams["T-010"]?.paused == true)
+    #expect(snap.teams["T-010"]?.jobs?[0].displayHandle == "@rev-1")
+    #expect(snap.teams["T-010"]?.jobs?[0].isReadOnly == true)
+}

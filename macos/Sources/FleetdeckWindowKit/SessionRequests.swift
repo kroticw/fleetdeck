@@ -7,13 +7,64 @@ final class RequestModel {
     private var short = ""
     var terminalMode = false
     var terminalError = ""
+    var switchingView = false
+    var confirmSwitchMode: String?
+    var defaultOrchestratorTerminal = false
     private var configured = false
 
     func configure(_ snapshot: Snapshot?) {
-        guard !configured, let snapshot else { return }
-        configured = true
+        guard let snapshot else { return }
         let launched = snapshot.sessions.first { $0.short == short }?.executorView
-        terminalMode = (launched ?? snapshot.executorView) != "chat"
+        if let launched, !launched.isEmpty {
+            terminalMode = launched != "chat"
+            configured = true
+            return
+        }
+        guard !configured else { return }
+        configured = true
+        if defaultOrchestratorTerminal {
+            terminalMode = true
+        } else {
+            terminalMode = snapshot.executorView != "chat"
+        }
+    }
+
+    func switchView(to mode: String, interrupt: Bool = false) {
+        guard !switchingView, let url = endpoints?.sessionView(id: short) else { return }
+        switchingView = true
+        terminalError = ""
+        confirmSwitchMode = nil
+        struct Body: Encodable, Sendable {
+            let mode: String
+            let interrupt: Bool
+        }
+        Task { [weak self] in
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 25
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONEncoder().encode(Body(mode: mode, interrupt: interrupt))
+            var status = 0
+            var errMsg = ""
+            if let (data, resp) = try? await URLSession.shared.data(for: req) {
+                status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                if !(200..<300).contains(status) {
+                    errMsg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String ?? "HTTP \(status)"
+                }
+            } else {
+                errMsg = "Failed to contact panel"
+            }
+            guard let self else { return }
+            self.switchingView = false
+            if (200..<300).contains(status) {
+                self.configured = true
+                self.terminalMode = (mode == "terminal")
+            } else if status == 409 && !interrupt {
+                self.confirmSwitchMode = mode
+            } else {
+                self.terminalError = errMsg
+            }
+        }
     }
 
     func observe(_ terminal: LiveTerminal) {
@@ -53,6 +104,8 @@ final class RequestModel {
         configured = false
         terminalError = ""
         terminalMode = false
+        switchingView = false
+        confirmSwitchMode = nil
         requests = []
         readError = ""
         responseError = ""
@@ -62,18 +115,27 @@ final class RequestModel {
     func bind(_ id: String, _ api: PanelEndpoints, _ t: Strings) {
         strings = t
         guard short != id || endpoints != api else { return }
+        let keepOrchDefault = defaultOrchestratorTerminal
         reset()
+        defaultOrchestratorTerminal = keepOrchDefault
         short = id
         endpoints = api
-        if id.hasPrefix("codex:") || id.hasPrefix("antigravity:") { refreshRequests() }
+        if !id.isEmpty { refreshRequests() }
     }
 
     func pollRequests(_ snapshot: Snapshot?, transfer: TransferView? = nil) {
-        guard reading == nil, !answering, short.hasPrefix("codex:") || short.hasPrefix("antigravity:") else { return }
+        guard reading == nil, !answering, !short.isEmpty else { return }
         let shown = !requests.isEmpty || !requestsSaid.isEmpty
         if RequestPoll.due(session: short, snapshot: snapshot, transfer: transfer, shown: shown, now: Date(), last: requestsAt) {
             refreshRequests()
         }
+    }
+
+    func applyStreamRequests(_ next: [CodexRequest]) {
+        requests = next
+        selections = selections.filter { key, _ in requests.contains { $0.token == key } }
+        readError = ""
+        disclosure.update(tokens: requests.map(\.token), failed: !requestsSaid.isEmpty)
     }
 
     private func refreshRequests() {
@@ -91,7 +153,12 @@ final class RequestModel {
                 readError = ""
             case .failure(let why):
                 requests = []
-                readError = why.text
+                // PTY-mode sessions return 404 unsupported; keep quiet rather than surfacing an error.
+                if why.text.contains("no requests to answer") || why.text.contains("HTTP 404") {
+                    readError = ""
+                } else {
+                    readError = why.text
+                }
             }
             disclosure.update(tokens: requests.map(\.token), failed: !requestsSaid.isEmpty)
         }
@@ -129,6 +196,63 @@ struct RequestButton: View {
             .help(model.strings["request_toggle"])
             .accessibilityLabel(model.strings["request_toggle"])
         }
+    }
+}
+
+/// Compact Chat <-> Terminal segmented toggle shared across all four session surfaces.
+struct SessionViewToggle: View {
+    @Bindable var model: RequestModel
+    let strings: Strings
+    @Environment(\.accent) private var accent
+
+    var body: some View {
+        HStack(spacing: 2) {
+            modeButton("chat", icon: "bubble.left.and.bubble.right", active: !model.terminalMode)
+            modeButton("terminal", icon: "terminal", active: model.terminalMode)
+        }
+        .padding(2)
+        .background(Design.neutralSoft, in: Capsule())
+        .disabled(model.switchingView)
+        .popover(isPresented: Binding(
+            get: { model.confirmSwitchMode != nil },
+            set: { if !$0 { model.confirmSwitchMode = nil } }
+        )) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(strings["chat_switch_busy"]).font(Design.ui(Design.fsSm, .medium))
+                HStack {
+                    Button(strings["cancel"]) { model.confirmSwitchMode = nil }
+                        .buttonStyle(CapsuleButtonStyle())
+                    Button(strings["agy_interrupt"]) {
+                        if let target = model.confirmSwitchMode {
+                            model.switchView(to: target, interrupt: true)
+                        }
+                    }
+                    .buttonStyle(CapsuleButtonStyle(danger: true))
+                }
+            }
+            .padding(12)
+            .frame(width: 280)
+        }
+    }
+
+    private func modeButton(_ mode: String, icon: String, active: Bool) -> some View {
+        let label = strings["chat_view_\(mode)"]
+        return Button {
+            guard !active else { return }
+            model.switchView(to: mode)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: icon).font(.system(size: 10, weight: .semibold))
+                Text(label).font(Design.ui(Design.fs2xs, active ? .semibold : .medium))
+            }
+            .foregroundStyle(active ? accent.strong : Design.textMuted)
+            .padding(.horizontal, 7)
+            .frame(height: 20)
+            .background(active ? Design.surfaceRaised : Color.clear, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(label)
     }
 }
 

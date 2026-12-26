@@ -31,13 +31,22 @@ struct TransferSheet: View {
     private var oversized: Bool { draft.utf8.count > 48000 }
     private var targets: [String] {
         var ids = ["claude", "codex"]
-        if card != nil && snapshot.junieEnabled { ids.append("junie") }
-        if card != nil && snapshot.antigravityEnabled { ids.append("antigravity") }
+        if snapshot.junieEnabled { ids.append("junie") }
+        if snapshot.antigravityEnabled { ids.append("antigravity") }
         return ids
     }
     private var recipient: String {
         let id = result?.executor ?? target
         return id == "junie" ? snapshot.junieLabel(helper: false) : t["executor_\(id)"]
+    }
+
+    private func sessionMatchesExecutor(_ short: String, _ execID: String) -> Bool {
+        switch execID {
+        case "codex": return short.hasPrefix("codex:")
+        case "junie": return short.hasPrefix("junie:")
+        case "antigravity": return short.hasPrefix("antigravity:")
+        default: return !short.contains(":")
+        }
     }
 
     var body: some View {
@@ -84,8 +93,9 @@ struct TransferSheet: View {
                     if card == nil {
                         Picker(t["wizard_existing_title"], selection: $existing) {
                             Text(t["wizard_new_title"]).tag("")
-                            ForEach(snapshot.sessions.filter { $0.short != source && $0.short.hasPrefix("codex:") == (target == "codex") &&
-                                canAppoint($0, in: snapshot) }) { s in
+                            ForEach(snapshot.sessions.filter {
+                                $0.short != source && sessionMatchesExecutor($0.short, target) && canAppoint($0, in: snapshot)
+                            }) { s in
                                 Text(s.title).tag(s.short)
                             }
                         }.disabled(busy)

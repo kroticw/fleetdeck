@@ -169,6 +169,8 @@ public struct BoardTile: Sendable, Equatable, Identifiable {
     /// Set when the frontmatter does not parse: the tile is the file's name and this.
     public var broken: String?
     public var status: TileStatus?
+    public var dependsOn: [String] = []
+    public var blockedBy: [String] = []
 
     public var id: String { path }
     /// A card being written cannot be dragged again: its stage on the server is
@@ -234,7 +236,8 @@ public func boardTile(_ c: Card, orphans: Set<String>, stopped: Set<String>, liv
     return BoardTile(path: path, title: title, zone: boardZones.contains(c.zone ?? "") ? c.zone! : "none",
                      number: c.id.flatMap { $0.isEmpty ? nil : $0 }, session: session, badge: badge,
                      progress: progress, showsBar: session != nil || progress > 0, stage: c.stage ?? "",
-                     orphan: dead, stopped: isStopped, broken: nil, status: status)
+                     orphan: dead, stopped: isStopped, broken: nil, status: status,
+                     dependsOn: c.dependsOn, blockedBy: c.blockedBy)
 }
 
 private func higherNumber(_ a: Card, _ b: Card) -> Bool {

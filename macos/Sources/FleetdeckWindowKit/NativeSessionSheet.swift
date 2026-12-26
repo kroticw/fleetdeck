@@ -262,7 +262,8 @@ struct SessionSheetRoot: View {
                 VStack(spacing: 0) {
                     if let api = model.endpoints {
                         ExecutorChat(short: model.short, endpoints: api, strings: model.strings, snapshot: model.snapshot,
-                                     pending: model.pending, terminal: model.terminal, placed: model.placed)
+                                     pending: model.pending, terminal: model.terminal, placed: model.placed,
+                                     onOpenCard: { model.openCard($0) })
                             .id(model.short)
                     }
                 }
@@ -302,6 +303,7 @@ private struct SheetHead: View {
                     .lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 8)
+            SessionViewToggle(model: model.pending, strings: t)
             Group {
                 if !head.cost.isEmpty { Text(head.cost) }
                 if !head.context.isEmpty { Text("ctx \(head.context)").help(t["context"]) }

@@ -68,8 +68,20 @@ final class WizardModel {
         guard let snapshot, (snapshot.orchestratorSession ?? "").isEmpty else { return false }
         return snapshot.sessions.contains { $0.short == chosen && canAppoint($0, in: snapshot) }
     }
-    var useCodex = false
-    var canStart: Bool { (snapshot?.orchestratorSession ?? "").isEmpty && (useCodex ? preview?.codex == true : preview?.canStart == true) }
+    var selectedExecutor = "claude"
+    var useCodex: Bool {
+        get { selectedExecutor == "codex" }
+        set { selectedExecutor = newValue ? "codex" : "claude" }
+    }
+    var canStart: Bool {
+        guard (snapshot?.orchestratorSession ?? "").isEmpty else { return false }
+        switch selectedExecutor {
+        case "codex": return preview?.codex == true
+        case "junie": return preview?.junie == true || snapshot?.junieEnabled == true
+        case "antigravity": return preview?.antigravity == true || snapshot?.antigravityEnabled == true
+        default: return preview?.canStart == true
+        }
+    }
 
     /// Put up, or asked for again (Cmd+R): the panel asked afresh which step.
     func show(_ page: WizardPage) {
@@ -81,7 +93,7 @@ final class WizardModel {
         creating = false
         made = []
         preview = nil
-        useCodex = false
+        selectedExecutor = "claude"
         snapshot = nil
         chosen = ""
         busy = false
@@ -228,7 +240,11 @@ final class WizardModel {
 
     func previewed(_ preview: OrchestratorPreview) {
         self.preview = preview
-        if !preview.canStart { useCodex = preview.codex }
+        if !preview.canStart {
+            if preview.codex { selectedExecutor = "codex" }
+            else if preview.junie { selectedExecutor = "junie" }
+            else if preview.antigravity { selectedExecutor = "antigravity" }
+        }
         reportLater()
     }
 
@@ -246,7 +262,7 @@ final class WizardModel {
 
     func appointNew() {
         guard canStart else { return }
-        appoint(useCodex ? .codex : .new, working: strings["wizard_starting"])
+        appoint(.executor(selectedExecutor), working: strings["wizard_starting"])
     }
 
     func appointChosen() {
@@ -435,15 +451,24 @@ private struct OrchestratorStep: View {
         para(t["wizard_intro"])
         MessageBlock(model: model)
         Section(title: t["wizard_new_title"]) {
-            if model.preview?.codex == true {
-                Picker(t["new_card_executor"], selection: $model.useCodex) {
-                    Text("Claude Code").tag(false).disabled(model.preview?.canStart != true)
-                    Text("Codex").tag(true)
+            let hasExtra = model.preview?.codex == true || model.preview?.junie == true || model.preview?.antigravity == true ||
+                model.snapshot?.junieEnabled == true || model.snapshot?.antigravityEnabled == true
+            if hasExtra {
+                Picker(t["new_card_executor"], selection: $model.selectedExecutor) {
+                    Text("Claude Code").tag("claude").disabled(model.preview?.canStart != true)
+                    if model.preview?.codex == true { Text("Codex").tag("codex") }
+                    if model.preview?.junie == true || model.snapshot?.junieEnabled == true { Text("Junie").tag("junie") }
+                    if model.preview?.antigravity == true || model.snapshot?.antigravityEnabled == true { Text("Antigravity").tag("antigravity") }
                 }.pickerStyle(.segmented).disabled(model.busy)
             }
-            let selected = model.useCodex ? model.preview?.codexModel : model.preview?.claudeModel
-            para((model.useCodex ? "Codex" : "Claude Code") + " · " + (selected ?? t["set_model_default"]))
-            para(model.useCodex ? (model.preview?.board ?? "") : (model.preview?.newText(t) ?? ""))
+            let (execLabel, execModel): (String, String?) = switch model.selectedExecutor {
+            case "codex": ("Codex", model.preview?.codexModel)
+            case "junie": ("Junie", model.preview?.junieModel)
+            case "antigravity": ("Antigravity", model.preview?.antigravityModel)
+            default: ("Claude Code", model.preview?.claudeModel)
+            }
+            para(execLabel + " · " + (execModel.flatMap { $0.isEmpty ? nil : $0 } ?? t["set_model_default"]))
+            para(model.selectedExecutor == "codex" ? (model.preview?.board ?? "") : (model.preview?.newText(t) ?? ""))
             if !(model.snapshot?.orchestratorSession ?? "").isEmpty {
                 para(t["wizard_already_pinned"]).foregroundStyle(Design.attn)
             } else if !model.canStart {

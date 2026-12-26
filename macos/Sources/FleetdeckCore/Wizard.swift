@@ -99,8 +99,12 @@ public struct OrchestratorPreview: Decodable, Equatable, Sendable {
     public var name: String
     public var workspace: String
     public var codex = false
+    public var junie = false
+    public var antigravity = false
     public var claudeModel: String?
     public var codexModel: String?
+    public var junieModel: String?
+    public var antigravityModel: String?
     public var board = ""
     public var canStart: Bool
 
@@ -114,7 +118,10 @@ public struct OrchestratorPreview: Decodable, Equatable, Sendable {
         self.canStart = canStart
     }
 
-    enum CodingKeys: String, CodingKey { case message, path, brief, name, workspace, canStart, codex, board, claudeModel, codexModel }
+    enum CodingKeys: String, CodingKey {
+        case message, path, brief, name, workspace, canStart, codex, junie, antigravity, board
+        case claudeModel, codexModel, junieModel, antigravityModel
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -125,7 +132,11 @@ public struct OrchestratorPreview: Decodable, Equatable, Sendable {
         workspace = try c.decodeIfPresent(String.self, forKey: .workspace) ?? ""
         claudeModel = try c.decodeIfPresent(String.self, forKey: .claudeModel)
         codexModel = try c.decodeIfPresent(String.self, forKey: .codexModel)
+        junieModel = try c.decodeIfPresent(String.self, forKey: .junieModel)
+        antigravityModel = try c.decodeIfPresent(String.self, forKey: .antigravityModel)
         codex = try c.decodeIfPresent(Bool.self, forKey: .codex) ?? false
+        junie = try c.decodeIfPresent(Bool.self, forKey: .junie) ?? false
+        antigravity = try c.decodeIfPresent(Bool.self, forKey: .antigravity) ?? false
         board = try c.decodeIfPresent(String.self, forKey: .board) ?? ""
         canStart = try c.decodeIfPresent(Bool.self, forKey: .canStart) ?? false
     }
@@ -140,12 +151,14 @@ public struct OrchestratorPreview: Decodable, Equatable, Sendable {
 public enum Appointment: Equatable, Sendable {
     case new
     case codex
+    case executor(String)
     case session(String)
 
     /// POST /api/orchestrator's body.
     public func body(lang: String) -> [String: Any] {
         switch self {
         case .codex: ["new": true, "executor": "codex", "lang": lang]
+        case .executor(let id): id == "claude" ? ["new": true, "lang": lang] : ["new": true, "executor": id, "lang": lang]
         case .new: ["new": true, "lang": lang]
         case .session(let short): ["session": short, "lang": lang]
         }
@@ -199,7 +212,9 @@ public func canAppoint(_ session: Session, in snapshot: Snapshot) -> Bool {
     !session.short.isEmpty && session.short != snapshot.orchestratorSession && !session.dying &&
         (session.lifecycle ?? "live") == "live" && session.state == "idle" &&
         (session.needs ?? "").isEmpty && (session.cardPath ?? "").isEmpty && session.fleets.isEmpty &&
-        !session.short.hasPrefix("antigravity:") && !session.short.hasPrefix("junie:") && (!session.short.hasPrefix("codex:") || snapshot.codexEnabled)
+        (!session.short.hasPrefix("codex:") || snapshot.codexEnabled) &&
+        (!session.short.hasPrefix("junie:") || snapshot.junieEnabled) &&
+        (!session.short.hasPrefix("antigravity:") || snapshot.antigravityEnabled)
 }
 
 /// The list's rows.
@@ -207,7 +222,10 @@ public func wizardRows(_ snap: Snapshot?, fleet: String, _ t: Strings) -> [Wizar
     let current = snap?.orchestratorSession ?? ""
     return wizardCandidates(snap, fleet: fleet).map { s in
         let pct = contextPercent(s)
-        let meta = [s.short.hasPrefix("codex:") ? "Codex" : "", s.cwd ?? "", s.state ?? "", pct.map { fill(t["wizard_context"], ["n": String($0)]) } ?? ""]
+        let providerLabel = s.short.hasPrefix("codex:") ? "Codex" :
+            s.short.hasPrefix("junie:") ? "Junie" :
+            s.short.hasPrefix("antigravity:") ? "Antigravity" : ""
+        let meta = [providerLabel, s.cwd ?? "", s.state ?? "", pct.map { fill(t["wizard_context"], ["n": String($0)]) } ?? ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")
         return WizardSession(short: s.short, name: s.title, current: !current.isEmpty && s.short == current, meta: meta,
                              doing: wizardDoing(s, t), waiting: !(s.needs ?? "").isEmpty)

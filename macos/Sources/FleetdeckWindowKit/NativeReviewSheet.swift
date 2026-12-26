@@ -811,6 +811,10 @@ private struct CommentBox: View {
             HStack(alignment: .firstTextBaseline, spacing: Design.gapSm) {
                 Text(view.id).font(Design.mono(13))
                 Text(view.round)
+                if !comment.author.isEmpty {
+                    let attribution = comment.authorHandle.isEmpty ? comment.author : "\(comment.author) (\(comment.authorHandle))"
+                    Badge(text: attribution, fill: Design.neutralSoft, foreground: Design.text)
+                }
                 if let state = view.state { Badge(text: state, fill: Design.attnSoft, foreground: Design.attn) }
                 if view.resolved { Badge(text: t["review_resolved"], fill: Design.okSoft, foreground: Design.ok) }
             }
@@ -947,6 +951,9 @@ private struct ReviewDock: View {
                     Text(needs).foregroundStyle(Design.textMuted).truncationMode(.tail)
                 }
                 Spacer(minLength: 0)
+                if !short.isEmpty {
+                    SessionViewToggle(model: model.dockRequests, strings: t)
+                }
             }
             .lineLimit(1)
             .font(Design.ui(Design.fsXs))
@@ -955,7 +962,8 @@ private struct ReviewDock: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Design.surfaceHover)
             Group {
-                if CardDock.hasTerminal(state), let short = model.author, let api = model.endpoints {
+                if (CardDock.hasTerminal(state) || (state == .stopped && !model.dockRequests.terminalMode)),
+                   let short = model.author, let api = model.endpoints {
                     ExecutorChat(short: short, endpoints: api, strings: t, snapshot: model.snapshot,
                                  pending: model.dockRequests, terminal: model.terminal, placed: model.placed)
                         .id(short)
