@@ -726,7 +726,7 @@ func serve(parent context.Context, o runOpts) error {
 			}
 			return current.Antigravity.Enabled, model
 		})
-		o.antigravity.TerminalMode = func() bool { return collector.Config().UI.SessionView() == "terminal" }
+		o.antigravity.TerminalMode = func() bool { return collector.Config().UI.ExecutorView == "terminal" }
 		o.antigravity.OnChange = o.bridge.notifySessionChanged
 		o.antigravity.ReadOnly = func(k executor.Key) bool { return o.teams != nil && o.teams.IsReadOnlySession(string(k)) }
 		o.antigravity.MCPServers = func(k executor.Key, r executor.Role) []acp.MCPServer {

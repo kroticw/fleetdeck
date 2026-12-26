@@ -2,6 +2,7 @@ package antigravity
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -263,4 +264,71 @@ for line in sys.stdin:
 	if err = a.Stop(t.Context(), s.Key); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestUnpinnedTerminalSurvivesSlowModelsAndNonSuffixedEffort(t *testing.T) {
+	// 1. Even if h.models is empty (e.g. agy models timed out) and the session
+	// was started unpinned (ModelID == ""), a real model slug reported by agy
+	// (st.Model.ID != st.Model.Name) with an effort on a non-suffixed model ID
+	// must verify cleanly instead of failing with ErrTerminalMismatch.
+	const convID = "01234567-89ab-4def-8123-456789abcdef"
+	d := &dialog{
+		path:   filepath.Join(t.TempDir(), "state.json"),
+		record: record{Session: executor.Session{Executor: executor.Antigravity, Key: "antigravity:" + convID, CWD: t.TempDir()}},
+		terminal: &interactive{
+			verified:  make(chan struct{}),
+			delivered: make(chan struct{}),
+		},
+	}
+	var st terminalStatus
+	st.ID = convID
+	st.State = "working"
+	st.Model.ID = "gemini-pro-orchestrator"
+	st.Model.Name = "Orchestrator (Carbon)"
+	st.Model.Effort = "high"
+	if err := d.observe(st, time.Now()); err != nil {
+		t.Fatalf("unpinned terminal rejected valid agy status frame: %v", err)
+	}
+	if d.Session.NativeID != convID || d.Session.ModelID != "gemini-pro-orchestrator" {
+		t.Fatalf("unexpected session after verification: %+v", d.Session)
+	}
+
+	// 2. A session that crashed in terminal mode before NativeID was recorded
+	// can still be recovered via Resume into ACP chat mode under the same key.
+	dir := t.TempDir()
+	cli := filepath.Join(dir, "agy")
+	if err := os.WriteFile(cli, []byte(`#!/usr/bin/env python3
+import json,sys
+for line in sys.stdin:
+ d=json.loads(line)
+ m=d.get("method")
+ if m=="initialize":
+  print(json.dumps(dict(jsonrpc="2.0",id=d["id"],result=dict(protocolVersion=1))),flush=True)
+ elif m=="session/new":
+  print(json.dumps(dict(jsonrpc="2.0",id=d["id"],result=dict(sessionId="recovered-native",models=dict(currentModelId="gemini-4-neon-high")))),flush=True)
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	m := New(t.Context(), dir, func() string { return cli }, func(executor.Role) (bool, string) { return true, "" })
+	brokenKey := executor.Key("antigravity:" + convID)
+	brokenRec := record{
+		Session: executor.Session{
+			Key:          brokenKey,
+			Executor:     executor.Antigravity,
+			CWD:          dir,
+			Role:         string(executor.Worker),
+			Lifecycle:    "stopped",
+			Capabilities: executor.Capabilities{Terminal: true, Stop: true, History: true},
+		},
+		Operations: []string{"failed-op"},
+	}
+	raw, _ := json.Marshal(brokenRec)
+	if err := os.WriteFile(m.path(brokenKey), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := m.Adapter().Resume(t.Context(), brokenKey)
+	if err != nil || resumed.NativeID != "recovered-native" || resumed.Capabilities.Terminal {
+		t.Fatalf("expected crashed terminal record to recover into ACP chat, got session=%+v err=%v", resumed, err)
+	}
+	_ = m.Adapter().Stop(t.Context(), brokenKey)
 }

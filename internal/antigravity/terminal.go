@@ -182,18 +182,40 @@ func (m *Manager) sendTerminal(ctx context.Context, d *dialog, msg executor.Mess
 	return receipt, executor.ErrDeliveryUnknown
 }
 
+func (m *Manager) lookupModels(ctx context.Context, cli string) []executor.ChatModel {
+	m.mu.Lock()
+	if len(m.cachedModels) > 0 && time.Since(m.modelsFetched) < 5*time.Minute {
+		cached := slices.Clone(m.cachedModels)
+		m.mu.Unlock()
+		return cached
+	}
+	m.mu.Unlock()
+
+	lookup, done := context.WithTimeout(ctx, 12*time.Second)
+	defer done()
+	models, err := Models(lookup, cli)
+	if err != nil {
+		m.mu.Lock()
+		cached := slices.Clone(m.cachedModels)
+		m.mu.Unlock()
+		return cached
+	}
+	out := make([]executor.ChatModel, 0, len(models))
+	for _, model := range models {
+		out = append(out, executor.ChatModel{ModelID: model.ID, Name: model.Name})
+	}
+	m.mu.Lock()
+	m.cachedModels = slices.Clone(out)
+	m.modelsFetched = time.Now()
+	m.mu.Unlock()
+	return out
+}
+
 // The CLI accepts the initial prompt in argv. Only a fixed instruction and
 // an opaque path go there. Never type into a startup or trust dialog.
 func (m *Manager) begin(ctx context.Context, d *dialog, task string) error {
 	h, s := d.terminal, d.Session
-	lookup, done := context.WithTimeout(ctx, 2*time.Second)
-	defer done()
-	models, err := Models(lookup, h.cli)
-	if err == nil {
-		for _, model := range models {
-			h.models = append(h.models, executor.ChatModel{ModelID: model.ID, Name: model.Name})
-		}
-	}
+	h.models = m.lookupModels(ctx, h.cli)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -335,6 +357,9 @@ func (d *dialog) observe(st terminalStatus, now time.Time) error {
 			}
 			next.ModelID = model.ModelID
 		}
+		if next.ModelID == "" && st.Model.ID != "" && (st.Model.Name == "" || st.Model.ID != st.Model.Name) {
+			next.ModelID = st.Model.ID
+		}
 		if !st.matches(next, h.models) {
 			if first {
 				return executor.ErrTerminalMismatch
@@ -362,6 +387,14 @@ func (d *dialog) observe(st terminalStatus, now time.Time) error {
 		s.Activity, s.NeedsHuman = "idle", executor.No
 	case st.State == "error":
 		s.Activity, s.NeedsHuman = "error", executor.No
+	}
+	if st.ContextWindow.Size > 0 {
+		tokens := st.ContextWindow.InputTokens + st.ContextWindow.OutputTokens
+		s.Context = &executor.Metric[executor.ContextUse]{
+			Value:      executor.ContextUse{Tokens: tokens, Window: st.ContextWindow.Size},
+			ObservedAt: now,
+			Source:     "agy",
+		}
 	}
 	if changed || first || old != s.Activity || needs != s.NeedsHuman {
 		if err := d.save(); err != nil {
@@ -394,6 +427,20 @@ type terminalStatus struct {
 		Name   string `json:"display_name"`
 		Effort string `json:"effort"`
 	}
+	ContextWindow struct {
+		InputTokens  int64 `json:"total_input_tokens"`
+		OutputTokens int64 `json:"total_output_tokens"`
+		Size         int64 `json:"context_window_size"`
+	} `json:"context_window"`
+}
+
+func hasKnownEffortSuffix(modelID string) bool {
+	for _, suffix := range []string{"-low", "-medium", "-high", "-xhigh"} {
+		if strings.HasSuffix(modelID, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 func (st terminalStatus) matches(s executor.Session, models []executor.ChatModel) bool {
@@ -404,7 +451,7 @@ func (st terminalStatus) matches(s executor.Session, models []executor.ChatModel
 		if s.Effort != "" && s.Effort != e {
 			return false
 		}
-		if s.Effort == "" && !strings.HasSuffix(s.ModelID, "-"+e) {
+		if s.Effort == "" && hasKnownEffortSuffix(s.ModelID) && !strings.HasSuffix(s.ModelID, "-"+e) {
 			return false
 		}
 	}

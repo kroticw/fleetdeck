@@ -201,7 +201,11 @@ func liveRows(ctx context.Context, a executor.Adapter) []daemon.Session {
 func sessionRow(s executor.Session) listedSession {
 	row := daemon.Session{Short: string(s.Key), PID: s.PID, CWD: s.CWD, Name: s.Name}
 	if s.Lifecycle != state.LifecycleLive {
-		return listedSession{session: row, model: s.Model, lifecycle: s.Lifecycle, lastState: s.Activity}
+		v := ""
+		if s.Executor == executor.Antigravity && (!s.Capabilities.Terminal || s.NativeID == "") {
+			v = "chat"
+		}
+		return listedSession{view: v, session: row, model: s.Model, lifecycle: s.Lifecycle, lastState: s.Activity}
 	}
 	listed := listedSession{session: row, model: s.Model, lifecycle: state.LifecycleLive, limits: s.Limits}
 	if c := s.Context; c != nil {

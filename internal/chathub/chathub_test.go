@@ -126,3 +126,39 @@ func TestFileIndexSearchPrefersBasenameAndExcludesDotfiles(t *testing.T) {
 		t.Fatalf("leaked .git file: %v", all)
 	}
 }
+
+func TestFileIndexSkipsMacOSProtectedFoldersInHomeDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, sub := range []string{"Desktop", "Documents", "Downloads", "Library", "Pictures", "work"} {
+		if err := os.MkdirAll(filepath.Join(home, sub), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, rel := range []string{
+		"notes.md",
+		"work/plan.md",
+		"Desktop/screen.png",
+		"Documents/private.pdf",
+		"Downloads/archive.zip",
+		"Library/Preferences.plist",
+		"Pictures/photo.jpg",
+	} {
+		if err := os.WriteFile(filepath.Join(home, rel), []byte("x"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fi := NewFileIndex()
+	hits, err := fi.Search(t.Context(), home, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(hits, "notes.md") || !slices.Contains(hits, "work/plan.md") {
+		t.Fatalf("missing safe home files: %v", hits)
+	}
+	for _, forbidden := range []string{"Desktop/screen.png", "Documents/private.pdf", "Downloads/archive.zip", "Library/Preferences.plist", "Pictures/photo.jpg"} {
+		if slices.Contains(hits, forbidden) {
+			t.Fatalf("indexed TCC-protected home path %s: %v", forbidden, hits)
+		}
+	}
+}

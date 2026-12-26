@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -720,7 +721,11 @@ func (c *Collector) Collect(ctx context.Context) state.Snapshot {
 		if entries[i].view != "" {
 			snap.Sessions[i].ExecutorView = entries[i].view
 		} else if snap.Sessions[i].Short != snap.OrchestratorSession {
-			snap.Sessions[i].ExecutorView = c.views.mode(snap.Sessions[i], snap.ExecutorView)
+			defView := snap.ExecutorView
+			if strings.HasPrefix(snap.Sessions[i].Short, "antigravity:") && cfg.UI.ExecutorView == "" {
+				defView = "chat"
+			}
+			snap.Sessions[i].ExecutorView = c.views.mode(snap.Sessions[i], defView)
 		} else if explicit := c.views.explicit(snap.Sessions[i].Short); explicit != "" {
 			snap.Sessions[i].ExecutorView = explicit
 		}

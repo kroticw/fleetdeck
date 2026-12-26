@@ -27,16 +27,18 @@ import (
 
 type Manager struct {
 	// TerminalMode is sampled once, on Start or Resume.
-	TerminalMode func() bool
-	MCPServers   func(executor.Key, executor.Role) []acp.MCPServer
-	ReadOnly     func(executor.Key) bool
-	OnChange     func(executor.Key)
-	ctx          context.Context
-	dir          string
-	cli          func() string
-	options      func(executor.Role) (bool, string)
-	mu           sync.Mutex
-	live         map[executor.Key]*dialog
+	TerminalMode  func() bool
+	MCPServers    func(executor.Key, executor.Role) []acp.MCPServer
+	ReadOnly      func(executor.Key) bool
+	OnChange      func(executor.Key)
+	ctx           context.Context
+	dir           string
+	cli           func() string
+	options       func(executor.Role) (bool, string)
+	mu            sync.Mutex
+	live          map[executor.Key]*dialog
+	cachedModels  []executor.ChatModel
+	modelsFetched time.Time
 }
 
 func New(ctx context.Context, dir string, cli func() string, options func(executor.Role) (bool, string)) *Manager {
@@ -280,11 +282,16 @@ func (m *Manager) resume(ctx context.Context, k executor.Key) (executor.Session,
 	if err != nil {
 		return executor.Session{}, err
 	}
-	if r.Session.NativeID == "" {
-		return executor.Session{}, executor.ErrNotResumable
-	}
 	if r.Session.Lifecycle != "stopped" {
 		return executor.Session{}, executor.ErrConflict
+	}
+	if r.Session.NativeID == "" {
+		if !r.Session.Capabilities.Terminal {
+			return executor.Session{}, executor.ErrNotResumable
+		}
+		// Recover a terminal reservation that failed before receiving a native conversation ID.
+		r.Operations = nil
+		r.Session.Capabilities = executor.Capabilities{}
 	}
 	return m.launch(ctx, r)
 }

@@ -123,20 +123,44 @@ func gitListFiles(ctx context.Context, dir string) []string {
 	return files
 }
 
+var homeProtectedDirs = map[string]bool{
+	"Applications": true,
+	"Desktop":      true,
+	"Documents":    true,
+	"Downloads":    true,
+	"Library":      true,
+	"Movies":       true,
+	"Music":        true,
+	"Pictures":     true,
+	"Public":       true,
+	"Trash":        true,
+}
+
 func walkShallowFiles(root string) []string {
+	cleanRoot := filepath.Clean(root)
+	home, _ := os.UserHomeDir()
+	isHome := home != "" && filepath.Clean(home) == cleanRoot
+	maxDepth := 4
+	if isHome {
+		maxDepth = 2
+	}
+
 	var files []string
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(cleanRoot, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
-		rel, rErr := filepath.Rel(root, path)
+		rel, rErr := filepath.Rel(cleanRoot, path)
 		if rErr != nil || rel == "." {
 			return nil
 		}
 		slash := filepath.ToSlash(rel)
 		if d.IsDir() {
 			name := d.Name()
-			if strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" || name == ".build" || strings.Count(slash, "/") >= 4 {
+			if isHome && !strings.Contains(slash, "/") && homeProtectedDirs[name] {
+				return filepath.SkipDir
+			}
+			if strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" || name == ".build" || strings.Count(slash, "/") >= maxDepth {
 				return filepath.SkipDir
 			}
 			return nil
