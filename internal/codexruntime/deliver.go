@@ -3,6 +3,7 @@ package codexruntime
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -231,35 +232,25 @@ func prune(ops map[string]Operation, now time.Time) bool {
 func findDelivered(ctx context.Context, native *nativeControl, thread, op string) (string, bool) {
 	cursor := ""
 	for range recoveryPages {
-		params := map[string]any{"threadId": thread, "itemsView": "full", "limit": 20}
-		if cursor != "" {
-			params["cursor"] = cursor
-		}
-		var page struct {
-			Data []struct {
-				ID    string `json:"id"`
-				Items []struct {
-					ID       string `json:"id"`
-					ClientID string `json:"clientId"`
-					Type     string `json:"type"`
-				} `json:"items"`
-			} `json:"data"`
-			NextCursor *string `json:"nextCursor"`
-		}
-		if native.call(ctx, "thread/turns/list", params, &page) != nil {
+		turns, next, err := listTurns(ctx, native, thread, cursor, 20)
+		if err != nil {
 			return "", false
 		}
-		for _, turn := range page.Data {
-			for _, item := range turn.Items {
+		for _, turn := range turns {
+			for _, raw := range turn.Items {
+				var item struct{ ID, ClientID, Type string }
+				if json.Unmarshal(raw, &item) != nil {
+					continue
+				}
 				if item.Type == "userMessage" && (item.ClientID == op || item.ID == op) {
 					return turn.ID, true
 				}
 			}
 		}
-		if page.NextCursor == nil || *page.NextCursor == "" {
+		if next == "" || next == cursor {
 			return "", false
 		}
-		cursor = *page.NextCursor
+		cursor = next
 	}
 	return "", false
 }

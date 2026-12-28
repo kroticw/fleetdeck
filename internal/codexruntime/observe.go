@@ -656,6 +656,7 @@ func (l *nativeLink) connect(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	c.historySocket = l.socket
 	c.own(l.thread)
 	if err := c.call(ctx, "thread/resume", l.resume, nil); err != nil {
 		c.Close()

@@ -97,9 +97,11 @@ func Connect(ctx context.Context, stateDir string, key executor.Key) (Client, er
 		return Client{}, err
 	}
 	c := Client{Socket: socket, Record: record}
-	if err := c.Call(ctx, "hello", nil, nil); err != nil {
+	var hello helloReply
+	if err := c.Call(ctx, "hello", nil, &hello); err != nil {
 		return Client{}, err
 	}
+	c.ChatVersion = hello.ChatVersion
 	return c, nil
 }
 

@@ -70,23 +70,24 @@ type QueuedItem struct {
 }
 
 type ChatControls struct {
-	Model         string        `json:"model"`
-	Effort        string        `json:"effort,omitempty"`
-	Efforts       []string      `json:"efforts,omitempty"`
-	Models        []ChatModel   `json:"models"`
-	Commands      []ChatCommand `json:"commands"`
-	Images        bool          `json:"images"`
-	Working       bool          `json:"working"`
-	Changing      bool          `json:"changing"`
-	Started       int64         `json:"started,omitempty"`
-	ViewMode      string        `json:"viewMode,omitempty"`
-	CanSwitchView bool          `json:"canSwitchView,omitempty"`
-	CanInterrupt  bool          `json:"canInterrupt,omitempty"`
-	CanSteer      bool          `json:"canSteer,omitempty"`
-	CanQueue      bool          `json:"canQueue,omitempty"`
-	QueuePaused   bool          `json:"queuePaused,omitempty"`
-	Queue         []QueuedItem  `json:"queue,omitempty"`
-	Session       *SessionMeta  `json:"session,omitempty"`
+	HistoryWarning string        `json:"historyWarning,omitempty"`
+	Model          string        `json:"model"`
+	Effort         string        `json:"effort,omitempty"`
+	Efforts        []string      `json:"efforts,omitempty"`
+	Models         []ChatModel   `json:"models"`
+	Commands       []ChatCommand `json:"commands"`
+	Images         bool          `json:"images"`
+	Working        bool          `json:"working"`
+	Changing       bool          `json:"changing"`
+	Started        int64         `json:"started,omitempty"`
+	ViewMode       string        `json:"viewMode,omitempty"`
+	CanSwitchView  bool          `json:"canSwitchView,omitempty"`
+	CanInterrupt   bool          `json:"canInterrupt,omitempty"`
+	CanSteer       bool          `json:"canSteer,omitempty"`
+	CanQueue       bool          `json:"canQueue,omitempty"`
+	QueuePaused    bool          `json:"queuePaused,omitempty"`
+	Queue          []QueuedItem  `json:"queue,omitempty"`
+	Session        *SessionMeta  `json:"session,omitempty"`
 }
 
 type ToolDetail struct {

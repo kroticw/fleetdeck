@@ -3,6 +3,7 @@ package codexruntime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 
@@ -19,8 +20,26 @@ type historyTurn struct {
 	Items  []json.RawMessage `json:"items"`
 }
 
+func (c *nativeControl) historyCall(ctx context.Context, params, page any) error {
+	reader := c
+	if c.historySocket != "" {
+		var err error
+		reader, err = openNativeWithLimit(ctx, c.historySocket, nil, 8<<20)
+		if err != nil {
+			return err
+		}
+		defer reader.Close()
+	}
+	err := reader.call(ctx, "thread/turns/list", params, page)
+	if err != nil && reader.oversized.Load() {
+		return ErrFrameTooLarge
+	}
+	return err
+}
+
 func listTurns(ctx context.Context, native *nativeControl, thread, cursor string, limit int) ([]historyTurn, string, error) {
-	params := map[string]any{"threadId": thread, "itemsView": "full", "sortDirection": "desc", "limit": max(1, min(limit, 50))}
+	limit = max(1, min(limit, 50))
+	params := map[string]any{"threadId": thread, "itemsView": "full", "sortDirection": "desc", "limit": limit}
 	if cursor != "" {
 		params["cursor"] = cursor
 	}
@@ -28,8 +47,16 @@ func listTurns(ctx context.Context, native *nativeControl, thread, cursor string
 		Data       []historyTurn `json:"data"`
 		NextCursor *string       `json:"nextCursor"`
 	}
-	if err := native.call(ctx, "thread/turns/list", params, &page); err != nil {
-		return nil, "", err
+	for {
+		err := native.historyCall(ctx, params, &page)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, ErrFrameTooLarge) || limit <= 1 {
+			return nil, "", err
+		}
+		limit /= 2
+		params["limit"] = limit
 	}
 	next := ""
 	if page.NextCursor != nil {
@@ -227,6 +254,19 @@ func readHistoryWithCWD(ctx context.Context, native *nativeControl, thread, cwd,
 				}
 			}
 		}
+	}
+	// Reserve room for controls and the IPC envelope. Re-query with
+	// the same cursor so Codex supplies a correct continuation.
+	raw, err := json.Marshal(h)
+	if err != nil {
+		return History{}, err
+	}
+	if len(raw) > 3*maxFrameSize/4 {
+		if limit <= 1 || len(turns) <= 1 {
+			return History{}, ErrFrameTooLarge
+		}
+		clear(outputs)
+		return readHistoryWithCWD(ctx, native, thread, cwd, cursor, max(1, min(limit, len(turns))/2), outputs)
 	}
 	return h, nil
 }

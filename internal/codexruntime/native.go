@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/coder/websocket"
 	"github.com/kroticw/fleetdeck/internal/executor"
@@ -52,24 +53,32 @@ type nativePending struct {
 // nativeControl owns one persistent connection. onMessage runs on its reader
 // goroutine: it may update memory, but must not block or call back into RPC.
 type nativeControl struct {
-	conn      *websocket.Conn
-	transport *http.Transport
-	ctx       context.Context
-	cancel    context.CancelFunc
-	done      chan struct{}
-	writer    chan struct{}
-	callsMu   sync.Mutex
-	ownerMu   sync.Mutex
-	prefix    string
-	next      uint64
-	arrivals  uint64
-	thread    string
-	calls     map[string]chan nativeMessage
-	requests  map[string]nativePending
-	onMessage func(nativeMessage)
+	historySocket string
+	oversized     atomic.Bool
+	conn          *websocket.Conn
+	transport     *http.Transport
+	ctx           context.Context
+	cancel        context.CancelFunc
+	done          chan struct{}
+	writer        chan struct{}
+	callsMu       sync.Mutex
+	ownerMu       sync.Mutex
+	prefix        string
+	next          uint64
+	arrivals      uint64
+	thread        string
+	calls         map[string]chan nativeMessage
+	requests      map[string]nativePending
+	onMessage     func(nativeMessage)
 }
 
 func openNativeControl(parent context.Context, socket string, onMessage func(nativeMessage)) (*nativeControl, error) {
+	return openNativeWithLimit(parent, socket, onMessage, chatFrameSize)
+}
+
+// Reads of unbounded conversation data use a disposable connection. A
+// rejected page must never tear down the control channel or its requests.
+func openNativeWithLimit(parent context.Context, socket string, onMessage func(nativeMessage), limit int64) (*nativeControl, error) {
 	resolved, err := nativeSocket(socket)
 	if err != nil {
 		return nil, err
@@ -84,7 +93,7 @@ func openNativeControl(parent context.Context, socket string, onMessage func(nat
 		transport.CloseIdleConnections()
 		return nil, executor.ErrUnavailable
 	}
-	conn.SetReadLimit(8 << 20)
+	conn.SetReadLimit(limit)
 	ctx, cancel := context.WithCancel(parent)
 	c := &nativeControl{conn: conn, transport: transport, ctx: ctx, cancel: cancel, done: make(chan struct{}), writer: make(chan struct{}, 1), prefix: rand.Text(), calls: make(map[string]chan nativeMessage), requests: make(map[string]nativePending), onMessage: onMessage}
 	go c.read()
@@ -153,7 +162,11 @@ func encodeNative(value any) ([]byte, error) {
 	if err != nil {
 		return nil, ErrInvalidFrame
 	}
-	if len(raw) > maxFrameSize {
+	limit := maxFrameSize
+	if m, ok := value.(nativeMessage); ok && (m.Method == "turn/start" || m.Method == "turn/steer") {
+		limit = chatFrameSize
+	}
+	if len(raw) > limit {
 		return nil, ErrFrameTooLarge
 	}
 	return raw, nil
@@ -264,6 +277,9 @@ func (c *nativeControl) read() {
 	for {
 		typ, raw, err := c.conn.Read(c.ctx)
 		if err != nil {
+			if errors.Is(err, websocket.ErrMessageTooBig) {
+				c.oversized.Store(true)
+			}
 			return
 		}
 		if typ != websocket.MessageText {
@@ -274,7 +290,9 @@ func (c *nativeControl) read() {
 			return
 		}
 		if m.Method != "" {
-			if len(m.Params) > maxFrameSize || !c.dispatch(m) {
+			// A user item may echo the submitted image as a data URL.
+			largeItem := len(m.ID) == 0 && (m.Method == "item/started" || m.Method == "item/completed")
+			if (len(m.Params) > maxFrameSize && !largeItem) || !c.dispatch(m) {
 				return
 			}
 			continue
