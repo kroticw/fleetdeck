@@ -241,7 +241,14 @@ public struct ChatHistory: Sendable {
             awaitingEcho.remove(row.id)
             awaitingEcho.remove("chat:" + row.id)
             if let local = existing[row.id], local.streaming == true,
-               local.text != row.text, local.text.hasPrefix(row.text) { rows[i] = local }
+               local.text != row.text, local.text.hasPrefix(row.text) {
+                if row.delivery == "interrupted" {
+                    rows[i].text = local.text
+                    rows[i].streaming = false
+                } else {
+                    rows[i] = local
+                }
+            }
         }
         // Insert outstanding rows relative to their preceding known ID. A
         // partial page must not erase a command that was already visible.

@@ -149,7 +149,7 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 			return fmt.Errorf("start Codex app-server: %w", err)
 		}
 	}
-	obs := &observer{cwd: record.CWD}
+	obs := &observer{cwd: record.CWD, savePartial: owner.savePartial}
 	if m, ok := spec.Thread["model"].(string); ok {
 		obs.model = m
 	}
@@ -386,7 +386,7 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 				return nil, ErrInvalidFrame
 			}
 			outs := map[string]string{}
-			h, herr := readHistoryForRecord(ctx, native, state.snapshot(), req.Cursor, min(req.Limit, 10), outs)
+			h, herr := readStoredHistory(ctx, native, store, state.snapshot(), req.Cursor, min(req.Limit, 10), outs)
 			if herr != nil {
 				return h, herr
 			}
@@ -396,14 +396,19 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 			if req.Cursor == "" {
 				ctrl, live, _ := obs.chatState()
 				if ctrl.Working {
-					seen := map[string]bool{}
-					for _, e := range h.Entries {
+					seen := make(map[string]int, len(h.Entries))
+					for i, e := range h.Entries {
 						if e.ID != "" {
-							seen[e.ID] = true
+							seen[e.ID] = i
 						}
 					}
 					for _, le := range live {
-						if le.ID != "" && seen[le.ID] {
+						if i, ok := seen[le.ID]; ok {
+							// Reopening mid-turn may read a shorter snapshot
+							// than the fragments already received on the watch.
+							if le.Role == "assistant" && le.Streaming && strings.HasPrefix(le.Text, h.Entries[i].Text) {
+								h.Entries[i] = le
+							}
 							continue
 						}
 						h.Entries = append(h.Entries, le)

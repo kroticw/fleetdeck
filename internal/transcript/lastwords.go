@@ -210,6 +210,12 @@ func journalTool(line []byte) *executor.ToolDetail {
 // CodexPage reads visible messages and safe action summaries before end.
 // The byte cursor remains stable when Desktop appends to the conversation.
 func CodexPage(ctx context.Context, f *os.File, end int64) ([]executor.Entry, int64, error) {
+	return CodexPageWithPartials(ctx, f, end, nil)
+}
+
+// CodexPageWithPartials anchors saved fragments to the exact abort marker,
+// keeping the ordinary byte cursor even when more turns have followed.
+func CodexPageWithPartials(ctx context.Context, f *os.File, end int64, partial func(string) (executor.Entry, bool)) ([]executor.Entry, int64, error) {
 	var entries []executor.Entry
 	var next int64
 	pos := end
@@ -225,6 +231,25 @@ func CodexPage(ctx context.Context, f *os.File, end int64) ([]executor.Entry, in
 			return true
 		}
 		pos -= int64(len(line) + 1)
+		if partial != nil && bytes.Contains(line, []byte("turn_aborted")) {
+			var event struct {
+				Type    string
+				Payload struct {
+					Type string
+					Turn string `json:"turn_id"`
+				}
+			}
+			if json.Unmarshal(line, &event) == nil && event.Type == "event_msg" && event.Payload.Type == "turn_aborted" && event.Payload.Turn != "" {
+				if entry, ok := partial(event.Payload.Turn); ok {
+					if len(entries) == 25 {
+						next = pos + int64(len(line)+1)
+						return true
+					}
+					entries = append(entries, entry)
+				}
+				return false
+			}
+		}
 		if !bytes.Contains(line, []byte(`"response_item"`)) {
 			return false
 		}

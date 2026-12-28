@@ -1828,7 +1828,7 @@ func localCodexPage(ctx context.Context, o runOpts, cfg config.Config, reg *exec
 	if err != nil {
 		return empty, err
 	}
-	page, err := codex.LocalHistory(ctx, home, row.ThreadID, offset)
+	page, err := codex.LocalHistoryWithPartials(ctx, home, row.ThreadID, offset, func(turn string) (executor.Entry, bool) { return store.Partial(row, turn) })
 	if err != nil {
 		return empty, err
 	}

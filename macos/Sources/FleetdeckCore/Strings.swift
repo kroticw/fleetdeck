@@ -74,6 +74,7 @@ public struct Strings: Sendable {
         "chat_image_limit": ("Up to 4 PNG or JPEG images, 6 MiB total, 16 megapixels each.", "До 4 изображений PNG или JPEG, всего до 6 МиБ, каждое до 16 Мп."),
         "chat_ready": ("Ready", "Готов к работе"),
         "chat_wait": ("Waiting for a response", "Жду ответа"),
+        "chat_interrupted": ("Interrupted", "Прервано"),
         "chat_replying": ("Responding", "Отвечает"),
         "chat_cancelled": ("Turn cancelled", "Ответ остановлен"),
         "chat_stopping": ("Stopping…", "Останавливаю…"),

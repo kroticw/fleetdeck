@@ -366,8 +366,9 @@ struct ExecutorChat: View {
                 try? await Task.sleep(for: .seconds(2))
             }
         }
-        .task(id: showingTerminal ? "term" : "chat:\(short)") {
-            guard !showingTerminal, !short.isEmpty else { return }
+        // Keep receiving the same turn while the terminal is visible.
+        .task(id: short) {
+            guard !short.isEmpty else { return }
             await streamChatEvents()
         }
     }
@@ -1052,7 +1053,9 @@ private struct ChatRow: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text(provider).font(Design.ui(Design.fsSm, .semibold))
-                    if entry.streaming == true {
+                    if entry.delivery == "interrupted" {
+                        Text(strings["chat_interrupted"]).font(Design.ui(Design.fsXs))
+                    } else if entry.streaming == true {
                         ProgressView().controlSize(.mini)
                     }
                     Spacer()

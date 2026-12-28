@@ -283,10 +283,13 @@ func (o *Owner) Save(record Record) error {
 	if len(body)+1 > maxRecordSize {
 		return ErrInvalidRecord
 	}
-	s := o.store
+	return o.store.writePrivate(o.name+".json", body)
+}
+
+func (s *Store) writePrivate(name string, body []byte) error {
 	// Refuse an exposed or symlinked destination even though Rename itself
 	// would replace its directory entry without following the target.
-	if f, err := s.openPrivate(o.name+".json", os.O_RDONLY); err == nil {
+	if f, err := s.openPrivate(name, os.O_RDONLY); err == nil {
 		if err := f.Close(); err != nil {
 			return err
 		}
@@ -310,7 +313,7 @@ func (o *Owner) Save(record Record) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := s.rename(tmp, o.name+".json"); err != nil {
+	if err := s.rename(tmp, name); err != nil {
 		return err
 	}
 	dir, err := s.root.Open(".")

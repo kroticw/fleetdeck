@@ -329,3 +329,129 @@ func TestChatWatchStreamsActivityWithoutTerminalOrHistory(t *testing.T) {
 		t.Fatal("watch read history")
 	}
 }
+
+func TestInterruptedMessageSurvivesIdleAndRuntimeRestart(t *testing.T) {
+	f := newServiceFixture(t, nativeThread)
+	f.native.historyPage = func(_ int, _ string) map[string]any {
+		return map[string]any{"data": []any{
+			map[string]any{"id": "t2", "status": "completed", "items": []any{agent("later", "final_answer")}},
+			map[string]any{"id": "t1", "status": "interrupted", "items": []any{user("question")}},
+		}}
+	}
+	served := f.run(t)
+	c := f.awaitLive(t, served)
+	send := func(method string, p map[string]any) {
+		p["threadId"] = nativeThread
+		f.native.push <- map[string]any{"method": method, "params": p}
+	}
+	send("turn/started", map[string]any{"turn": map[string]any{"id": "t1"}})
+	send("item/reasoning/summaryTextDelta", map[string]any{"itemId": "s", "delta": "summary"})
+	for _, part := range []string{"first ", "второй"} {
+		send("item/agentMessage/delta", map[string]any{"turnId": "t1", "itemId": "a", "delta": part})
+	}
+	send("thread/status/changed", map[string]any{"status": map[string]any{"type": "idle"}})
+	send("turn/completed", map[string]any{"turn": map[string]any{"id": "t1", "status": "interrupted"}})
+	send("thread/status/changed", map[string]any{"status": map[string]any{"type": "idle"}})
+	check := func(c Client) {
+		t.Helper()
+		var h History
+		deadline := time.Now().Add(time.Second)
+		for {
+			h = History{}
+			if err := c.Call(t.Context(), "history", map[string]any{"limit": 5}, &h); err != nil {
+				t.Fatal(err)
+			}
+			if len(h.Entries) == 3 && h.Entries[0].Text == "question" && h.Entries[1].Text == "first второй" && h.Entries[1].Delivery == "interrupted" && !h.Entries[1].Streaming && h.Entries[2].Text == "later" {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("missing interrupted answer: %+v", h.Entries)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	check(c)
+	if err := c.Call(t.Context(), "shutdown", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := awaitServed(t, served); err != nil {
+		t.Fatal(err)
+	}
+	if thread := <-f.launched; thread != nativeThread {
+		t.Fatal("wrong initial thread")
+	}
+	check(f.awaitLive(t, f.run(t)))
+}
+
+func TestIdleAfterReconnectReleasesAStaleTurn(t *testing.T) {
+	var o observer
+	o.set(threadStatus{Type: "active"})
+	o.handle(notify(t, "turn/started", map[string]any{"turn": map[string]any{"id": "t"}}))
+	o.handle(notify(t, "item/agentMessage/delta", map[string]any{"itemId": "a", "delta": "partial"}))
+	before, _, _ := o.chatState()
+	o.lost()
+	o.set(threadStatus{Type: "idle"})
+	ctrl, rows, id := o.chatState()
+	if before.Started == 0 || ctrl.Working || ctrl.Started != 0 || len(rows) != 0 || id != "" {
+		t.Fatal("stale busy state after reconnect")
+	}
+}
+
+func TestPrivateFragmentNeverShadowsNativeAnswer(t *testing.T) {
+	s := testStore(t)
+	o, err := s.Acquire(testRuntimeKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = o.Close() }()
+	r := runtimeRecord()
+	r.ThreadID = nativeThread
+	e := executor.Entry{ID: "a", Role: "assistant", Text: "draft token=fixture-value", Streaming: true}
+	if err := o.savePartial(r.ThreadID, "turn", e); err != nil {
+		t.Fatal(err)
+	}
+	part, ok := s.Partial(r, "turn")
+	if !ok || part.Streaming || part.Text != "draft [redacted]" {
+		t.Fatal("unsafe reply")
+	}
+	if _, ok = s.Partial(r, "other"); ok {
+		t.Fatal("foreign turn")
+	}
+	other := r
+	other.ThreadID = "other"
+	if _, ok = s.Partial(other, "turn"); ok {
+		t.Fatal("foreign thread")
+	}
+	full := executor.Entry{ID: "a", Role: "assistant", Text: "full answer"}
+	if merged := mergePartial([]executor.Entry{full}, 0, part); len(merged) != 1 || merged[0].Text != full.Text {
+		t.Fatal("replaced native answer")
+	}
+}
+
+func TestHistoryDuringTurnPrefersReceivedTextOverStaleProviderRow(t *testing.T) {
+	f := newServiceFixture(t, nativeThread)
+	f.native.historyPage = func(_ int, _ string) map[string]any {
+		return map[string]any{"data": []any{map[string]any{"id": "t", "status": "inProgress", "items": []any{map[string]any{"id": "a", "type": "agentMessage", "text": "first"}}}}}
+	}
+	c := f.awaitLive(t, f.run(t))
+	for _, m := range []map[string]any{
+		{"method": "turn/started", "params": map[string]any{"threadId": nativeThread, "turn": map[string]any{"id": "t"}}},
+		{"method": "item/agentMessage/delta", "params": map[string]any{"threadId": nativeThread, "turnId": "t", "itemId": "a", "delta": "first second"}},
+	} {
+		f.native.push <- m
+	}
+	deadline := time.Now().Add(time.Second)
+	for {
+		var h History
+		if err := c.Call(t.Context(), "history", map[string]any{"limit": 1}, &h); err != nil {
+			t.Fatal(err)
+		}
+		if len(h.Entries) == 1 && h.Entries[0].Text == "first second" && h.Entries[0].Streaming && h.Controls.Started != 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("reopening chat returned a stale provider snapshot")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

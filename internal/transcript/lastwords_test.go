@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/kroticw/fleetdeck/internal/executor"
 )
 
 func TestLastWordsAreTheNewestThingTheSessionSaid(t *testing.T) {
@@ -153,5 +155,26 @@ func TestCodexPageKeepsSafeToolSummariesAndStableIDs(t *testing.T) {
 	newer, _, err := CodexPage(t.Context(), f, int64(len(data)+n))
 	if err != nil || len(newer) != 4 || newer[0].ID != rows[0].ID || newer[3].ID == rows[0].ID {
 		t.Fatal("unstable local IDs")
+	}
+}
+
+func TestOfflineInterruptedAnswer(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "journal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	data := `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"ask"}]}}
+{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t1"}}
+{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t2"}}
+`
+	if _, err = f.WriteString(data); err != nil {
+		t.Fatal(err)
+	}
+	rows, _, err := CodexPageWithPartials(t.Context(), f, int64(len(data)), func(id string) (executor.Entry, bool) {
+		return executor.Entry{ID: "a", Role: "assistant", Text: "partial", Delivery: "interrupted"}, id == "t1"
+	})
+	if err != nil || len(rows) != 2 || rows[0].Text != "ask" || rows[1].Delivery != "interrupted" {
+		t.Fatal("missing local answer", err)
 	}
 }

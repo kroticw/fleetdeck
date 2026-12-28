@@ -3,6 +3,7 @@ package codexruntime
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 // observer keeps the latest thread status Codex reported and when. Without a
 // live connection nothing is known: activity and NeedsHuman become unknown.
 type observer struct {
+	savePartial  func(string, string, executor.Entry) error
 	chatWatchers map[*chatWatch]struct{}
 	mu           sync.Mutex
 	cwd          string
@@ -187,7 +189,25 @@ func (o *observer) handle(m nativeMessage) {
 		}
 		return
 	case "turn/completed":
+		var p struct{ Turn struct{ ID, Status string } }
+		if json.Unmarshal(m.Params, &p) != nil {
+			return
+		}
 		o.mu.Lock()
+		if p.Turn.ID != "" && p.Turn.ID != o.activeTurn {
+			o.mu.Unlock()
+			return
+		}
+		if (p.Turn.Status == "interrupted" || p.Turn.Status == "failed") && o.savePartial != nil {
+			for _, e := range slices.Backward(o.liveItems) {
+				if e.Role == "assistant" && e.Streaming && e.Text != "" {
+					if err := o.savePartial(o.threadID, o.activeTurn, e); err != nil {
+						slog.Warn("cannot save interrupted assistant reply", "error", err)
+					}
+					break
+				}
+			}
+		}
 		o.activeTurn = ""
 		o.turnStarted = 0
 		o.liveItems = nil
@@ -269,6 +289,10 @@ func (o *observer) handle(m nativeMessage) {
 					return old.ID == e.ID && e.ID != ""
 				})
 				if idx >= 0 {
+					old := o.liveItems[idx]
+					if old.Role == "assistant" && old.Streaming && e.Text == "" {
+						e = old
+					}
 					o.liveItems[idx] = e
 				} else {
 					o.liveItems = append(o.liveItems, e)
@@ -298,8 +322,15 @@ func (o *observer) handle(m nativeMessage) {
 func (o *observer) set(s threadStatus) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	// A fresh read after a disconnect can be the only evidence that the
+	// old turn ended while notifications were unavailable.
+	if !o.connected && s.Type != "active" {
+		o.activeTurn = ""
+		o.turnStarted = 0
+	}
 	o.connected, o.status, o.flags, o.at = true, s.Type, s.ActiveFlags, time.Now().UTC()
-	if s.Type != "active" {
+	// Idle can arrive before turn/completed, which still needs the text.
+	if s.Type != "active" && o.activeTurn == "" {
 		o.liveItems = nil
 	}
 }
@@ -552,7 +583,7 @@ func (o *observer) setSessionConfig(threadID, sandbox, approvalPolicy string) {
 func (o *observer) chatState() (controls executor.ChatControls, live []executor.Entry, activeTurn string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	working := o.connected && o.status == "active"
+	working := o.connected && (o.status == "active" || o.activeTurn != "")
 	var efforts []string
 	for _, m := range o.models {
 		if m.ModelID == o.model && len(m.Efforts) > 0 {

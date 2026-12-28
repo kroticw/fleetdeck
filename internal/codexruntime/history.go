@@ -246,6 +246,10 @@ func readHistoryWithCWD(ctx context.Context, native *nativeControl, thread, cwd,
 // The runtime's delivery journal names the accepted turn even if Codex
 // returns a provider-generated ID for its initial user message.
 func readHistoryForRecord(ctx context.Context, native *nativeControl, r Record, cursor string, limit int, outputs map[string]string) (History, error) {
+	return readStoredHistory(ctx, native, nil, r, cursor, limit, outputs)
+}
+
+func readStoredHistory(ctx context.Context, native *nativeControl, store *Store, r Record, cursor string, limit int, outputs map[string]string) (History, error) {
 	turns, next, err := listTurns(ctx, native, r.ThreadID, cursor, limit)
 	if err != nil {
 		return History{}, err
@@ -258,6 +262,7 @@ func readHistoryForRecord(ctx context.Context, native *nativeControl, r Record, 
 		}
 	}
 	for _, turn := range slices.Backward(turns) {
+		from := len(h.Entries)
 		client := byTurn[turn.ID]
 		for _, raw := range turn.Items {
 			if e, out, ok := entry(r.CWD, raw); ok {
@@ -273,6 +278,11 @@ func readHistoryForRecord(ctx context.Context, native *nativeControl, r Record, 
 				}
 			}
 		}
+		if turn.Status == "interrupted" || turn.Status == "failed" {
+			if part, ok := store.Partial(r, turn.ID); ok {
+				h.Entries = mergePartial(h.Entries, from, part)
+			}
+		}
 	}
 	// Reserve room for controls and the IPC envelope. Re-query with
 	// the same cursor so Codex supplies a correct continuation.
@@ -285,7 +295,7 @@ func readHistoryForRecord(ctx context.Context, native *nativeControl, r Record, 
 			return History{}, ErrFrameTooLarge
 		}
 		clear(outputs)
-		return readHistoryForRecord(ctx, native, r, cursor, max(1, min(limit, len(turns))/2), outputs)
+		return readStoredHistory(ctx, native, store, r, cursor, max(1, min(limit, len(turns))/2), outputs)
 	}
 	return h, nil
 }

@@ -359,3 +359,13 @@ import Testing
     history.upsert(ChatEntry(id:"reply", role:"assistant", text:"привет 👋 весь ответ"))
     #expect(history.groups.last?.first.text == "привет 👋 весь ответ")
 }
+
+@Test func interruptedSnapshotSettlesTheLiveBubble() {
+    var history = ChatHistory()
+    history.applyDelta(itemID: "a", delta: "Незаконченный ответ")
+    history.refresh(ChatPage(entries: [ChatEntry(id: "a", role: "assistant", text: "Незаконченный", delivery: "interrupted")]))
+    #expect(history.entries.count == 1)
+    #expect(history.entries.first?.delivery == "interrupted")
+    #expect(history.entries.first?.streaming != true)
+    #expect(history.entries.first?.text == "Незаконченный ответ")
+}
