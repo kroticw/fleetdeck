@@ -695,7 +695,7 @@ func serve(parent context.Context, o runOpts) error {
 	collector.codexState = o.runtimeDir()
 	o.views = loadSessionViews(filepath.Dir(codexStateDir(o.configPath)))
 	collector.views = o.views
-	o.bridge = newChatBridge(ctx, o)
+	o.bridge = newChatBridge(ctx, o, collector.Config)
 	if o.bridge.clauderaw != nil {
 		o.bridge.clauderaw.OnChange = o.bridge.notifySessionChanged
 		collector.clauderaw = o.bridge.clauderaw

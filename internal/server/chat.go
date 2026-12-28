@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -73,7 +72,7 @@ func (d Deps) handleChatWS(w http.ResponseWriter, r *http.Request) {
 	if !d.requireOperatorWindow(w, r) {
 		return
 	}
-	provider, key, err := executor.ParseKey(r.PathValue("id"))
+	_, key, err := executor.ParseKey(r.PathValue("id"))
 	if err != nil {
 		fail(w, http.StatusBadRequest, "invalid session key")
 		return
@@ -89,10 +88,10 @@ func (d Deps) handleChatWS(w http.ResponseWriter, r *http.Request) {
 	replay, curSeq, needSnap, stream, cancelSub := d.ChatBroker.Subscribe(chathub.SessionTopic(id), afterSeq)
 	defer cancelSub()
 
-	buildSnap := func(seq uint64) (chathub.Event, string, error) {
+	buildSnap := func(seq uint64) (chathub.Event, error) {
 		page, hErr := d.Conversation(r.Context(), id, "")
 		if hErr != nil {
-			return chathub.Event{}, "", hErr
+			return chathub.Event{}, hErr
 		}
 		var reqs []executor.PendingRequest
 		if d.SessionRequests != nil {
@@ -117,35 +116,14 @@ func (d Deps) handleChatWS(w http.ResponseWriter, r *http.Request) {
 			Queue:    queueItems,
 			Paused:   queuePaused,
 		}
-		rawDigest, _ := json.Marshal(struct {
-			Next string
-			E    []executor.Entry          `json:"e"`
-			W    bool                      `json:"w"`
-			M    string                    `json:"m"`
-			R    []executor.PendingRequest `json:"r"`
-		}{Next: page.Next, E: page.Entries, W: ctrl != nil && ctrl.Working, M: func() string {
-			if ctrl != nil {
-				return ctrl.Model + ":" + ctrl.Effort
-			}
-			return ""
-		}(), R: reqs})
-		return ev, string(rawDigest), nil
+		return ev, nil
 	}
-
-	var initial chathub.Event
-	var lastDigest string
-	// Live deltas are connection-local and cannot be replayed.
-	incremental := provider == executor.Codex && d.CodexLive != nil
-	if incremental {
-		needSnap = true
-	}
-	if needSnap {
-		var hErr error
-		initial, lastDigest, hErr = buildSnap(curSeq)
-		if hErr != nil {
-			requestFailure(w, hErr)
-			return
-		}
+	// A reader may reconnect after the last watcher stopped. A fresh head
+	// covers that interval, even when the broker has no new events.
+	initial, err := buildSnap(curSeq)
+	if err != nil {
+		requestFailure(w, err)
+		return
 	}
 
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
@@ -166,91 +144,114 @@ func (d Deps) handleChatWS(w http.ResponseWriter, r *http.Request) {
 		return wsjson.Write(wCtx, conn, ev) == nil
 	}
 
-	if needSnap {
-		if !writeEvent(initial) {
-			return
-		}
-	} else {
+	if !needSnap {
 		for _, ev := range replay {
 			if !writeEvent(ev) {
 				return
 			}
 		}
 	}
+	if !writeEvent(initial) {
+		return
+	}
 
-	// Poll external runtimes (e.g. codexruntime / daemon PTY) smoothly while a
-	// client has this chat open, emitting a frame only when state or deltas change.
-	liveTick := time.NewTicker(280 * time.Millisecond)
-	defer liveTick.Stop()
-
+	topic := chathub.SessionTopic(id)
+	release := d.ChatBroker.Watch(topic, func(feedCtx context.Context, wake <-chan struct{}) {
+		d.streamSession(feedCtx, key, wake, initial)
+	})
+	defer release()
 	lastSeq := curSeq
-	var liveDigest string
-	wasWorking := initial.Controls != nil && initial.Controls.Working
-	offline := false
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-liveTick.C:
-			if incremental {
-				live, liveErr := d.CodexLive(ctx, key)
-				if liveErr != nil {
-					if !offline && !writeEvent(chathub.Event{Kind: "offline", Seq: lastSeq, Session: id}) {
-						return
-					}
-					if !offline {
-						liveTick.Reset(2 * time.Second)
-					}
-					offline = true
-					continue
-				}
-				working := live.Controls != nil && live.Controls.Working
-				reload := offline || wasWorking && !working
-				if offline {
-					liveTick.Reset(280 * time.Millisecond)
-				}
-				offline, wasWorking = false, working
-				if !reload {
-					raw, _ := json.Marshal(live)
-					if string(raw) != liveDigest {
-						liveDigest = string(raw)
-						if !writeEvent(chathub.Event{Kind: "live", Seq: lastSeq, Session: id, Controls: live.Controls, Entries: live.Entries}) {
-							return
-						}
-					}
-					continue
-				}
-				liveDigest, lastDigest = "", ""
-			}
-			snap, digest, sErr := buildSnap(lastSeq)
-			if sErr != nil || digest == lastDigest {
-				continue
-			}
-			lastDigest = digest
-			if !writeEvent(snap) {
-				return
-			}
 		case ev := <-stream:
 			if ev.Seq <= lastSeq {
 				continue
 			}
+			if ev.Seq != lastSeq+1 {
+				return
+			}
 			lastSeq = ev.Seq
 			if ev.Kind == "refresh" {
-				snap, digest, sErr := buildSnap(lastSeq)
+				snapshot, sErr := buildSnap(lastSeq)
 				if sErr == nil {
-					lastDigest = digest
-					wasWorking = snap.Controls != nil && snap.Controls.Working
-					liveDigest = ""
-					if !writeEvent(snap) {
-						return
-					}
-					continue
+					ev = snapshot
 				}
 			}
 			if !writeEvent(ev) {
 				return
 			}
 		}
+	}
+}
+
+// streamSession is shared by all open windows for the session. Read compact
+// live state, publishing a full-history refresh only on lifecycle boundaries.
+func (d Deps) streamSession(ctx context.Context, key executor.Key, wake <-chan struct{}, initial chathub.Event) {
+	id := string(key)
+	topic := chathub.SessionTopic(id)
+	var timeline chathub.Timeline
+	working, offline := initial.Controls != nil && initial.Controls.Working, false
+	if initial.Kind == "snapshot" {
+		timeline.Advance(id, executor.HistoryPage{Controls: initial.Controls, Entries: initial.Entries})
+	}
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		case <-wake:
+			// Collapse a burst of provider notifications into one read.
+			timer.Reset(45 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+			}
+			select {
+			case <-wake:
+			default:
+			}
+		}
+		var page executor.HistoryPage
+		var err error
+		if d.ChatLive != nil {
+			page, err = d.ChatLive(ctx, key)
+		} else {
+			page, err = d.Conversation(ctx, id, "")
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			if !offline {
+				d.ChatBroker.Publish(topic, chathub.Event{Kind: "offline", Session: id})
+			}
+			offline = true
+			timer.Reset(2 * time.Second)
+			continue
+		}
+		page.Controls = d.enrichControlsWithQueue(id, page.Controls)
+		busy := page.Controls != nil && page.Controls.Working
+		if offline || (working && !busy) {
+			d.ChatBroker.Publish(topic, chathub.Event{Kind: "refresh", Session: id})
+			timeline = chathub.Timeline{}
+		}
+		offline, working = false, busy
+		if ev, changed := timeline.Advance(id, page); changed {
+			d.ChatBroker.Publish(topic, ev)
+		}
+		interval := time.Second
+		if busy {
+			interval = 160 * time.Millisecond
+			if page.Controls.HistoryWarning == "legacy" {
+				interval = 850 * time.Millisecond
+			}
+		}
+		timer.Reset(interval)
 	}
 }
 

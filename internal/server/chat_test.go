@@ -155,7 +155,7 @@ func TestCodexStreamDoesNotPollHistory(t *testing.T) {
 		reads.Add(1)
 		return executor.HistoryPage{Next: "old", Controls: &executor.ChatControls{}}, nil
 	}
-	d.CodexLive = func(context.Context, executor.Key) (executor.HistoryPage, error) {
+	d.ChatLive = func(context.Context, executor.Key) (executor.HistoryPage, error) {
 		return executor.HistoryPage{Entries: []executor.Entry{{ID: "answer", Text: "hello"}}, Controls: &executor.ChatControls{Working: true}}, nil
 	}
 	srv := httptest.NewServer(New(d))
@@ -175,5 +175,64 @@ func TestCodexStreamDoesNotPollHistory(t *testing.T) {
 		if kind == "live" && (len(ev.Entries) != 1 || ev.Entries[0].Text != "hello" || reads.Load() != 1) {
 			t.Fatalf("history reads=%d live=%+v", reads.Load(), ev)
 		}
+	}
+}
+
+func TestChatSocketReplaysLastFragmentWithoutResending(t *testing.T) {
+	d, _ := testDeps()
+	d.OperatorPID = 77
+	d.TeamPID = func(context.Context, string, string) int { return 77 }
+	d.ChatBroker = chathub.NewBroker()
+	d.Conversation = func(context.Context, string, string) (executor.HistoryPage, error) {
+		return executor.HistoryPage{}, nil
+	}
+	var step atomic.Int32
+	d.ChatLive = func(context.Context, executor.Key) (executor.HistoryPage, error) {
+		text := "a"
+		if step.Load() > 0 {
+			text = "ab"
+		}
+		return executor.HistoryPage{Controls: &executor.ChatControls{Working: true}, Entries: []executor.Entry{{ID: "reply", Role: "assistant", Streaming: true, Text: text}}}, nil
+	}
+	srv := httptest.NewServer(New(d))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	topic := chathub.SessionTopic("abcdef12")
+	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws/sessions/abcdef12/chat"
+	open := func(suffix string) *websocket.Conn {
+		conn, _, err := websocket.Dial(ctx, url+suffix, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return conn
+	}
+	receive := func(c *websocket.Conn) chathub.Event {
+		var ev chathub.Event
+		if err := wsjson.Read(ctx, c, &ev); err != nil {
+			t.Fatal(err)
+		}
+		return ev
+	}
+	first := open("")
+	defer func() { _ = first.CloseNow() }()
+	if receive(first).Kind != "snapshot" {
+		t.Fatal("missing snapshot")
+	}
+	live := receive(first)
+	if live.Seq != 1 || len(live.Entries) != 1 {
+		t.Fatal("missing first entry")
+	}
+	step.Store(1)
+	d.ChatBroker.Signal(topic)
+	fragment := receive(first)
+	if fragment.Seq != 2 || len(fragment.Updates) != 1 {
+		t.Fatalf("missing live delta: %+v", fragment)
+	}
+	second := open("?after=1")
+	defer func() { _ = second.CloseNow() }()
+	replay := receive(second)
+	if replay.Seq != 2 || len(replay.Updates) != 1 || replay.Updates[0].Offset != 1 {
+		t.Fatalf("replay: %+v", replay)
 	}
 }

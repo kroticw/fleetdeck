@@ -52,7 +52,7 @@ type chatBridge struct {
 	localNotices  map[string][]executor.Entry
 }
 
-func newChatBridge(ctx context.Context, o runOpts) *chatBridge {
+func newChatBridge(ctx context.Context, o runOpts, current func() config.Config) *chatBridge {
 	b := &chatBridge{
 		shared:        o.shareSessions,
 		broker:        chathub.NewBroker(),
@@ -63,23 +63,25 @@ func newChatBridge(ctx context.Context, o runOpts) *chatBridge {
 		localNotices:  make(map[string][]executor.Entry),
 	}
 	if o.standSocket == "" && !o.shareSessions {
-		b.clauderaw = clauderaw.New(ctx, func() []string {
-			cfg := config.Default()
-			if o.live != nil {
-				cfg = o.live()
-			}
-			if len(cfg.Agent.Command) > 0 {
-				return cfg.Agent.Command
-			}
-			home, _ := os.UserHomeDir()
-			bin, err := orchestrator.FindClaude(home, exec.LookPath, claudePlaces)
-			if err != nil {
-				return nil
-			}
-			return []string{bin}
-		})
+		b.clauderaw = clauderaw.New(ctx, chatCommand(current))
 	}
 	return b
+}
+
+// Resolve from the collector on each launch. runOpts is passed by value
+// before other panel services populate its live configuration callback.
+func chatCommand(current func() config.Config) func() []string {
+	return func() []string {
+		if command := current().Agent.Command; len(command) > 0 {
+			return slices.Clone(command)
+		}
+		home, _ := os.UserHomeDir()
+		bin, err := orchestrator.FindClaude(home, exec.LookPath, claudePlaces)
+		if err != nil {
+			return nil
+		}
+		return []string{bin}
+	}
 }
 
 func (b *chatBridge) notifySessionChanged(key executor.Key) {
@@ -87,6 +89,9 @@ func (b *chatBridge) notifySessionChanged(key executor.Key) {
 		return
 	}
 	id := string(key)
+	if b.broker.Signal(chathub.SessionTopic(id)) {
+		return
+	}
 	b.broker.Publish(chathub.SessionTopic(id), chathub.Event{
 		Kind:    "refresh",
 		Session: id,
@@ -313,10 +318,21 @@ func wireChatDeps(ctx context.Context, o runOpts, dc *daemon.Client, collector *
 	d.ChatBroker = b.broker
 	d.SessionQueue = b.queues
 
-	d.CodexLive = func(ctx context.Context, key executor.Key) (executor.HistoryPage, error) {
+	d.ChatLive = func(ctx context.Context, key executor.Key) (executor.HistoryPage, error) {
 		var page executor.HistoryPage
-		if _, _, err := reg.ForKey(string(key)); err != nil {
+		a, _, err := reg.ForKey(string(key))
+		if err != nil {
 			return page, err
+		}
+		if a.ID != executor.Codex {
+			if a.ID == executor.Claude && b.clauderaw != nil {
+				if live, ok := b.clauderaw.Page(key, nil); ok {
+					prepareConversation(live.Entries)
+					b.enrichPage(string(key), o, collector, d.Snapshot(), &live)
+					return live, nil
+				}
+			}
+			return d.Conversation(ctx, string(key), "")
 		}
 		client, err := codexruntime.Connect(ctx, o.runtimeDir(), key)
 		if err != nil {
@@ -327,7 +343,15 @@ func wireChatDeps(ctx context.Context, o runOpts, dc *daemon.Client, collector *
 			if err = client.Call(ctx, "status", nil, &status); err != nil || !status.Native {
 				return page, executor.ErrUnavailable
 			}
-			page.Controls = &executor.ChatControls{HistoryWarning: "legacy", Working: status.Activity == "working", CanSwitchView: true}
+			if status.ThreadID != client.Record.ThreadID {
+				return page, codexruntime.ErrIdentity
+			}
+			if status.Activity == "working" {
+				if latest, readErr := legacyThread(ctx, collector.Config(), client.Record, "", 1); readErr == nil {
+					page.Entries = latest.Entries
+				}
+			}
+			page.Controls = &executor.ChatControls{HistoryWarning: "legacy", Working: status.Activity == "working", CanSwitchView: true, CanInterrupt: true}
 		} else if err = client.Call(ctx, "chat.live", nil, &page); err != nil {
 			return page, err
 		}
@@ -367,6 +391,14 @@ func wireChatDeps(ctx context.Context, o runOpts, dc *daemon.Client, collector *
 			page, err = localCodexPage(cCtx, o, collector.Config(), reg, session, offset)
 		} else {
 			page, err = prevConv(cCtx, session, cursor)
+			if provider == executor.Codex && errors.Is(err, codexruntime.ErrLegacyChat) {
+				if client, cErr := codexruntime.Connect(cCtx, o.runtimeDir(), key); cErr == nil && client.ChatVersion == 0 {
+					if history, hErr := legacyThread(cCtx, collector.Config(), client.Record, cursor, 10); hErr == nil {
+						page, err = history, nil
+						page.Controls = &executor.ChatControls{HistoryWarning: "legacy", CanSwitchView: true, CanInterrupt: true}
+					}
+				}
+			}
 		}
 		if err != nil && provider == executor.Codex && cursor == "" {
 			cause := err
@@ -375,7 +407,7 @@ func wireChatDeps(ctx context.Context, o runOpts, dc *daemon.Client, collector *
 				page.Controls = &executor.ChatControls{HistoryWarning: "legacy"}
 				err = nil
 			} else if errors.Is(cause, codexruntime.ErrFrameTooLarge) {
-				live, liveErr := d.CodexLive(cCtx, key)
+				live, liveErr := d.ChatLive(cCtx, key)
 				if liveErr == nil && live.Controls != nil {
 					page.Controls = live.Controls
 					page.Controls.HistoryWarning = "local"
@@ -1789,4 +1821,14 @@ func localCodexPage(ctx context.Context, o runOpts, cfg config.Config, reg *exec
 		page.Controls.HistoryWarning = "offline"
 	}
 	return page, nil
+}
+
+// The old runtime cannot safely page history on its control socket. Use
+// the saved thread on an independent, read-only connection instead.
+func legacyThread(ctx context.Context, cfg config.Config, record codexruntime.Record, cursor string, limit int) (executor.HistoryPage, error) {
+	home, err := codexHome(resumeLaunch(record, cfg.Codex), userenv.Environ())
+	if err != nil {
+		return executor.HistoryPage{}, err
+	}
+	return codexruntime.ReadThreadPage(ctx, filepath.Join(home, "app-server-control", "app-server-control.sock"), record, cursor, limit)
 }

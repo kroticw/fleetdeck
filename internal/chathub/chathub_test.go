@@ -1,10 +1,12 @@
 package chathub
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/kroticw/fleetdeck/internal/executor"
 )
@@ -160,5 +162,94 @@ func TestFileIndexSkipsMacOSProtectedFoldersInHomeDir(t *testing.T) {
 		if slices.Contains(hits, forbidden) {
 			t.Fatalf("indexed TCC-protected home path %s: %v", forbidden, hits)
 		}
+	}
+}
+
+func TestTimelineFramesAreReplayableAcrossProviders(t *testing.T) {
+	for _, id := range []string{"ab12cd34", "codex:one", "junie:two", "antigravity:three"} {
+		t.Run(id, func(t *testing.T) {
+			b := NewBroker()
+			var feed Timeline
+			page := executor.HistoryPage{Controls: &executor.ChatControls{Working: true}, Entries: []executor.Entry{{ID: "a", Role: "assistant", Text: "Пр", Streaming: true}}}
+			topic := SessionTopic(id)
+			first, changed := feed.Advance(id, page)
+			if !changed || len(first.Entries) != 1 {
+				t.Fatal("first row missing")
+			}
+			seq := b.Publish(topic, first)
+			page.Entries[0].Text += "ивет"
+			page.Entries = append(page.Entries, executor.Entry{ID: "op", Role: "tool", Text: "execute in_progress", Tool: &executor.ToolDetail{Category: "execute", Status: "in_progress"}})
+			next, changed := feed.Advance(id, page)
+			if !changed || len(next.Entries) != 1 || len(next.Updates) != 2 || next.Updates[0].Offset != len("Пр") {
+				t.Fatalf("invalid delta %+v", next)
+			}
+			b.Publish(topic, next)
+			page.Entries[1].Tool.Status = "completed"
+			if _, changed := feed.Advance(id, page); !changed {
+				t.Fatal("in-place tool change lost")
+			}
+			if _, changed := feed.Advance(id, page); changed {
+				t.Fatal("identical frame repeated")
+			}
+			events, _, reset, _, cancel := b.Subscribe(topic, seq)
+			defer cancel()
+			if reset || len(events) != 1 || events[0].Entries[0].Tool.Status != "in_progress" {
+				t.Fatal("mutated replay")
+			}
+		})
+	}
+}
+
+func TestWatchSharesOneProducerAndCancelsTheLastReader(t *testing.T) {
+	b := NewBroker()
+	topic := SessionTopic("abc123")
+	ready := make(chan struct{})
+	stopped := make(chan struct{})
+	seen := make(chan struct{})
+	first := b.Watch(topic, func(ctx context.Context, wake <-chan struct{}) {
+		defer close(stopped)
+		close(ready)
+		select {
+		case <-ctx.Done():
+			return
+		case <-wake:
+			close(seen)
+		}
+		<-ctx.Done()
+	})
+	defer first()
+	<-ready
+	second := b.Watch(topic, func(context.Context, <-chan struct{}) { t.Error("two producers") })
+	defer second()
+	first()
+	first()
+	if !b.Signal(topic) {
+		t.Fatal("lost second reader")
+	}
+	select {
+	case <-seen:
+	case <-time.After(time.Second):
+		t.Fatal("observer did not wake")
+	}
+	second()
+	if b.Signal(topic) {
+		t.Fatal("orphan producer")
+	}
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("producer survived last reader")
+	}
+}
+
+func TestReplayFallsBackToSnapshotAfterEviction(t *testing.T) {
+	b := NewBroker()
+	for range ringCapacity + 2 {
+		b.Publish("one", Event{Kind: "live"})
+	}
+	replay, _, snapshot, _, cancel := b.Subscribe("one", 1)
+	defer cancel()
+	if !snapshot || len(replay) != 0 {
+		t.Fatal("partial replay after eviction")
 	}
 }

@@ -46,6 +46,14 @@ No cgo, so it is tested on every CI leg. See [window-and-panel.md](window-and-pa
 - **`cmd/fleetdeck-window`** — the native window around the panel, and the app bundle's executable: its logic is Go, its AppKit layer Swift (`macos/Sources/FleetdeckWindowKit`, linked through cgo behind the `*_darwin.h` headers). See [window-and-panel.md](window-and-panel.md).
 - **`cmd/fleetdeck-status`** — the statusline reporter. Claude Code runs it for every session: it prints the status line and, best effort, forwards the same data to the local panel over HTTP, which has no other way to get it.
 
+## Chat delivery
+
+The session WebSocket uses one shared producer per open session. Provider notifications wake the producer. Periodic reads cover changes made in external terminals. The broker assigns sequence numbers before fan-out and replays recent frames. On reconnect the client receives a fresh page to cover time without a subscriber. Missing sequence numbers or incompatible UTF-8 byte offsets invalidate the cursor. The client never retries a submission to repair a stream.
+
+Each live frame can carry structured Fleetdeck entries and a subset of AG-UI events. Appended text uses a message ID and UTF-8 offset. Tool lifecycle events accompany the structured rows with their redacted details. The native client uses Swift AI SDK's message reducer for growing text. It keeps accepted input until an echo is visible, matching operation IDs first. Positional journal fallback consumes newly observed user rows once per accepted submission. Local journal rows alone cannot prove delivery.
+
 ## Dependencies
 
 `internal/daemon` and `internal/transcript` are standard-library-only. `internal/config` and `internal/board` also depend on `gopkg.in/yaml.v3`, and `internal/board` additionally on `fsnotify`. `internal/server` is the one package that knows about a web server: it depends on `github.com/coder/websocket` on top of the standard library and `internal/board`, `internal/daemon` and `internal/state`.
+
+The panel uses the AG-UI Go event types from `github.com/ag-ui-protocol/ag-ui/sdks/community/go`. The native client links the `AI` product of `zaidmukaddam/swift-ai-sdk` for local stream assembly. The provider adapters retain responsibility for model access and permissions.

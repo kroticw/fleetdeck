@@ -13,6 +13,7 @@ const ringCapacity = 256
 
 // Event is one sequenced frame streamed over /ws/sessions/{id}/chat or /ws/cards/{cardId}/team.
 type Event struct {
+	Updates  []Update                  `json:"updates,omitempty"`
 	Next     string                    `json:"next,omitempty"`
 	Seq      uint64                    `json:"seq"`
 	Kind     string                    `json:"kind"`
@@ -35,6 +36,7 @@ type subscriber struct {
 }
 
 type topicState struct {
+	feed *sharedFeed
 	seq  uint64
 	ring []Event
 	subs map[*subscriber]struct{}
@@ -101,13 +103,10 @@ func (b *Broker) Publish(topic string, ev Event) uint64 {
 	} else {
 		ts.ring = append(ts.ring, ev)
 	}
-	subs := make([]*subscriber, 0, len(ts.subs))
+	// Sequence assignment and non-blocking delivery must remain ordered
+	// across concurrent producers.
+	defer b.mu.Unlock()
 	for sub := range ts.subs {
-		subs = append(subs, sub)
-	}
-	b.mu.Unlock()
-
-	for _, sub := range subs {
 		select {
 		case sub.ch <- ev:
 		default:

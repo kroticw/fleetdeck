@@ -12,6 +12,7 @@ import (
 
 	"github.com/kroticw/fleetdeck/internal/board"
 	"github.com/kroticw/fleetdeck/internal/codexruntime"
+	"github.com/kroticw/fleetdeck/internal/config"
 	"github.com/kroticw/fleetdeck/internal/daemon"
 	"github.com/kroticw/fleetdeck/internal/executor"
 	"github.com/kroticw/fleetdeck/internal/mcpbridge"
@@ -81,7 +82,7 @@ func TestChatBridgeMCPToolsForOrchestratorAndCrossReviewer(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := runOpts{teams: teams}
-	b := newChatBridge(t.Context(), o)
+	b := newChatBridge(t.Context(), o, config.Default)
 
 	d := server.Deps{
 		Fleet: func(_ string) (server.FleetDeps, error) {
@@ -164,7 +165,7 @@ func TestChatBridgeSlashCommandsAndSessionMeta(t *testing.T) {
 	cfg, _ := settingsFixture(t)
 	collector := cfg.collector
 	o := runOpts{standSocket: "stand"}
-	b := newChatBridge(t.Context(), o)
+	b := newChatBridge(t.Context(), o, config.Default)
 	o.bridge = b
 
 	sessKey := "codex:01a1a6d4-90a4-70f3-9130-a59ec873d0ba"
@@ -269,7 +270,7 @@ func TestCodexJournalContinuationKeepsItsOwnCursor(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := runOpts{configPath: filepath.Join(home, "config.yaml"), standSocket: "stand"}
-	o.bridge = newChatBridge(t.Context(), o)
+	o.bridge = newChatBridge(t.Context(), o, config.Default)
 	store, err := codexruntime.OpenStore(o.runtimeDir())
 	if err != nil {
 		t.Fatal(err)
@@ -354,7 +355,7 @@ func TestStoppedChatResumesBeforeDelivery(t *testing.T) {
 					t.Fatal(err)
 				}
 				o := runOpts{standSocket: "stand"}
-				o.bridge = newChatBridge(t.Context(), o)
+				o.bridge = newChatBridge(t.Context(), o, config.Default)
 				d := server.Deps{}
 				if state != "missing" {
 					d.ResumeSession = func(id string) error {
@@ -379,5 +380,19 @@ func TestStoppedChatResumesBeforeDelivery(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestChatCommandUsesLiveConfigBeforeFirstSession(t *testing.T) {
+	cfg := config.Default()
+	cfg.Agent.Command = []string{"/fixture/first", "--local"}
+	current := func() config.Config { return cfg }
+	resolve := chatCommand(current)
+	if got := resolve(); !slices.Equal(got, cfg.Agent.Command) {
+		t.Fatal("first command ignored")
+	}
+	cfg.Agent.Command = []string{"/fixture/second"}
+	if got := resolve(); !slices.Equal(got, cfg.Agent.Command) {
+		t.Fatal("changed command ignored")
 	}
 }
