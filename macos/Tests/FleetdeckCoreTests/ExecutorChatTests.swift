@@ -241,3 +241,83 @@ import Testing
     history.refresh(page, acknowledging: "chat:one")
     #expect(history.entries.map(\.id) == ["row-0", "row-1", "chat:two"])
 }
+
+@Test func acceptedChatSurvivesLagAndRepeatedText() {
+    var h = ChatHistory()
+    let old = ChatEntry(id: "old", role: "user", text: "hello")
+    h.refresh(ChatPage(entries: [old]))
+    h.insertOptimistic(ChatEntry(id: "chat:fresh", role: "user", text: "hello", delivery: "sending"))
+    h.refresh(ChatPage(entries: [old]), acknowledging: "chat:fresh")
+    #expect(h.entries.map(\.id) == ["old", "chat:fresh"])
+    #expect(h.entries.last?.delivery == "accepted")
+    h.refresh(ChatPage(entries: []))
+    #expect(h.entries.last?.id == "chat:fresh")
+    let echo = ChatEntry(id: "chat:fresh", role: "user", text: "hello")
+    h.refresh(ChatPage(entries: [old, echo]))
+    #expect(h.entries == [old, echo])
+}
+
+@Test func liveRowsOutlastLaggingPageUntilFinalEcho() {
+    var h = ChatHistory()
+    let user = ChatEntry(id: "u", role: "user", text: "run")
+    h.refresh(ChatPage(entries: [user]))
+    h.upsert(ChatEntry(id: "tool", role: "tool", text: "execute completed"))
+    h.applyDelta(itemID: "a", delta: "Привет")
+    h.refresh(ChatPage(entries: [user, ChatEntry(id: "a", role: "assistant", text: "При")]))
+    #expect(h.entries.map(\.id) == ["u", "tool", "a"])
+    #expect(h.entries.last?.text == "Привет")
+    h.refresh(ChatPage(entries: [user, ChatEntry(id: "a", role: "assistant", text: "Привет!")]))
+    #expect(h.entries.last?.text == "Привет!")
+    #expect(h.groups.last?.first.text == "Привет!")
+}
+
+@Test func replayDoesNotAppendTextTwiceOrSkipGaps() throws {
+    var cursor = ChatCursor()
+    func frame(_ seq: Int, _ kind: String) throws -> ChatStreamEvent {
+        try JSONDecoder().decode(ChatStreamEvent.self, from: Data(#"{"kind":"\#(kind)","seq":\#(seq)}"#.utf8))
+    }
+    #expect(try cursor.receive(frame(4, "snapshot")) == .apply)
+    #expect(try cursor.receive(frame(5, "live")) == .apply)
+    #expect(try cursor.receive(frame(5, "live")) == .ignore)
+    #expect(try cursor.receive(frame(7, "live")) == .reload)
+    #expect(cursor.last == 0)
+    var history = ChatHistory()
+    history.applyDelta(itemID: "a", delta: "Привет")
+    let overlap = history.applyDelta(itemID: "a", delta: "Привет!", offset: 0)
+    let duplicate = history.applyDelta(itemID: "a", delta: "Привет", offset: 0)
+    let gap = history.applyDelta(itemID: "a", delta: "gap", offset: 100)
+    #expect(overlap && duplicate && !gap)
+    #expect(history.entries.first?.text == "Привет!")
+}
+
+@Test func failedExecutorTurnDoesNotDisplayWaitingForAnAnswer() throws {
+    let snapshot = try Snapshot.decode(Data(#"{"sessions":[{"short":"cc11ee22","state":"error","lifecycle":"live"}]}"#.utf8))
+    let state = SessionHead.of(snapshot, short: "cc11ee22").state
+    #expect(state.wordKey == "chat_failed")
+    let blocked = try Snapshot.decode(Data(#"{"sessions":[{"short":"cc11ee22","state":"blocked","waiting":"no","lifecycle":"live"}]}"#.utf8))
+    #expect(SessionHead.of(blocked, short: "cc11ee22").state.wordKey == "chat_failed")
+}
+
+@Test func lateLocalEchoKeepsTwoDistinctSubmissionsAndTheirOrder() {
+    var history = ChatHistory()
+    let earlier = ChatEntry(id: "row-codex-1", role: "user", text: "hi")
+    history.refresh(ChatPage(entries: [earlier]))
+    for id in ["chat:a", "chat:b"] {
+        history.insertOptimistic(ChatEntry(id: id, role: "user", text: "hi", delivery: "sending"))
+        history.refresh(ChatPage(entries: [earlier]), acknowledging: id)
+    }
+    #expect(history.entries.map(\.id) == ["row-codex-1", "chat:a", "chat:b"])
+    let echo = ChatEntry(id: "row-codex-100", role: "user", text: "hi")
+    history.refresh(ChatPage(entries: [earlier, echo]))
+    history.refresh(ChatPage(entries: [earlier, echo]))
+    #expect(history.entries.map(\.id) == ["row-codex-1", "row-codex-100", "chat:b"])
+}
+
+@Test func staleSnapshotKeepsAlreadyEchoedUserAndFinalReply() {
+    var h = ChatHistory()
+    h.insertOptimistic(ChatEntry(id: "chat:1", role: "user", text: "hi", delivery: "sending"))
+    h.upsert(ChatEntry(id: "chat:1", role: "user", text: "hi"))
+    h.upsert(ChatEntry(id: "a", role: "assistant", text: "answer"))
+    h.refresh(ChatPage(entries: []), acknowledging: "chat:1")
+    #expect(h.entries.map(\.id) == ["chat:1", "a"])
+}

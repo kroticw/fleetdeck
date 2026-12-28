@@ -29,7 +29,7 @@ struct ExecutorChat: View {
     @State private var changing = false
     @State private var stopping = false
     @State private var revision = 0
-    @State private var lastSeq: UInt64 = 0
+    @State private var cursor = ChatCursor()
     @State private var posting = false
     @State private var error = ""
     @State private var readError = ""
@@ -391,7 +391,7 @@ struct ExecutorChat: View {
     private func applyPage(_ rows: ChatPage, acknowledging id: String? = nil) {
         let warning = rows.controls?.historyWarning
         disconnected = warning == "offline"
-        readError = warning.map { strings["chat_" + $0] } ?? ""
+        readError = warning == "legacy" ? "" : (warning.map { strings["chat_" + $0] } ?? "")
         history.refresh(rows, acknowledging: id)
         if let ctrl = rows.controls {
             if controls != ctrl {
@@ -416,17 +416,17 @@ struct ExecutorChat: View {
         switch result {
         case .success(let rows): applyPage(rows, acknowledging: id)
         case .failure(let failure):
-            if let id { history.settleOptimistic(id: id) }
+            if let id { history.acknowledge(id) }
             lostConnection()
             readError = chatFailure(failure)
         }
     }
 
     private func streamChatEvents() async {
-        if !short.hasPrefix("codex:") { await fetchSnapshotPage() }
         while !Task.isCancelled {
-            let wsURL = endpoints.chatWS(id: short, after: lastSeq)
+            let wsURL = endpoints.chatWS(id: short, after: cursor.last)
             let task = URLSession.shared.webSocketTask(with: wsURL)
+            task.maximumMessageSize = 16 << 20
             task.resume()
             var connectedOnce = false
             while !Task.isCancelled {
@@ -439,8 +439,22 @@ struct ExecutorChat: View {
                     case .string(let s): data = Data(s.utf8)
                     @unknown default: continue
                     }
-                    guard let ev = try? JSONDecoder().decode(ChatStreamEvent.self, from: data) else { continue }
-                    if let seq = ev.seq, seq > lastSeq { lastSeq = seq }
+                    guard let ev = try? JSONDecoder().decode(ChatStreamEvent.self, from: data) else {
+                        cursor.reset()
+                        break
+                    }
+                    switch cursor.receive(ev) {
+                    case .ignore: continue
+                    case .reload: throw URLError(.cannotDecodeContentData)
+                    case .apply: break
+                    }
+                    for update in ev.updates ?? [] where update.event.type == "TEXT_MESSAGE_CONTENT" {
+                        guard let id = update.event.messageId, let delta = update.event.delta,
+                              history.applyDelta(itemID: id, delta: delta, offset: update.offset) else {
+                            cursor.reset()
+                            throw URLError(.cannotDecodeContentData)
+                        }
+                    }
                     handleStreamEvent(ev)
                 } catch {
                     break
@@ -478,7 +492,7 @@ struct ExecutorChat: View {
             lostConnection()
         case "live", "controls_updated":
             if ev.kind == "live" {
-                if let warning = ev.controls?.historyWarning {
+                if let warning = ev.controls?.historyWarning, warning != "legacy" {
                     readError = strings["chat_" + warning]
                 } else if disconnected {
                     readError = ""
@@ -618,6 +632,7 @@ struct ExecutorChat: View {
             if let tool = last.current { return tool.label(strings) }
             return strings["chat_wait"]
         }
+        if state == .failed || history.entries.last?.role == "error" { return strings["chat_failed"] }
         if controls != nil || state == .idle { return strings["chat_ready"] }
         return strings[state.wordKey]
     }
@@ -627,7 +642,7 @@ struct ExecutorChat: View {
             if busy && !waiting || changing {
                 ProgressView().controlSize(.small)
             } else {
-                Circle().fill(waiting || disconnected ? Design.attn : (session?.isResumable == true ? Design.textMuted : Design.ok))
+                Circle().fill(waiting || disconnected || state == .failed ? Design.attn : (session?.isResumable == true ? Design.textMuted : Design.ok))
                     .frame(width: 7, height: 7)
             }
             Text(status).lineLimit(2)
