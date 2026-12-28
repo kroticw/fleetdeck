@@ -1,0 +1,142 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+
+	"github.com/kroticw/fleetdeck/internal/chathub"
+	"github.com/kroticw/fleetdeck/internal/executor"
+)
+
+func TestChatWebSocketStreamsSnapshotAndDeltasForOperatorOnly(t *testing.T) {
+	d, _ := testDeps()
+	d.OperatorPID = 77
+	caller := 77
+	d.TeamPID = func(context.Context, string, string) int { return caller }
+	d.ChatBroker = chathub.NewBroker()
+	d.SessionQueue = chathub.NewQueueManager()
+	d.Conversation = func(_ context.Context, _, _ string) (executor.HistoryPage, error) {
+		return executor.HistoryPage{
+			Next: "older", Controls: &executor.ChatControls{Model: "sonnet", ViewMode: "chat", CanSwitchView: true},
+			Entries: []executor.Entry{{ID: "e1", Role: "assistant", Text: "initial"}},
+		}, nil
+	}
+
+	srv := httptest.NewServer(New(d))
+	defer srv.Close()
+
+	// Non-operator PID is rejected with 403 before upgrade.
+	caller = 99
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws/sessions/abcdef12/chat"
+	if _, resp, err := websocket.Dial(t.Context(), wsURL, nil); err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for foreign process, got err=%v resp=%v", err, resp)
+	}
+
+	// Operator PID upgrades and receives initial snapshot followed by live delta.
+	caller = 77
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+
+	var snap chathub.Event
+	if err := wsjson.Read(ctx, conn, &snap); err != nil {
+		t.Fatal(err)
+	}
+	if snap.Next != "older" || snap.Kind != "snapshot" || len(snap.Entries) != 1 || snap.Controls == nil || snap.Controls.Model != "sonnet" {
+		t.Fatalf("unexpected initial snapshot: %+v", snap)
+	}
+
+	d.ChatBroker.Publish(chathub.SessionTopic("abcdef12"), chathub.Event{
+		Kind:   "text_delta",
+		ItemID: "e2",
+		Delta:  "streaming chunk",
+	})
+	var live chathub.Event
+	if err := wsjson.Read(ctx, conn, &live); err != nil {
+		t.Fatal(err)
+	}
+	if live.Kind != "text_delta" || live.Delta != "streaming chunk" || live.Seq != 1 {
+		t.Fatalf("unexpected live ws event: %+v", live)
+	}
+}
+
+func TestViewSwitchQueueToolOutputAndFileAutocompleteRoutes(t *testing.T) {
+	d, _ := testDeps()
+	d.OperatorPID = 55
+	d.TeamPID = func(context.Context, string, string) int { return 55 }
+	d.ChatBroker = chathub.NewBroker()
+	d.SessionQueue = chathub.NewQueueManager()
+
+	var switchedMode string
+	d.SwitchSessionView = func(_ context.Context, id, mode string, interrupt bool) error {
+		if id == "abcdef12" && !interrupt {
+			return executor.ErrConflict
+		}
+		switchedMode = mode
+		return nil
+	}
+	d.ToolOutput = func(_ context.Context, id, itemID string) (string, error) {
+		return "full output for " + id + "/" + itemID, nil
+	}
+	d.SessionFiles = func(_ context.Context, _, q string) ([]string, error) {
+		return []string{"internal/" + q + ".go"}, nil
+	}
+
+	call := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, &net.TCPAddr{Port: 1234}))
+		rec := httptest.NewRecorder()
+		New(d).ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. View switch conflict when busy without interrupt=true, then 204 with interrupt=true.
+	if rec := call(http.MethodPost, "/api/sessions/abcdef12/view", `{"mode":"terminal"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 on busy view switch, got %d", rec.Code)
+	}
+	if rec := call(http.MethodPost, "/api/sessions/abcdef12/view", `{"mode":"terminal","interrupt":true}`); rec.Code != http.StatusNoContent || switchedMode != "terminal" {
+		t.Fatalf("expected 204 view switch, got %d mode=%q", rec.Code, switchedMode)
+	}
+
+	// 2. Queue enqueue, edit, pause, and remove.
+	rec := call(http.MethodPost, "/api/sessions/abcdef12/queue", `{"action":"enqueue","clientId":"q1","text":"follow up"}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "follow up") {
+		t.Fatalf("enqueue failed: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = call(http.MethodPost, "/api/sessions/abcdef12/queue", `{"action":"edit","id":"q1","text":"updated follow up"}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "updated follow up") {
+		t.Fatalf("edit failed: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = call(http.MethodPost, "/api/sessions/abcdef12/queue", `{"action":"remove","id":"q1"}`)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "updated follow up") {
+		t.Fatalf("remove failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 3. Tool output & file autocomplete.
+	rec = call(http.MethodGet, "/api/sessions/abcdef12/conversation/items/tool-9/output", "")
+	var outResp map[string]string
+	_ = json.Unmarshal(rec.Body.Bytes(), &outResp)
+	if rec.Code != http.StatusOK || outResp["output"] != "full output for abcdef12/tool-9" {
+		t.Fatalf("tool output failed: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = call(http.MethodGet, "/api/sessions/abcdef12/files?q=server", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "internal/server.go") {
+		t.Fatalf("files autocomplete failed: %d %s", rec.Code, rec.Body.String())
+	}
+}

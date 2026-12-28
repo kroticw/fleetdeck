@@ -47,11 +47,32 @@ func appointer(o runOpts, cfg config.Config, dc *daemon.Client, collector *Colle
 			}
 			return current.Workers.Model, current.Codex.Model
 		},
+		ExtraModels: func() (string, string) {
+			current := cfg
+			if o.live != nil {
+				current = o.live()
+			}
+			return current.Junie.Model, current.Antigravity.Model
+		},
 		CodexEnabled: func() bool {
 			if o.live != nil {
 				return codexAllowed(o, o.live())
 			}
 			return codexAllowed(o, cfg)
+		},
+		JunieEnabled: func() bool {
+			current := cfg
+			if o.live != nil {
+				current = o.live()
+			}
+			return o.junie != nil && current.Junie.Active()
+		},
+		AntigravityEnabled: func() bool {
+			current := cfg
+			if o.live != nil {
+				current = o.live()
+			}
+			return o.antigravity != nil && o.antigravity.Installed() && current.Antigravity.Enabled
 		},
 		Executors: executors(o, cfg, orchestrator.Claude{Start: start, List: dc.ListSessions, Send: dc.SendText, SendFirst: dc.SendFirst}),
 		Paths:     orchestrator.Paths{Board: cfg.BoardPath, Docs: cfg.DocsPaths, Config: o.configPath},

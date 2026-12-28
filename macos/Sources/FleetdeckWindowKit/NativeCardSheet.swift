@@ -68,6 +68,9 @@ final class CardSheetModel {
     private(set) var attached = false
     private(set) var resuming = false
     private(set) var resumeError = ""
+    var selectedDockSession = ""
+    private(set) var teamDiffPreview: TeamDiffSummary?
+    var showingTeamDiff = false
 
     @ObservationIgnored private(set) var endpoints: PanelEndpoints?
     @ObservationIgnored private var client: PanelClient?
@@ -344,15 +347,41 @@ final class CardSheetModel {
         }
     }
 
-    func changeTeam(_ action: String, provider: String = "", job: String = "") {
+    func changeTeam(_ action: String, provider: String = "", job: String = "", role: String = "", text: String = "", to: String = "") {
         guard let client, let card, let id = card.id, !updatingTeam else { return }
-        let request = ["action": action, "provider": provider, "id": job, "card": id, "owner": card.session ?? ""]
+        var request = ["action": action, "provider": provider, "id": job, "card": id, "owner": card.session ?? ""]
+        if !role.isEmpty { request["role"] = role }
+        if !text.isEmpty { request["text"] = text }
+        if !to.isEmpty { request["to"] = to }
         updatingTeam = true
         teamError = ""
         tasks.run { [weak self] in
             defer { self?.updatingTeam = false }
             do throws(Refusal) {
-                try await client.updateTeam(request)
+                if action == "diff" {
+                    let reply = try await client.queryTeam(request)
+                    if let diff = reply.diff {
+                        self?.teamDiffPreview = diff
+                        self?.showingTeamDiff = true
+                    }
+                } else {
+                    try await client.updateTeam(request)
+                }
+            } catch {
+                if self?.card?.id == id { self?.teamError = error.text }
+            }
+        }
+    }
+
+    func requestCrossReview(_ provider: String) {
+        guard let client, let card, let id = card.id, !updatingTeam else { return }
+        let snap = snapshot
+        updatingTeam = true
+        teamError = ""
+        tasks.run { [weak self] in
+            defer { self?.updatingTeam = false }
+            do throws(Refusal) {
+                try await CrossReview.run(client: client, card: card, snapshot: snap, provider: provider)
             } catch {
                 if self?.card?.id == id { self?.teamError = error.text }
             }
@@ -1123,7 +1152,7 @@ struct HelperChoices: View {
                             .foregroundStyle(on ? accent.strong : Design.textMuted)
                     }
                     .fixedSize()
-                    .padding(.horizontal, 11).frame(height: 28)
+                    .padding(.horizontal, 13).frame(height: 32)
                     .background(Capsule().fill(on ? accent.soft : Design.neutralSoft))
                     .overlay(Capsule().strokeBorder(on ? accent.color.opacity(0.32) : Design.border, lineWidth: 1))
                     .contentShape(Capsule())
@@ -1146,6 +1175,10 @@ private struct TeamSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if card.stage != "done", let snap = model.snapshot {
+                CrossReviewCard(card: card, snapshot: snap, strings: t, busy: model.updatingTeam,
+                                start: { model.requestCrossReview($0) },
+                                openReview: { model.openReview() },
+                                openSession: { model.openParticipant($0) })
                 Text(t["team_title"].uppercased())
                     .font(Design.ui(Design.fs2xs, .semibold)).tracking(0.8).foregroundStyle(Design.textFaint)
                 HelperChoices(selected: allowed, codex: snap.codexEnabled, junie: snap.junieEnabled, antigravity: snap.antigravityEnabled,
@@ -1153,6 +1186,18 @@ private struct TeamSection: View {
                     model.changeTeam(allowed.contains(id) ? "deny" : "allow", provider: id)
                 }
                 .disabled(model.updatingTeam)
+            }
+            if team?.paused == true {
+                HStack(spacing: 8) {
+                    Image(systemName: "pause.circle.fill").foregroundStyle(Design.attn)
+                    Text(t["team_paused_hops"]).font(Design.ui(Design.fsXs)).foregroundStyle(Design.attn)
+                    Spacer()
+                    Button(t["team_resume_hops"]) { model.changeTeam("resumeTeam") }
+                        .buttonStyle(ChipButtonStyle())
+                        .disabled(model.updatingTeam)
+                }
+                .padding(8)
+                .background(Design.attnSoft, in: RoundedRectangle(cornerRadius: 8))
             }
             if !model.teamError.isEmpty {
                 Text(model.teamError).font(Design.ui(Design.fsSm)).foregroundStyle(Design.danger).textSelection(.enabled)
@@ -1169,6 +1214,41 @@ private struct TeamSection: View {
                                    else { model.openParticipant(job.session) }
                                }, reveal: { model.reveal(job.worktree) },
                                action: { model.changeTeam($0, job: job.id) })
+            }
+            if let messages = team?.messages, !messages.isEmpty {
+                DisclosureGroup("\(t["team_tab_all"]) (\(messages.count))") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(messages.suffix(12)) { msg in
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text("\(msg.from) → \(msg.to)").font(Design.mono(Design.fs2xs, .semibold))
+                                Text(verbatim: msg.text).font(Design.ui(Design.fsXs)).textSelection(.enabled)
+                            }
+                        }
+                    }
+                    .padding(.top, 4)
+                }
+                .font(Design.ui(Design.fsXs))
+                .foregroundStyle(Design.textMuted)
+            }
+        }
+        .popover(isPresented: Binding(get: { model.showingTeamDiff }, set: { model.showingTeamDiff = $0 })) {
+            if let diff = model.teamDiffPreview {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text(diff.worktree).font(Design.mono(Design.fsXs)).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Text("+\(diff.additions)").foregroundStyle(Design.ok).monospacedDigit()
+                        Text("-\(diff.deletions)").foregroundStyle(Design.danger).monospacedDigit()
+                    }
+                    ScrollView {
+                        Text(verbatim: diff.diff.isEmpty ? "Clean working tree" : diff.diff)
+                            .font(Design.mono(Design.fs2xs))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(12)
+                .frame(width: 560, height: 360)
             }
         }
     }
@@ -1209,9 +1289,23 @@ private struct ParticipantRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             Flow(spacing: 8) {
+                Text(job.displayHandle).font(Design.mono(Design.fsXs, .semibold)).foregroundStyle(accent.strong)
                 Text(label).font(Design.ui(Design.fsSm, .semibold))
+                Badge(text: t["team_role_\(job.effectiveRole)"], fill: Design.neutralSoft, foreground: Design.textMuted)
                 Badge(text: job.needsDelivery ? t["helper_unconfirmed"] : (failed && !job.hasTerminal ? t["team_before_start"] : t["team_\(status)"]),
                       fill: color.opacity(0.11), foreground: color, dot: true)
+                if let add = job.additions, let del = job.deletions, (add > 0 || del > 0) {
+                    Text("+\(add) -\(del)").font(Design.mono(Design.fs2xs)).foregroundStyle(Design.textMuted)
+                }
+                if job.integrated == true {
+                    Badge(text: t["team_integrated"], fill: Design.okSoft, foreground: Design.ok)
+                }
+                if !job.worktree.isEmpty && job.pruned != true {
+                    Button(t["team_diff"]) { action("diff") }.buttonStyle(ChipButtonStyle()).disabled(busy)
+                    if !job.isReadOnly && job.integrated != true {
+                        Button(t["team_integrate"]) { action("integrate") }.buttonStyle(ChipButtonStyle()).disabled(busy)
+                    }
+                }
                 if job.hasTerminal && lifecycle != "dead" {
                     let stopped = lifecycle == "stopped"
                     Button(action: open) {
@@ -1600,6 +1694,9 @@ private struct DockHandle: View {
 
     private func controls(_ t: Strings, _ room: Bool) -> some View {
         HStack(spacing: Design.gap) {
+            if model.dockOpen, model.author != nil {
+                SessionViewToggle(model: model.dockRequests, strings: t)
+            }
             HStack(spacing: 2) {
                 Button("⬓") { model.choose(.bottom) }
                     .buttonStyle(CapsuleButtonStyle(primary: place == .bottom))
@@ -1624,13 +1721,36 @@ private struct DockBody: View {
         let t = model.strings
         let state = model.authorState ?? .unknown
         Group {
-            if CardDock.hasTerminal(state) {
-                if let short = model.author?.short, let api = model.endpoints {
-                    ExecutorChat(short: short, endpoints: api, strings: t, snapshot: model.snapshot,
-                                 pending: model.dockRequests, terminal: model.terminal, placed: model.placed)
-                        .id(short)
-                        .padding(model.dockRequests.terminalMode ? 0 : Design.gapSm)
-                        .measured(model, "term")
+            if CardDock.hasTerminal(state) || (state == .stopped && !model.dockRequests.terminalMode) {
+                if let leadShort = model.author?.short, let api = model.endpoints {
+                    let jobs = (model.card?.id).flatMap { model.snapshot?.teams[$0]?.jobs } ?? []
+                    let activeShort = (!model.selectedDockSession.isEmpty && jobs.contains { $0.session == model.selectedDockSession })
+                        ? model.selectedDockSession : leadShort
+                    VStack(spacing: 0) {
+                        if !jobs.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    Button("★ @lead") { model.selectedDockSession = "" }
+                                        .buttonStyle(CapsuleButtonStyle(height: 24, primary: activeShort == leadShort))
+                                    ForEach(jobs.filter { !$0.session.isEmpty }) { job in
+                                        Button("\(job.displayHandle) · \(job.provider)") { model.selectedDockSession = job.session }
+                                            .buttonStyle(CapsuleButtonStyle(height: 24, primary: activeShort == job.session))
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                            }
+                            Divider()
+                        }
+                        ExecutorChat(short: activeShort, endpoints: api, strings: t, snapshot: model.snapshot,
+                                     pending: model.dockRequests,
+                                     terminal: activeShort == leadShort ? model.terminal : nil,
+                                     placed: model.placed,
+                                     onOpenCard: { model.openCard($0) })
+                            .id(activeShort)
+                            .padding(model.dockRequests.terminalMode && activeShort == leadShort ? 0 : Design.gapSm)
+                            .measured(model, "term")
+                    }
                 } else {
                     Color.clear.measured(model, "term")
                 }

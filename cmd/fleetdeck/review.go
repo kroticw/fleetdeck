@@ -10,6 +10,7 @@ import (
 
 	"github.com/kroticw/fleetdeck/internal/board"
 	"github.com/kroticw/fleetdeck/internal/codexruntime"
+	"github.com/kroticw/fleetdeck/internal/executor"
 	"github.com/kroticw/fleetdeck/internal/jobs"
 )
 
@@ -74,5 +75,27 @@ func reviewWorkdir(jobStore string, stateDir ...string) func(ctx context.Context
 			return rec.CWD, nil
 		}
 		return "", errors.New(noWorktree + " and its job record names no directory")
+	}
+}
+
+type reviewResolver func(context.Context, board.Card) (string, error)
+
+func fleetReviewWorkdir(reg *executor.Registry, resolve reviewResolver) reviewResolver {
+	return func(ctx context.Context, c board.Card) (string, error) {
+		if c.Worktree != "" || (!strings.HasPrefix(c.Session, "junie:") && !strings.HasPrefix(c.Session, "antigravity:")) {
+			return resolve(ctx, c)
+		}
+		a, key, err := reg.ForKey(c.Session)
+		if err != nil {
+			return "", err
+		}
+		s, err := findSession(ctx, a, string(key))
+		if err != nil {
+			return "", err
+		}
+		if s.Role != string(executor.Worker) || !filepath.IsAbs(s.CWD) {
+			return "", errors.New(noWorktree)
+		}
+		return s.CWD, nil
 	}
 }

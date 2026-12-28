@@ -61,6 +61,7 @@ var translit = map[rune]string{
 type NewCard struct {
 	Title, Zone, Repo, Description string
 	Executor                       string
+	DependsOn                      []string
 	Attachments                    []Attachment
 }
 
@@ -96,6 +97,30 @@ func CreateCard(boardDir string, card NewCard, day time.Time) (string, error) {
 	repoLine := ""
 	if repo != "" {
 		repoLine = "repo: " + repo + "\n"
+	}
+	depsLine := ""
+	if len(card.DependsOn) > 0 {
+		deps, dErr := ParseDependsOn(strings.Join(card.DependsOn, ","))
+		if dErr != nil {
+			return "", fmt.Errorf("%w: %w", ErrInvalidCard, dErr)
+		}
+		if len(deps) > 0 {
+			existing, sErr := Scan(boardDir)
+			if sErr == nil {
+				known := make(map[string]bool, len(existing))
+				for _, ec := range existing {
+					if ec.ID != "" {
+						known[ec.ID] = true
+					}
+				}
+				for _, dep := range deps {
+					if !known[dep] {
+						return "", fmt.Errorf("%w: %w: %s", ErrInvalidCard, ErrUnknownDependency, dep)
+					}
+				}
+			}
+			depsLine = "depends_on: " + FormatDependsOn(deps) + "\n"
+		}
 	}
 	switch {
 	case !validZones[zone]:
@@ -142,7 +167,7 @@ func CreateCard(boardDir string, card NewCard, day time.Time) (string, error) {
 		attachDir := AttachmentsDir(boardDir, id)
 		files, err := writeAttachments(attachDir, id, card.Attachments)
 		if err == nil {
-			content := fmt.Sprintf("---\nid: %s\nzone: %s\nstage: new\nprogress: 0\nsession: \"\"\nexecutor: %s\n%screated: %s\n---\n\n# %s\n%s%s", id, zone, provider, repoLine, date, title, task, files)
+			content := fmt.Sprintf("---\nid: %s\nzone: %s\nstage: new\nprogress: 0\nsession: \"\"\nexecutor: %s\n%s%screated: %s\n---\n\n# %s\n%s%s", id, zone, provider, repoLine, depsLine, date, title, task, files)
 			var placed bool
 			placed, err = placeCard(cardsDir, path, content)
 			if err == nil && placed {

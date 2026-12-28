@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/kroticw/fleetdeck/internal/board"
 	"github.com/kroticw/fleetdeck/internal/orchestrator"
 )
 
@@ -74,7 +75,7 @@ func (d Deps) handleDispatch(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, orchestrator.ErrBadRequest):
 		fail(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, orchestrator.ErrBusy), errors.Is(err, orchestrator.ErrCardTaken):
+	case errors.Is(err, orchestrator.ErrBusy), errors.Is(err, orchestrator.ErrCardTaken), errors.Is(err, board.ErrCardBlockedByDeps), errors.Is(err, board.ErrDependencyCycle):
 		fail(w, http.StatusConflict, err.Error())
 	case errors.Is(err, orchestrator.ErrNoCard):
 		fail(w, http.StatusNotFound, err.Error())

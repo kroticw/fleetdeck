@@ -20,16 +20,18 @@ import (
 // A terminal owns the whole lifetime of one launch. Only a stopped session
 // can choose a new transport. Views borrow the runtime's single input lease.
 type interactive struct {
-	life      context.Context
-	cli       string
-	process   *codexruntime.Interactive
-	models    []executor.ChatModel
-	started   chan struct{}
-	verified  chan struct{}
-	delivered chan struct{}
-	failure   error
-	seen      time.Time
-	hasTurn   bool
+	life       context.Context
+	cli        string
+	process    *codexruntime.Interactive
+	models     []executor.ChatModel
+	started    chan struct{}
+	verified   chan struct{}
+	confirming bool
+	exited     chan struct{}
+	delivered  chan struct{}
+	failure    error
+	seen       time.Time
+	hasTurn    bool
 }
 
 const statusLifetime = 6 * time.Second
@@ -71,10 +73,11 @@ func (m *Manager) reserveTerminal(ctx context.Context, d *dialog, cli, model str
 		}()
 		return *s, nil
 	}
+	h.confirming = true
+	h.exited = make(chan struct{})
 	h.hasTurn = true // An explicit resume never queues the first task.
 	if err := m.begin(ctx, d, ""); err != nil {
 		cancel()
-		m.release(d)
 		return *s, err
 	}
 	d.mu.Unlock()
@@ -82,16 +85,17 @@ func (m *Manager) reserveTerminal(ctx context.Context, d *dialog, cli, model str
 	case <-h.verified:
 	case <-ctx.Done():
 	case <-time.After(8 * time.Second):
-	case <-d.done:
+	case <-h.exited:
 	}
 	d.mu.Lock()
 	if h.failure != nil {
 		return *s, h.failure
 	}
-	if h.seen.IsZero() || d.stopping {
+	if h.seen.IsZero() || d.stopping || h.life.Err() != nil {
 		cancel()
 		return *s, executor.ErrTerminalUnconfirmed
 	}
+	h.confirming = false
 	return *s, nil
 }
 
@@ -182,18 +186,40 @@ func (m *Manager) sendTerminal(ctx context.Context, d *dialog, msg executor.Mess
 	return receipt, executor.ErrDeliveryUnknown
 }
 
+func (m *Manager) lookupModels(ctx context.Context, cli string) []executor.ChatModel {
+	m.mu.Lock()
+	if len(m.cachedModels) > 0 && time.Since(m.modelsFetched) < 5*time.Minute {
+		cached := slices.Clone(m.cachedModels)
+		m.mu.Unlock()
+		return cached
+	}
+	m.mu.Unlock()
+
+	lookup, done := context.WithTimeout(ctx, 12*time.Second)
+	defer done()
+	models, err := Models(lookup, cli)
+	if err != nil {
+		m.mu.Lock()
+		cached := slices.Clone(m.cachedModels)
+		m.mu.Unlock()
+		return cached
+	}
+	out := make([]executor.ChatModel, 0, len(models))
+	for _, model := range models {
+		out = append(out, executor.ChatModel{ModelID: model.ID, Name: model.Name})
+	}
+	m.mu.Lock()
+	m.cachedModels = slices.Clone(out)
+	m.modelsFetched = time.Now()
+	m.mu.Unlock()
+	return out
+}
+
 // The CLI accepts the initial prompt in argv. Only a fixed instruction and
 // an opaque path go there. Never type into a startup or trust dialog.
 func (m *Manager) begin(ctx context.Context, d *dialog, task string) error {
 	h, s := d.terminal, d.Session
-	lookup, done := context.WithTimeout(ctx, 2*time.Second)
-	defer done()
-	models, err := Models(lookup, h.cli)
-	if err == nil {
-		for _, model := range models {
-			h.models = append(h.models, executor.ChatModel{ModelID: model.ID, Name: model.Name})
-		}
-	}
+	h.models = m.lookupModels(ctx, h.cli)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -221,7 +247,16 @@ func (m *Manager) begin(ctx context.Context, d *dialog, task string) error {
 	}
 	args := []string{h.cli, "--no-server", "--settings", string(settings)}
 	if s.ModelID != "" {
-		args = append(args, "--model", s.ModelID)
+		modelArg := s.ModelID
+		if s.Effort != "" && !hasKnownEffortSuffix(modelArg) {
+			candidate := modelArg + "-" + s.Effort
+			hasCandidate := slices.ContainsFunc(h.models, func(m executor.ChatModel) bool { return m.ModelID == candidate })
+			hasExact := slices.ContainsFunc(h.models, func(m executor.ChatModel) bool { return m.ModelID == modelArg })
+			if hasCandidate && !hasExact {
+				modelArg = candidate
+			}
+		}
+		args = append(args, "--model", modelArg)
 	}
 	if s.NativeID != "" {
 		args = append(args, "--conversation", s.NativeID)
@@ -251,12 +286,11 @@ func (m *Manager) begin(ctx context.Context, d *dialog, task string) error {
 		return err
 	}
 	close(h.started)
-	go m.watchTerminal(d, listener, prompt, cleanup)
+	go m.watchTerminal(d, h, listener, prompt, cleanup)
 	return nil
 }
 
-func (m *Manager) watchTerminal(d *dialog, listener *net.UnixListener, prompt string, cleanup func()) {
-	h := d.terminal
+func (m *Manager) watchTerminal(d *dialog, h *interactive, listener *net.UnixListener, prompt string, cleanup func()) {
 	timer := time.AfterFunc(15*time.Minute, func() { _ = os.Remove(prompt) })
 	defer timer.Stop()
 	go func() { <-h.process.Done(); _ = listener.Close() }()
@@ -270,6 +304,11 @@ func (m *Manager) watchTerminal(d *dialog, listener *net.UnixListener, prompt st
 		err = json.NewDecoder(io.LimitReader(conn, 1<<20)).Decode(&status)
 		if err == nil {
 			d.mu.Lock()
+			if d.terminal != h {
+				d.mu.Unlock()
+				_ = conn.Close()
+				break
+			}
 			err = d.observe(status, time.Now())
 			if err != nil {
 				h.failure = err
@@ -282,6 +321,18 @@ func (m *Manager) watchTerminal(d *dialog, listener *net.UnixListener, prompt st
 	h.process.Close()
 	cleanup()
 	d.mu.Lock()
+	if h.confirming {
+		// The caller owns the dialog until this terminal has confirmed its ID.
+		// A failed switch may still restart ACP under the same file lock.
+		close(h.exited)
+		d.mu.Unlock()
+		return
+	}
+	if d.terminal != h {
+		// Transport was switched to ACP under d.owner lock; keep the dialog live.
+		d.mu.Unlock()
+		return
+	}
 	d.cancel()
 	if h.failure == nil {
 		d.stopping = true
@@ -330,6 +381,9 @@ func (d *dialog) observe(st terminalStatus, now time.Time) error {
 			}
 			next.ModelID = model.ModelID
 		}
+		if next.ModelID == "" && st.Model.ID != "" && (st.Model.Name == "" || st.Model.ID != st.Model.Name) {
+			next.ModelID = st.Model.ID
+		}
 		if !st.matches(next, h.models) {
 			if first {
 				return executor.ErrTerminalMismatch
@@ -357,6 +411,14 @@ func (d *dialog) observe(st terminalStatus, now time.Time) error {
 		s.Activity, s.NeedsHuman = "idle", executor.No
 	case st.State == "error":
 		s.Activity, s.NeedsHuman = "error", executor.No
+	}
+	if st.ContextWindow.Size > 0 {
+		tokens := st.ContextWindow.InputTokens + st.ContextWindow.OutputTokens
+		s.Context = &executor.Metric[executor.ContextUse]{
+			Value:      executor.ContextUse{Tokens: tokens, Window: st.ContextWindow.Size},
+			ObservedAt: now,
+			Source:     "agy",
+		}
 	}
 	if changed || first || old != s.Activity || needs != s.NeedsHuman {
 		if err := d.save(); err != nil {
@@ -389,6 +451,20 @@ type terminalStatus struct {
 		Name   string `json:"display_name"`
 		Effort string `json:"effort"`
 	}
+	ContextWindow struct {
+		InputTokens  int64 `json:"total_input_tokens"`
+		OutputTokens int64 `json:"total_output_tokens"`
+		Size         int64 `json:"context_window_size"`
+	} `json:"context_window"`
+}
+
+func hasKnownEffortSuffix(modelID string) bool {
+	for _, suffix := range []string{"-low", "-medium", "-high", "-xhigh"} {
+		if strings.HasSuffix(modelID, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 func (st terminalStatus) matches(s executor.Session, models []executor.ChatModel) bool {
@@ -399,11 +475,17 @@ func (st terminalStatus) matches(s executor.Session, models []executor.ChatModel
 		if s.Effort != "" && s.Effort != e {
 			return false
 		}
-		if s.Effort == "" && !strings.HasSuffix(s.ModelID, "-"+e) {
+		if s.Effort == "" && hasKnownEffortSuffix(s.ModelID) && !strings.HasSuffix(s.ModelID, "-"+e) {
 			return false
 		}
 	}
 	if st.Model.ID == s.ModelID {
+		return true
+	}
+	if st.Model.Effort != "" && st.Model.ID == s.ModelID+"-"+st.Model.Effort {
+		return true
+	}
+	if s.Effort != "" && s.ModelID == st.Model.ID+"-"+s.Effort {
 		return true
 	}
 	if st.Model.ID == "" || st.Model.Name != st.Model.ID {

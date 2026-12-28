@@ -351,6 +351,42 @@ public struct PanelEndpoints: Equatable, Sendable {
 
     /// GET reads managed history. POST sends through the current fleet's transfer guard.
     public func conversation(id: String) -> URL { fleetSession(id, "conversation") }
+    /// POST switches between native chat and PTY terminal view modes.
+    public func sessionView(id: String) -> URL { fleetSession(id, "view") }
+    /// POST mutates the session's follow-up message queue.
+    public func sessionQueue(id: String) -> URL { fleetSession(id, "queue") }
+    /// GET searches tracked/untracked worktree files for @file autocomplete.
+    public func sessionFiles(id: String, query: String) -> URL {
+        var c = URLComponents(url: session(id, "files"), resolvingAgainstBaseURL: false)!
+        var items = [URLQueryItem(name: "q", value: query)]
+        if let fleet { items.append(URLQueryItem(name: "fleet", value: fleet)) }
+        c.queryItems = items
+        return c.url!
+    }
+    /// GET fetches full redacted output of one tool call on demand.
+    public func toolOutput(id: String, itemID: String) -> URL {
+        fleetSession(id, "conversation/items/\(encodeURIComponent(itemID))/output")
+    }
+    /// WebSocket stream of sequenced chat events for one session.
+    public func chatWS(id: String, after: UInt64 = 0) -> URL {
+        var c = URLComponents(string: "\(origin)/ws/sessions/\(encodeURIComponent(id))/chat")!
+        c.scheme = secure ? "wss" : "ws"
+        var items: [URLQueryItem] = []
+        if after > 0 { items.append(URLQueryItem(name: "after", value: String(after))) }
+        if let fleet { items.append(URLQueryItem(name: "fleet", value: fleet)) }
+        if !items.isEmpty { c.queryItems = items }
+        return c.url!
+    }
+    /// WebSocket stream of Card Team updates and Team Bus events.
+    public func teamWS(cardID: String, after: UInt64 = 0) -> URL {
+        var c = URLComponents(string: "\(origin)/ws/cards/\(encodeURIComponent(cardID))/team")!
+        c.scheme = secure ? "wss" : "ws"
+        var items: [URLQueryItem] = []
+        if after > 0 { items.append(URLQueryItem(name: "after", value: String(after))) }
+        if let fleet { items.append(URLQueryItem(name: "fleet", value: fleet)) }
+        if !items.isEmpty { c.queryItems = items }
+        return c.url!
+    }
     /// GET lists pending requests. POST answers one token explicitly.
     public func requests(id: String) -> URL { session(id, "requests") }
     public func respond(id: String) -> URL { session(id, "requests/respond") }

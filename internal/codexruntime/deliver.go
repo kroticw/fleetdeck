@@ -2,10 +2,12 @@ package codexruntime
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"maps"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -61,24 +63,41 @@ func (s *runtimeState) update(change func(*Record) error) error {
 	return nil
 }
 
+func buildCodexInputs(text string, images []executor.ChatImage) []map[string]any {
+	var out []map[string]any
+	if text != "" {
+		out = append(out, map[string]any{"type": "text", "text": text})
+	}
+	for _, img := range images {
+		uri := "data:" + img.MIME + ";base64," + base64.StdEncoding.EncodeToString(img.Data)
+		out = append(out, map[string]any{"type": "image", "url": uri})
+	}
+	return out
+}
+
 // deliver sends text as a new turn exactly once per operation ID. The
 // operation is journaled before the write; a lost reply is unknown and is
 // resolved only by finding the client message ID in the thread's history,
 // never by sending again.
 func deliver(ctx context.Context, native *nativeControl, state *runtimeState, op, text string) (executor.Receipt, error) {
-	if !operationID.MatchString(op) || text == "" || len(text) > maxSendText {
+	return deliverRich(ctx, native, state, op, text, nil, "", "")
+}
+
+func deliverRich(ctx context.Context, native *nativeControl, state *runtimeState, op, text string, images []executor.ChatImage, model, effort string) (executor.Receipt, error) {
+	cleanOp := strings.TrimPrefix(op, "chat:")
+	if !operationID.MatchString(cleanOp) || (strings.TrimSpace(text) == "" && len(images) == 0) || len(text) > maxSendText {
 		return executor.Receipt{}, ErrInvalidFrame
 	}
 	record := state.snapshot()
-	if prev, ok := record.Operations[op]; ok {
+	if prev, ok := record.Operations[cleanOp]; ok {
 		if prev.Phase == string(executor.Accepted) || prev.Phase == string(executor.Failed) {
 			return receiptOf(op, prev), nil
 		}
-		turn, found := findDelivered(ctx, native, record.ThreadID, op)
+		turn, found := findDelivered(ctx, native, record.ThreadID, cleanOp)
 		if !found {
 			return executor.Receipt{OperationID: op, State: executor.DeliveryUnknown}, nil
 		}
-		return settle(state, op, executor.Accepted, turn)
+		return settle(state, cleanOp, executor.Accepted, turn)
 	}
 	var raced *Operation
 	err := state.update(func(r *Record) error {
@@ -86,14 +105,14 @@ func deliver(ctx context.Context, native *nativeControl, state *runtimeState, op
 			r.Operations = map[string]Operation{}
 		}
 		// A concurrent send of the same ID journaled first and owns it.
-		if prev, ok := r.Operations[op]; ok {
+		if prev, ok := r.Operations[cleanOp]; ok {
 			raced = &prev
 			return errAlreadyJournaled
 		}
 		if !prune(r.Operations, time.Now()) {
 			return executor.ErrConflict
 		}
-		r.Operations[op] = Operation{Kind: "send", Phase: string(executor.Queued), MessageID: op, Receipt: executor.Queued, UpdatedAt: time.Now().UTC()}
+		r.Operations[cleanOp] = Operation{Kind: "send", Phase: string(executor.Queued), MessageID: cleanOp, Receipt: executor.Queued, UpdatedAt: time.Now().UTC()}
 		return nil
 	})
 	if raced != nil {
@@ -107,18 +126,51 @@ func deliver(ctx context.Context, native *nativeControl, state *runtimeState, op
 			ID string `json:"id"`
 		} `json:"turn"`
 	}
-	params := map[string]any{"threadId": record.ThreadID, "clientUserMessageId": op, "input": []map[string]string{{"type": "text", "text": text}}}
+	params := map[string]any{"threadId": record.ThreadID, "clientUserMessageId": cleanOp, "input": buildCodexInputs(text, images)}
+	if model != "" {
+		params["model"] = model
+	}
+	if effort != "" {
+		params["effort"] = effort
+	}
 	err = native.call(ctx, "turn/start", params, &started)
 	var rejected *nativeRPCError
 	switch {
 	case err == nil:
-		return settle(state, op, executor.Accepted, started.Turn.ID)
+		return settle(state, cleanOp, executor.Accepted, started.Turn.ID)
 	case errors.As(err, &rejected), errors.Is(err, executor.ErrUnavailable):
 		// Rejected by Codex, or never written: safe to send under a new ID.
-		return settle(state, op, executor.Failed, "")
+		return settle(state, cleanOp, executor.Failed, "")
 	default:
-		return settle(state, op, executor.DeliveryUnknown, "")
+		return settle(state, cleanOp, executor.DeliveryUnknown, "")
 	}
+}
+
+// steer injects a follow-up message into the currently active turn via turn/steer.
+func steer(ctx context.Context, native *nativeControl, threadID, activeTurn, op, text string, images []executor.ChatImage) (executor.Receipt, error) {
+	if strings.TrimSpace(text) == "" && len(images) == 0 {
+		return executor.Receipt{OperationID: op, State: executor.Failed}, ErrInvalidFrame
+	}
+	if activeTurn == "" {
+		turns, err := activeTurns(ctx, native, threadID)
+		if err != nil || len(turns) == 0 {
+			return executor.Receipt{OperationID: op, State: executor.Failed}, executor.ErrConflict
+		}
+		activeTurn = turns[0]
+	}
+	params := map[string]any{
+		"threadId":       threadID,
+		"expectedTurnId": activeTurn,
+		"input":          buildCodexInputs(text, images),
+	}
+	cleanOp := strings.TrimPrefix(op, "chat:")
+	if operationID.MatchString(cleanOp) {
+		params["clientUserMessageId"] = cleanOp
+	}
+	if err := native.call(ctx, "turn/steer", params, nil); err != nil {
+		return executor.Receipt{OperationID: op, State: executor.Failed}, err
+	}
+	return executor.Receipt{OperationID: op, State: executor.Accepted}, nil
 }
 
 func settle(state *runtimeState, op string, phase executor.DeliveryState, turn string) (executor.Receipt, error) {

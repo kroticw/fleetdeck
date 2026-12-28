@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kroticw/fleetdeck/internal/acp"
 	"github.com/kroticw/fleetdeck/internal/executor"
 )
 
@@ -133,5 +134,100 @@ func TestRejectInvalidChatPictures(t *testing.T) {
 		if validateImages(pics) == nil {
 			t.Fatal("invalid image accepted")
 		}
+	}
+}
+
+func TestOrchestratorToolDiffsAndReadOnlyGuard(t *testing.T) {
+	dir := t.TempDir()
+	cli := filepath.Join(dir, "agy")
+	err := os.WriteFile(cli, []byte(`#!/usr/bin/env python3
+import sys, json
+def emit(**fields):
+ print(json.dumps(dict(jsonrpc='2.0', **fields)), flush=True)
+def update(**data):
+ emit(method='session/update', params=dict(sessionId='orch', update=data))
+for line in sys.stdin:
+ req = json.loads(line)
+ method = req.get('method')
+ i = req.get('id')
+ if method == 'initialize':
+  emit(id=i, result=dict(protocolVersion=1))
+ elif method == 'session/new':
+  assert len(req['params']['mcpServers']) == 1
+  emit(id=i, result=dict(sessionId='orch', configOptions=[
+   dict(id='model', currentValue='m1', options=[dict(value='m1', name='M1')]),
+   dict(id='effort', currentValue='medium', options=[dict(value='low', name='Low'), dict(value='high', name='High')]),
+  ]))
+ elif method == 'session/set_config_option':
+  assert req['params']['configId'] == 'effort' and req['params']['value'] == 'high'
+  emit(id=i, result={})
+ elif method == 'session/prompt':
+  turn = i
+  update(sessionUpdate='tool_call', toolCallId='tc-1', kind='edit', title='Edit main.go', status='in_progress', locations=[dict(path=req['params']['sessionId'])])
+  update(sessionUpdate='tool_call_update', toolCallId='tc-1', status='completed', content=[
+   dict(type='diff', path='main.go', oldText='old\n', newText='new\n'),
+   dict(type='content', content=dict(type='text', text='full tool log token=secret123')),
+  ])
+  emit(id='perm1', method='session/request_permission', params=dict(
+   sessionId='orch',
+   toolCall=dict(kind='edit', title='Write secret.txt'),
+   options=[dict(kind='allow_once', optionId='allow'), dict(kind='reject_once', optionId='deny')],
+  ))
+ elif i == 'perm1':
+  assert req['result']['outcome']['optionId'] == 'deny'
+  update(sessionUpdate='agent_message_chunk', content=dict(type='text', text='reviewed'))
+  emit(id=turn, result=dict(stopReason='end_turn'))
+`), 0700)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	m := New(ctx, dir, func() string { return cli }, func(executor.Role) (bool, string) { return true, "" })
+	m.ReadOnly = func(executor.Key) bool { return true }
+	m.MCPServers = func(_ executor.Key, r executor.Role) []acp.MCPServer {
+		if r != executor.Orchestrator {
+			t.Fatalf("unexpected role %s", r)
+		}
+		return []acp.MCPServer{{Name: "fleetdeck", Command: "/bin/true"}}
+	}
+	a := m.Adapter()
+	s, err := a.Start(ctx, executor.StartRequest{CWD: dir, Role: executor.Orchestrator, Name: "orchestrator"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = a.Stop(ctx, s.Key) }()
+	if err := a.Chat(ctx, s.Key, executor.ChatAction{Effort: "high"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Chat(ctx, s.Key, executor.ChatAction{Text: "audit"}); err != nil {
+		t.Fatal(err)
+	}
+	until := time.Now().Add(5 * time.Second)
+	for {
+		p, err := a.HistoryPage(ctx, s.Key, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !p.Controls.Working && len(p.Entries) >= 3 {
+			var toolRow *executor.Entry
+			for i := range p.Entries {
+				if p.Entries[i].Role == "tool" {
+					toolRow = &p.Entries[i]
+				}
+			}
+			if toolRow == nil || toolRow.Tool == nil || toolRow.Tool.Additions != 1 || toolRow.Tool.Deletions != 1 || !toolRow.Tool.HasFullOutput {
+				t.Fatalf("unexpected tool row: %+v", toolRow)
+			}
+			full, err := a.ToolOutput(ctx, s.Key, toolRow.ID)
+			if err != nil || strings.Contains(full, "secret123") || !strings.Contains(full, "[redacted]") {
+				t.Fatalf("tool output redaction failed: %q err=%v", full, err)
+			}
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("timed out waiting for turn")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

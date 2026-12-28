@@ -64,6 +64,14 @@ extension PanelClient {
         guard status == 200 else { throw refusal(data, status) }
     }
 
+    public func queryTeam(_ body: [String: String]) async throws(Refusal) -> CardTeam {
+        let (data, status) = try await exchange(endpoints.inFleet("/api/team"), method: "POST", body: body, timeout: 100)
+        guard status == 200, let reply = try? JSONDecoder().decode(CardTeam.self, from: data) else {
+            throw refusal(data, status)
+        }
+        return reply
+    }
+
     /// Reuse the board's revision check. Only a new card with no session
     /// allows confirmation from the menu without reviewing a handoff.
     public func assignExecutor(path: String, executor: String, strings: Strings) async throws(Refusal) {

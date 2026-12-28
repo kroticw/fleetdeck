@@ -22,9 +22,10 @@ type sessionViews struct {
 }
 
 type launchView struct {
-	Mode    string
-	PID     int
-	Started int64
+	Mode     string
+	Explicit bool
+	PID      int
+	Started  int64
 }
 
 func loadSessionViews(dir string) *sessionViews {
@@ -65,20 +66,39 @@ func (v *sessionViews) save(key string, value launchView) {
 func (v *sessionViews) pin(key executor.Key, mode string) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	v.save(string(key), launchView{Mode: mode})
+	v.save(string(key), launchView{Mode: mode, Explicit: true})
+}
+
+func (v *sessionViews) explicit(key string) string {
+	if v == nil {
+		return ""
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if old, ok := v.byKey[key]; ok && old.Explicit {
+		return old.Mode
+	}
+	return ""
 }
 
 func (v *sessionViews) mode(row state.SessionView, pref string) string {
-	if v == nil || row.Lifecycle != state.LifecycleLive {
+	if v == nil {
+		return pref
+	}
+	if row.Lifecycle != state.LifecycleLive {
+		if exp := v.explicit(row.Short); exp != "" {
+			return exp
+		}
 		return pref
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	old := v.byKey[row.Short]
-	if old.Mode != "" && (old.PID == 0 || row.PID == 0 || old.PID == row.PID) && (old.Started == 0 || row.StartedAt == 0 || old.Started == row.StartedAt) {
+	explicit := old.Explicit
+	if old.Mode != "" && (old.Explicit || ((old.PID == 0 || row.PID == 0 || old.PID == row.PID) && (old.Started == 0 || row.StartedAt == 0 || old.Started == row.StartedAt))) {
 		pref = old.Mode
 	}
-	v.save(row.Short, launchView{Mode: pref, PID: row.PID, Started: row.StartedAt})
+	v.save(row.Short, launchView{Mode: pref, Explicit: explicit, PID: row.PID, Started: row.StartedAt})
 	return pref
 }
 
@@ -91,7 +111,9 @@ func (v *sessionViews) wrap(a *executor.Adapter, current func() string) {
 			mode := current()
 			s, err := start(ctx, q)
 			if err == nil && q.Role != executor.Orchestrator {
-				v.pin(s.Key, mode)
+				v.mu.Lock()
+				v.save(string(s.Key), launchView{Mode: mode})
+				v.mu.Unlock()
 			}
 			return s, err
 		}
@@ -101,7 +123,9 @@ func (v *sessionViews) wrap(a *executor.Adapter, current func() string) {
 			mode := current()
 			s, err := resume(ctx, k)
 			if err == nil {
-				v.pin(k, mode)
+				v.mu.Lock()
+				v.save(string(k), launchView{Mode: mode})
+				v.mu.Unlock()
 			}
 			return s, err
 		}

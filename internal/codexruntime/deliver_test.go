@@ -218,3 +218,39 @@ func TestUncertainOutcomesKeepTheirMeaningOverIPC(t *testing.T) {
 		t.Fatalf("reply: %s", code)
 	}
 }
+
+func TestSteerSendsExpectedTurnIDAndImageDataURI(t *testing.T) {
+	var gotParams map[string]any
+	socket := nativeServer(t, func(ctx context.Context, conn *websocket.Conn) {
+		for {
+			_, raw, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			var m nativeMessage
+			if json.Unmarshal(raw, &m) != nil {
+				return
+			}
+			if m.Method == "turn/steer" {
+				_ = json.Unmarshal(m.Params, &gotParams)
+				nativeWrite(ctx, t, conn, map[string]any{"id": m.ID, "result": map[string]any{}})
+			}
+		}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	c, err := openNativeControl(ctx, socket, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
+	c.own(nativeThread)
+
+	receipt, err := steer(ctx, c, nativeThread, "turn-42", "chat:"+testOperation, "check line 10", []executor.ChatImage{{MIME: "image/png", Data: []byte{1, 2, 3}}})
+	if err != nil || receipt.State != executor.Accepted {
+		t.Fatalf("steer: %+v %v", receipt, err)
+	}
+	if gotParams["expectedTurnId"] != "turn-42" || gotParams["clientUserMessageId"] != testOperation {
+		t.Fatalf("steer params: %+v", gotParams)
+	}
+}

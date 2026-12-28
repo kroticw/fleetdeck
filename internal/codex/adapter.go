@@ -58,6 +58,7 @@ func NewAdapter(rt Runtimes) executor.Adapter {
 			spec.Role, spec.Name = req.Role, req.Name
 			if req.Role == executor.Helper {
 				spec.Board = ""
+				spec.Reviewer = req.Reviewer
 			}
 			key, client, err := codexruntime.Start(ctx, spec)
 			if err != nil {
@@ -74,6 +75,26 @@ func NewAdapter(rt Runtimes) executor.Adapter {
 				return executor.Receipt{OperationID: m.OperationID, State: executor.DeliveryUnknown}, nil
 			}
 			return receipt, err
+		},
+		Steer: func(ctx context.Context, key executor.Key, m executor.Message) (executor.Receipt, error) {
+			var receipt executor.Receipt
+			err := call(ctx, key, "steer", map[string]string{"operationId": m.OperationID, "text": m.Text}, &receipt)
+			return receipt, err
+		},
+		Chat: func(ctx context.Context, key executor.Key, q executor.ChatAction) error {
+			return call(ctx, key, "chat.action", q, nil)
+		},
+		SwitchView: func(_ context.Context, _ executor.Key, mode string, _ bool) error {
+			if mode != "chat" && mode != "terminal" {
+				return executor.ErrUnsupported
+			}
+			// Codex runtime simultaneously hosts both App Server control and PTY.
+			return nil
+		},
+		ToolOutput: func(ctx context.Context, key executor.Key, itemID string) (string, error) {
+			var out string
+			err := call(ctx, key, "tool.output", itemID, &out)
+			return out, err
 		},
 		Interrupt: func(ctx context.Context, key executor.Key) error { return call(ctx, key, "interrupt", nil, nil) },
 		Stop:      func(ctx context.Context, key executor.Key) error { return call(ctx, key, "stop", nil, nil) },
@@ -147,7 +168,37 @@ func liveSession(r codexruntime.Record) executor.Session {
 	if r.Model != "" {
 		model = &executor.Metric[string]{Value: r.Model, Source: "launch", ObservedAt: r.CreatedAt}
 	}
-	return executor.Session{Key: r.Key, Executor: executor.Codex, NativeID: r.ThreadID, Model: model, Name: name, Role: string(role), CWD: r.CWD, PID: r.PID, Lifecycle: "live", Activity: "unknown"}
+	return executor.Session{
+		Key:       r.Key,
+		Executor:  executor.Codex,
+		NativeID:  r.ThreadID,
+		Model:     model,
+		Name:      name,
+		Role:      string(role),
+		CWD:       r.CWD,
+		PID:       r.PID,
+		Lifecycle: "live",
+		Activity:  "unknown",
+		Capabilities: executor.Capabilities{
+			Terminal:   true,
+			Chat:       true,
+			SwitchView: true,
+			Input:      true,
+			Send:       true,
+			Steer:      true,
+			Queue:      true,
+			Images:     true,
+			Models:     true,
+			Efforts:    true,
+			ToolDiffs:  true,
+			Interrupt:  true,
+			Stop:       true,
+			Resume:     true,
+			History:    true,
+			Context:    true,
+			Limits:     true,
+		},
+	}
 }
 
 func cardName(card string) string { return strings.TrimSuffix(filepath.Base(card), ".md") }

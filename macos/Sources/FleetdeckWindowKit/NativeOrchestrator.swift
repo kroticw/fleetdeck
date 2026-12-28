@@ -56,6 +56,7 @@ final class OrchestratorModel {
     init(name: String, glass: String, standOpen: String) {
         self.name = name
         self.glass = glass
+        pending.defaultOrchestratorTerminal = true
         caller = SurfaceCaller(name: name)
         standUpdate = UpdateReport.stand(opened: standOpen)
         liveOrchestrators += 1
@@ -116,6 +117,7 @@ final class OrchestratorModel {
     func sync() {
         if let endpoints {
             pending.bind(snapshot?.orchestratorSession ?? "", endpoints, strings)
+            pending.configure(snapshot)
             pending.pollRequests(snapshot)
         }
         var wanted: String?
@@ -388,6 +390,9 @@ private struct OrchestratorHead: View {
                 }
             }
             Spacer(minLength: Design.gapSm)
+            if session != nil {
+                SessionViewToggle(model: model.pending, strings: t)
+            }
             if let session, let reading = contextReading(session.context) {
                 ContextMeter(reading: reading, strings: t, width: 36, barFirst: false, levels: false)
             }
@@ -419,8 +424,14 @@ private struct Screen: View {
     var body: some View {
         let t = model.strings
         switch model.screen {
-        case .terminal:
-            if let terminal = model.terminal {
+        case .terminal(let short):
+            if !model.pending.terminalMode, let api = model.endpoints {
+                ExecutorChat(short: short, endpoints: api, strings: t, snapshot: model.snapshot,
+                             pending: model.pending, terminal: model.terminal,
+                             placed: { model.placed($0) },
+                             onOpenCard: { model.call("fleetdeckOpen", ["kind": "card", "path": $0]) })
+                    .id("chat:\(short)")
+            } else if let terminal = model.terminal {
                 TerminalHost(terminal: terminal) { model.placed($0) }
                     .id(ObjectIdentifier(terminal))
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { model.terminalBox = $0 }
@@ -428,7 +439,15 @@ private struct Screen: View {
             }
         case .stopped(let short):
             if let endpoints = model.endpoints {
-                ResumeOrchestrator(short: short, endpoints: endpoints, strings: t).id(short)
+                if !model.pending.terminalMode {
+                    ExecutorChat(short: short, endpoints: apiOrEndpoints(endpoints), strings: t, snapshot: model.snapshot,
+                                 pending: model.pending, terminal: nil,
+                                 placed: { _ in },
+                                 onOpenCard: { model.call("fleetdeckOpen", ["kind": "card", "path": $0]) })
+                        .id("stopped-chat:\(short)")
+                } else {
+                    ResumeOrchestrator(short: short, endpoints: endpoints, strings: t).id(short)
+                }
             }
         case .empty(let reason):
             VStack(alignment: .leading, spacing: 8) {
@@ -448,6 +467,8 @@ private struct Screen: View {
             Color.clear
         }
     }
+
+    private func apiOrEndpoints(_ e: PanelEndpoints) -> PanelEndpoints { e }
 }
 
 private struct ResumeOrchestrator: View {
@@ -541,12 +562,13 @@ private struct UpdatePanel: View {
 /// The terminal's pane. It opens the terminal once the pane has room, so the
 /// session is attached at the pane's size, not at a guess.
 struct TerminalHost: NSViewRepresentable {
-    let terminal: LiveTerminal
+    weak var terminal: LiveTerminal?
     let placed: (LiveTerminal) -> Void
 
     func makeNSView(context: Context) -> TerminalSlot { TerminalSlot() }
 
     func updateNSView(_ slot: TerminalSlot, context: Context) {
+        guard let terminal else { return }
         slot.placed = placed
         slot.hold(terminal)
     }

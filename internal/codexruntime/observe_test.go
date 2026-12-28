@@ -3,6 +3,8 @@ package codexruntime
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/kroticw/fleetdeck/internal/executor"
 )
 
 func notify(t *testing.T, method string, params any) nativeMessage {
@@ -42,5 +44,46 @@ func TestObserverKeepsTheThreadsContextAndTheAccountsLimits(t *testing.T) {
 	o.handle(notify(t, "thread/tokenUsage/updated", map[string]any{"threadId": nativeThread, "turnId": "t2", "tokenUsage": map[string]any{"last": map[string]int{"totalTokens": 7}, "total": map[string]int{"totalTokens": 7}}}))
 	if ctx, _ := o.usage(); ctx.Tokens != 51200 {
 		t.Fatalf("a reading without a window replaced a real one: %+v", ctx)
+	}
+}
+
+func TestSameTextWithDistinctClientIDs(t *testing.T) {
+	o := &observer{}
+	for _, id := range []string{"first", "second"} {
+		o.handle(notify(t, "item/started", map[string]any{"item": map[string]any{"type": "userMessage", "id": id, "clientId": id, "content": []any{map[string]string{"type": "text", "text": "continue"}}}}))
+	}
+	if len(o.liveItems) != 2 {
+		t.Fatalf("sent two equal texts with different clientId, got %d live rows", len(o.liveItems))
+	}
+}
+
+func TestOrdinaryHelperHasNoReviewTool(t *testing.T) {
+	for _, tool := range toolsFor(executor.Helper, false) {
+		if tool.(map[string]any)["name"] == "review_submit_findings" {
+			t.Fatal("ordinary helper can submit a review")
+		}
+	}
+}
+
+func TestReviewerCanSubmitFindings(t *testing.T) {
+	for _, tool := range toolsFor(executor.Helper, true) {
+		if tool.(map[string]any)["name"] == "review_submit_findings" {
+			return
+		}
+	}
+	t.Fatal("reviewer is missing its review tool")
+}
+
+func TestReviewerDiffToolIsRestricted(t *testing.T) {
+	for _, reviewer := range []bool{true, false} {
+		found := false
+		for _, tool := range toolsFor(executor.Helper, reviewer) {
+			if tool.(map[string]any)["name"] == "review_read_diff" {
+				found = true
+			}
+		}
+		if found != reviewer || toolRole("review_read_diff") != executor.Helper {
+			t.Errorf("reviewer=%t diff tool=%t", reviewer, found)
+		}
 	}
 }

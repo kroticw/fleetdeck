@@ -32,6 +32,7 @@ func probeLiveTerminalForTest(container unsafe.Pointer) liveTerminalProbe {
 		return C.GoString(C.fd_test_live_terminal_run(p, c))
 	}
 	out.states["made"] = run("")
+	out.states["retained"] = run("retained")
 	run("feed:ok [[T-1 fix]] and [[nope]]\n")
 	C.fd_test_turn_run_loop(0.2)
 	run("click:5,0")

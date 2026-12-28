@@ -66,10 +66,13 @@ type Result struct {
 // test — and a stand — can stand in for the daemon, for claude and for the
 // configuration.
 type Appointer struct {
-	Executors    *executor.Registry
-	CodexEnabled func() bool
-	Models       func() (string, string)
-	Paths        Paths
+	Executors          *executor.Registry
+	CodexEnabled       func() bool
+	JunieEnabled       func() bool
+	AntigravityEnabled func() bool
+	Models             func() (string, string)
+	ExtraModels        func() (junieModel, antigravityModel string)
+	Paths              Paths
 	// List is the daemon's session list.
 	List func(ctx context.Context) ([]daemon.Session, error)
 	// Send delivers one message into a session, as the daemon's reply does.
@@ -115,7 +118,7 @@ func (a *Appointer) Appoint(ctx context.Context, req Request) (Result, error) {
 		id = source
 		req.Session = string(key)
 	}
-	if parseErr != nil || id == executor.Junie || id == executor.Antigravity {
+	if parseErr != nil {
 		return Result{}, ErrBadRequest
 	}
 	switch {
@@ -205,17 +208,21 @@ func (a *Appointer) Appoint(ctx context.Context, req Request) (Result, error) {
 // person chooses: where the brief goes and what it says, the one line the
 // session is sent, and where and under which name a new session starts.
 type Preview struct {
-	ClaudeModel string `json:"claudeModel,omitempty"`
-	CodexModel  string `json:"codexModel,omitempty"`
-	Path        string `json:"path"`
-	Message     string `json:"message"`
-	Brief       string `json:"brief"`
-	Workspace   string `json:"workspace"`
-	Name        string `json:"name"`
+	ClaudeModel      string `json:"claudeModel,omitempty"`
+	CodexModel       string `json:"codexModel,omitempty"`
+	JunieModel       string `json:"junieModel,omitempty"`
+	AntigravityModel string `json:"antigravityModel,omitempty"`
+	Path             string `json:"path"`
+	Message          string `json:"message"`
+	Brief            string `json:"brief"`
+	Workspace        string `json:"workspace"`
+	Name             string `json:"name"`
 	// CanStart is false on a panel that does not start sessions.
-	CanStart bool   `json:"canStart"`
-	Codex    bool   `json:"codex,omitempty"`
-	Board    string `json:"board,omitempty"`
+	CanStart    bool   `json:"canStart"`
+	Codex       bool   `json:"codex,omitempty"`
+	Junie       bool   `json:"junie,omitempty"`
+	Antigravity bool   `json:"antigravity,omitempty"`
+	Board       string `json:"board,omitempty"`
 }
 
 // Preview builds, in lang, what Appoint would write and send. It writes
@@ -227,19 +234,28 @@ func (a *Appointer) Preview(lang string) (Preview, error) {
 		return Preview{}, err
 	}
 	path := BriefPath(a.Paths)
-	var claude, codex string
+	var claude, codex, junieModel, agyModel string
 	if a.Models != nil {
 		claude, codex = a.Models()
 	}
+	if a.ExtraModels != nil {
+		junieModel, agyModel = a.ExtraModels()
+	}
 	return Preview{
-		ClaudeModel: claude, CodexModel: codex,
-		Path:      path,
-		Message:   Message(lang, path),
-		Brief:     string(brief),
-		Workspace: filepath.Dir(a.Paths.Board),
-		Name:      words[lang].sessionName,
-		CanStart:  a.Start != nil,
-		Codex:     a.CodexEnabled != nil && a.CodexEnabled(), Board: a.Paths.Board,
+		ClaudeModel:      claude,
+		CodexModel:       codex,
+		JunieModel:       junieModel,
+		AntigravityModel: agyModel,
+		Path:             path,
+		Message:          Message(lang, path),
+		Brief:            string(brief),
+		Workspace:        filepath.Dir(a.Paths.Board),
+		Name:             words[lang].sessionName,
+		CanStart:         a.Start != nil || a.Executors != nil,
+		Codex:            a.CodexEnabled != nil && a.CodexEnabled(),
+		Junie:            a.JunieEnabled != nil && a.JunieEnabled(),
+		Antigravity:      a.AntigravityEnabled != nil && a.AntigravityEnabled(),
+		Board:            a.Paths.Board,
 	}, nil
 }
 
@@ -347,7 +363,10 @@ func alive(sessions []daemon.Session, short string) bool {
 // a first send, and only on its explicit not-ready response.
 func (a *Appointer) appointVia(ctx context.Context, req Request, id executor.ID) (Result, error) {
 	adapter, err := a.Executors.ForID(id)
-	if err != nil || adapter.Send == nil || (req.New && adapter.Start == nil) || (!req.New && adapter.List == nil) || (id == executor.Codex && a.CodexEnabled != nil && !a.CodexEnabled()) {
+	disabled := (id == executor.Codex && a.CodexEnabled != nil && !a.CodexEnabled()) ||
+		(id == executor.Junie && a.JunieEnabled != nil && !a.JunieEnabled()) ||
+		(id == executor.Antigravity && a.AntigravityEnabled != nil && !a.AntigravityEnabled())
+	if err != nil || adapter.Send == nil || (req.New && adapter.Start == nil) || (!req.New && adapter.List == nil) || disabled {
 		return Result{}, ErrCannotStart
 	}
 	res := Result{Session: req.Session}

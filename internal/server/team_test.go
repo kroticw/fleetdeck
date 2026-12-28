@@ -184,3 +184,35 @@ func TestSessionListResumeUsesCurrentHelperPermissions(t *testing.T) {
 		t.Fatal(starts, stops)
 	}
 }
+
+func TestOperatorWindowCanSpawnCrossReviewDiffAndIntegrate(t *testing.T) {
+	var actions []string
+	caller := 123
+	d := Deps{
+		BoardDir:    "board",
+		OperatorPID: 123,
+		TeamPID:     func(context.Context, string, string) int { return caller },
+		Team: func(_ context.Context, q team.Request) (team.Reply, error) {
+			actions = append(actions, q.Action)
+			return team.Reply{}, nil
+		},
+	}
+	post := func(body string) int {
+		req := httptest.NewRequest(http.MethodPost, "/api/team", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, &net.TCPAddr{Port: 1234}))
+		rec := httptest.NewRecorder()
+		New(d).ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for _, action := range []string{"spawn", "diff", "integrate", "resumeTeam", "send"} {
+		if code := post(`{"action":"` + action + `","card":"T-001","owner":"codex:123","provider":"antigravity","role":"reviewer","text":"review"}`); code != http.StatusOK {
+			t.Fatalf("operator action %s rejected with HTTP %d", action, code)
+		}
+	}
+	// Non-operator process must still be rejected with 403.
+	caller = 999
+	if code := post(`{"action":"spawn","card":"T-001","owner":"codex:123","provider":"antigravity","role":"reviewer","text":"review"}`); code != http.StatusForbidden {
+		t.Fatalf("foreign process got HTTP %d instead of 403", code)
+	}
+}

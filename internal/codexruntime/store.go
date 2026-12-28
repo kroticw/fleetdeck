@@ -31,6 +31,7 @@ var (
 // socket handshake is required before using PID or issuing any command.
 // Prompts, output, environment values and credentials do not belong here.
 type Record struct {
+	Reviewer          bool                 `json:"reviewer,omitempty"`
 	Role              executor.Role        `json:"role,omitempty"`
 	Name              string               `json:"name,omitempty"`
 	Version           int                  `json:"version"`

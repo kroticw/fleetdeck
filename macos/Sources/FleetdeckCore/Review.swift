@@ -245,9 +245,12 @@ public struct ReviewComment: Decodable, Equatable, Sendable {
     public var created: String
     public var resolved: Bool
     public var position: ReviewPosition
+    public var author: String
+    public var authorHandle: String
 
     public init(id: String, round: Int, replyTo: String = "", anchor: ReviewAnchor, body: String,
-                created: String = "", resolved: Bool = false, position: ReviewPosition) {
+                created: String = "", resolved: Bool = false, position: ReviewPosition,
+                author: String = "", authorHandle: String = "") {
         self.id = id
         self.round = round
         self.replyTo = replyTo
@@ -256,9 +259,11 @@ public struct ReviewComment: Decodable, Equatable, Sendable {
         self.created = created
         self.resolved = resolved
         self.position = position
+        self.author = author
+        self.authorHandle = authorHandle
     }
 
-    enum CodingKeys: String, CodingKey { case id, round, replyTo, anchor, body, created, resolved, position }
+    enum CodingKeys: String, CodingKey { case id, round, replyTo, anchor, body, created, resolved, position, author, authorHandle }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -270,6 +275,8 @@ public struct ReviewComment: Decodable, Equatable, Sendable {
         created = try c.value(.created, or: "")
         resolved = try c.value(.resolved, or: false)
         position = try c.value(.position, or: ReviewPosition())
+        author = try c.value(.author, or: "")
+        authorHandle = try c.value(.authorHandle, or: "")
     }
 
     public var isDraft: Bool { round == 0 }
@@ -320,16 +327,25 @@ public struct ReviewRound: Decodable, Equatable, Sendable {
     public var head: String
     public var positions: [String: ReviewPosition]
     public var delivery: String
+    public var author: String
+    public var authorHandle: String
+    public var verdict: String
+    public var summary: String
 
-    public init(n: Int, sent: String, head: String, positions: [String: ReviewPosition] = [:], delivery: String = "") {
+    public init(n: Int, sent: String, head: String, positions: [String: ReviewPosition] = [:], delivery: String = "",
+                author: String = "", authorHandle: String = "", verdict: String = "", summary: String = "") {
         self.n = n
         self.sent = sent
         self.head = head
         self.positions = positions
         self.delivery = delivery
+        self.author = author
+        self.authorHandle = authorHandle
+        self.verdict = verdict
+        self.summary = summary
     }
 
-    enum CodingKeys: String, CodingKey { case n, sent, head, positions, delivery }
+    enum CodingKeys: String, CodingKey { case n, sent, head, positions, delivery, author, authorHandle, verdict, summary }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -338,6 +354,10 @@ public struct ReviewRound: Decodable, Equatable, Sendable {
         head = try c.value(.head, or: "")
         positions = try c.value(.positions, or: [:])
         delivery = try c.value(.delivery, or: "")
+        author = try c.value(.author, or: "")
+        authorHandle = try c.value(.authorHandle, or: "")
+        verdict = try c.value(.verdict, or: "")
+        summary = try c.value(.summary, or: "")
     }
 }
 
@@ -782,10 +802,11 @@ public struct ReviewRoundRow: Equatable, Sendable {
     public var title: String
     /// "not delivered: why", when the session was not reached.
     public var delivery: String?
+    public var summary: String? = nil
     /// Said while nobody has answered the round.
     public var unanswered: String?
-    /// A resend is offered where delivery is in doubt: it failed, or it was
-    /// never recorded and nobody answered.
+    /// Agent reviews forward results only. Operator rounds keep the normal resend action.
+    public var forwardLabel: String? = nil
     public var offersNotify: Bool
     /// Off while a resend of this round is in flight.
     public var notifyEnabled: Bool
@@ -794,6 +815,28 @@ public struct ReviewRoundRow: Equatable, Sendable {
 extension Review {
     public func roundRows(notifying: Set<Int>, strings: Strings) -> [ReviewRoundRow] {
         rounds.map { r in
+            if !r.author.isEmpty || !r.authorHandle.isEmpty {
+                let label: String
+                switch r.verdict {
+                case "approve": label = strings["review_approved"]
+                case "changes_requested": label = strings["review_changes_requested"]
+                default: label = strings["review_commented"]
+                }
+                let author = r.authorHandle.isEmpty ? r.author : r.authorHandle
+                let status: String?
+                switch r.delivery {
+                case "pending", "delivered": status = nil // Legacy reviews may have been auto-forwarded.
+                case "": status = strings["cross_review_forwarded"]
+                default: status = "\(strings["review_not_delivered"]) \(r.delivery)"
+                }
+                return ReviewRoundRow(
+                    n: r.n,
+                    title: "\(strings["review_round"]) \(r.n) · \(author) · \(label) · \(r.sent)",
+                    delivery: status, summary: r.summary.isEmpty ? nil : r.summary,
+                    unanswered: nil,
+                    forwardLabel: strings[r.delivery == "pending" ? "cross_review_forward" : "cross_review_forward_again"],
+                    offersNotify: false, notifyEnabled: !notifying.contains(r.n))
+            }
             let answered = comments.contains { $0.round == r.n && !replies(for: $0.id).isEmpty }
             return ReviewRoundRow(
                 n: r.n,

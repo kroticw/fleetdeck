@@ -95,9 +95,62 @@ final class ChatDraft {
 
     var dismissed: String?
     private(set) var commands = [ChatCommand]()
+    var contextHandles: [(handle: String, subtitle: String)] = []
+    var contextFiles: [String] = []
+    var contextCards: [(id: String, title: String)] = []
+    var contextDocs: [String] = []
+    var targetHandle: String?
+    var mentions: [String] = []
+
     var suggestions: [ChatCommand] {
-        guard !showModels, dismissed != text else { return [] }
+        guard !showModels, !showEfforts, !showPermissions, dismissed != text else { return [] }
         return ChatCommand.matches(text, commands)
+    }
+
+    var unifiedSuggestions: [ChatSuggestion] {
+        guard !showModels, !showEfforts, !showPermissions, dismissed != text else { return [] }
+        let cmds = suggestions
+        if !cmds.isEmpty {
+            return cmds.map { cmd in
+                // Pickers open locally; argument-taking engine commands keep a trailing space.
+                let picker = cmd.local?.hasPrefix("picker:") == true
+                return ChatSuggestion(kind: .command, label: "/" + cmd.name, hint: cmd.input?.hint ?? "",
+                                      subtitle: cmd.description ?? "",
+                                      replacement: "/" + cmd.name + (cmd.input == nil || picker ? "" : " "),
+                                      localAction: cmd.local, tokenRangeStart: 0)
+            }
+        }
+        guard let trigger = ChatLinks.activeTrigger(in: text) else { return [] }
+        let q = trigger.query.lowercased()
+        if trigger.prefix == "[[" {
+            var out: [ChatSuggestion] = []
+            for card in contextCards where q.isEmpty || card.id.lowercased().contains(q) || card.title.lowercased().contains(q) {
+                out.append(ChatSuggestion(kind: .card, label: "[[\(card.id)]]", subtitle: card.title,
+                                          replacement: "[[\(card.id)]] ", tokenRangeStart: trigger.startOffset))
+                if out.count >= 12 { break }
+            }
+            for doc in contextDocs where q.isEmpty || doc.lowercased().contains(q) {
+                out.append(ChatSuggestion(kind: .doc, label: "[[\(doc)]]", subtitle: "Document",
+                                          replacement: "[[\(doc)]] ", tokenRangeStart: trigger.startOffset))
+                if out.count >= 18 { break }
+            }
+            return out
+        }
+        if trigger.prefix == "@" {
+            var out: [ChatSuggestion] = []
+            for h in contextHandles where q.isEmpty || h.handle.lowercased().contains(q) {
+                let clean = h.handle.hasPrefix("@") ? h.handle : "@" + h.handle
+                out.append(ChatSuggestion(kind: .agent, label: clean, subtitle: h.subtitle,
+                                          replacement: clean + " ", tokenRangeStart: trigger.startOffset))
+            }
+            for file in contextFiles where q.isEmpty || file.lowercased().contains(q) {
+                out.append(ChatSuggestion(kind: .file, label: "@" + file, subtitle: "File",
+                                          replacement: "@" + file + " ", tokenRangeStart: trigger.startOffset))
+                if out.count >= 20 { break }
+            }
+            return out
+        }
+        return []
     }
 
     func updateCommands(_ next: [ChatCommand]) {
@@ -110,20 +163,60 @@ final class ChatDraft {
     }
 
     func dismissMenu() -> Bool {
-        guard showModels || !suggestions.isEmpty else { return false }
+        guard showModels || showEfforts || showPermissions || !unifiedSuggestions.isEmpty else { return false }
         dismissed = text
         showModels = false
+        showEfforts = false
+        showPermissions = false
+        return true
+    }
+
+    /// Opens a local picker for `/model`, `/effort`, `/permissions` typed without an argument.
+    /// Returns true when the draft was consumed by a picker instead of being sent.
+    func openPicker(for text: String) -> Bool {
+        switch text.trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "/model": showModels = true
+        case "/effort": showEfforts = true
+        case "/permissions": showPermissions = true
+        default: return false
+        }
+        self.text = ""
+        focus += 1
         return true
     }
 
     var index = 0
     var showModels = false
+    var showEfforts = false
+    var showPermissions = false
     var error = ""
     var height: CGFloat = 32
     var focus = 0
 
     func choose(_ command: ChatCommand) {
         text = "/" + command.name + (command.input == nil ? "" : " ")
+        dismissed = text
+        focus += 1
+    }
+
+    func applySuggestion(_ item: ChatSuggestion) {
+        if item.kind == .command {
+            text = item.replacement
+            if let local = item.localAction, local.hasPrefix("picker:"), openPicker(for: item.replacement) {
+                dismissed = nil
+                return
+            }
+        } else {
+            let safeOffset = max(0, min(text.count, item.tokenRangeStart))
+            let idx = text.index(text.startIndex, offsetBy: safeOffset)
+            text = String(text[..<idx]) + item.replacement
+            if item.kind == .agent {
+                targetHandle = item.label
+            } else if item.kind == .file {
+                let path = String(item.label.dropFirst())
+                if !mentions.contains(path) { mentions.append(path) }
+            }
+        }
         dismissed = text
         focus += 1
     }
@@ -204,9 +297,10 @@ final class ChatTextView: NSTextView {
 
 struct ChatInput: NSViewRepresentable {
     let draft: ChatDraft
-    let menu: [ChatCommand]
+    let menu: [ChatSuggestion]
     let blocked: Bool
     let send: () -> Void
+    var enqueue: (() -> Void)? = nil
     let paste: (([Data]) -> Void)?
 
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
@@ -271,13 +365,26 @@ struct ChatInput: NSViewRepresentable {
                 else { draft.index = (draft.index + (event.keyCode == 125 ? 1 : -1) + menu.count) % menu.count }
             case 53:
                 return draft.dismissMenu()
+            case 48:
+                // Tab completes the highlighted suggestion without running it, like a console.
+                guard !menu.isEmpty, menu.indices.contains(draft.index), draft.unifiedSuggestions == menu else { return false }
+                draft.applySuggestion(menu[draft.index])
             case 36, 76:
-                if event.isARepeat || draft.showModels { return true }
+                if event.isARepeat || draft.showModels || draft.showEfforts || draft.showPermissions { return true }
+                if event.modifierFlags.contains(.option), !event.modifierFlags.contains(.shift), menu.isEmpty {
+                    if let enqueue { enqueue() } else if !blocked { send() }
+                    return true
+                }
                 switch ChatKey.enter(marked: false, shift: event.modifierFlags.contains(.shift), menu: !menu.isEmpty, blocked: blocked) {
                 case .compose, .newline: return false
                 case .select:
-                    guard menu.indices.contains(draft.index), draft.suggestions == menu else { return true }
-                    draft.choose(menu[draft.index])
+                    guard menu.indices.contains(draft.index), draft.unifiedSuggestions == menu else { return true }
+                    let item = menu[draft.index]
+                    draft.applySuggestion(item)
+                    // Argument-less commands run immediately on Enter, like the CLI.
+                    if item.kind == .command, item.localAction == "exec" || item.localAction == "clear" || (item.localAction == nil && !item.replacement.hasSuffix(" ")) {
+                        send()
+                    }
                 case .send: send()
                 case .ignore: break
                 }

@@ -2,24 +2,34 @@ import AppKit
 import FleetdeckCore
 import SwiftUI
 
-/// The panel pins the presentation to the running session.
+/// Unified native chat and live terminal surface shared by Orchestrator, Session Sheet,
+/// Card Dock, and Review Dock across Claude Code, Codex, Junie, and Antigravity.
 struct ExecutorChat: View {
     let short: String
     let endpoints: PanelEndpoints
     let strings: Strings
     let snapshot: Snapshot?
     @Bindable var pending: RequestModel
-    let terminal: LiveTerminal?
+    // The sheet owns the terminal. SwiftUI can retain old view values
+    // while an update or an asynchronous chat read is still pending.
+    weak var terminal: LiveTerminal?
     let placed: (LiveTerminal) -> Void
+    var onOpenCard: ((String) -> Void)? = nil
+    var onOpenDoc: ((String) -> Void)? = nil
+    var defaultTarget: String? = nil
+
     @State private var history = ChatHistory()
     @State private var older = ""
     @State private var olderError = ""
     @State var draft = ChatDraft()
     @State private var controls: ChatControls?
+    @State private var queuedItems: [ChatControls.QueuedItem] = []
+    @State private var queuePaused = false
     @State private var sentAt: Date?
     @State private var changing = false
     @State private var stopping = false
     @State private var revision = 0
+    @State private var lastSeq: UInt64 = 0
     @State private var posting = false
     @State private var error = ""
     @State private var readError = ""
@@ -34,41 +44,112 @@ struct ExecutorChat: View {
     private var provider: String {
         if short.hasPrefix("antigravity:") { return "Antigravity" }
         if short.hasPrefix("codex:") { return "Codex" }
-        if short.hasPrefix("junie:") { return snapshot?.junieLabel(helper: false) ?? "Junie" }
+        if short.hasPrefix("junie:") { return snapshot?.junieChatLabel(short: short) ?? "Junie" }
         return "Claude Code"
     }
 
     private var agy: Bool { short.hasPrefix("antigravity:") }
     private var commands: [ChatCommand] { controls?.commands ?? [] }
-    private var suggestions: [ChatCommand] { draft.suggestions }
-    private var supported: Bool { !agy || ChatCommand.supported(draft.text, commands) }
-    private var busy: Bool { sentAt != nil || controls?.working == true }
+    private var unifiedSuggestions: [ChatSuggestion] { draft.unifiedSuggestions }
+    private var supported: Bool { commands.isEmpty || ChatCommand.supported(draft.text, commands) }
+    private var busy: Bool { sentAt != nil || controls?.working == true || state == .working }
+    private var sessionUsable: Bool { session?.isLive == true || session?.isResumable == true }
+    private var hasDraftContent: Bool {
+        !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.pictures.isEmpty
+    }
     private var canSend: Bool {
-        !posting && !changing && controls?.changing != true && !waiting && !draft.retryAvailable && supported &&
-        session?.isLive == true && (!agy || (!busy && controls != nil)) &&
-        (!draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.pictures.isEmpty)
+        !posting && !changing && controls?.changing != true && !waiting && !draft.retryAvailable &&
+        supported && sessionUsable && !busy && hasDraftContent
+    }
+    private var canSteer: Bool {
+        !posting && !changing && !waiting && busy && hasDraftContent &&
+        (controls?.canSteer != false)
+    }
+    private var canSendImmediate: Bool {
+        busy ? canSteer : canSend
+    }
+    private var canEnqueue: Bool {
+        !posting && busy && hasDraftContent && sessionUsable
     }
 
     private struct Message: Encodable, Sendable {
         var text = ""
         var interrupt = false
         var model: String?
+        var effort: String?
+        var permission: String?
+        var mode: String?
+        var target: String?
+        var mentions: [String]?
         var images: [ChatPicture.Payload]?
         var clientId: String?
     }
 
-    private func send(interrupt: Bool) {
-        guard !posting, interrupt || canSend else { return }
+    private struct QueueMutation: Encodable, Sendable {
+        var action: String
+        var id: String?
+        var text: String?
+        var clientId: String?
+        var target: String?
+        var mentions: [String]?
+        var images: [ChatPicture.Payload]?
+    }
+
+    private struct QueueResponse: Decodable, Sendable {
+        let queue: [ChatControls.QueuedItem]?
+        let queuePaused: Bool?
+    }
+
+    private func send(interrupt: Bool, mode: String? = nil) {
+        if mode == "queue" {
+            enqueueDraft()
+            return
+        }
+        if mode == "steer" {
+            guard canSteer else { return }
+        } else {
+            if !interrupt, draft.openPicker(for: draft.text) { return }
+            guard !posting, interrupt || canSend else { return }
+        }
         let pictures = interrupt ? [] : draft.pictures
-        let message = Message(text: interrupt ? "" : draft.text, interrupt: interrupt,
-                              images: pictures.isEmpty ? nil : pictures.map(\.payload),
-                              clientId: agy && !interrupt ? UUID().uuidString.lowercased() : nil)
+        let explicitTarget = interrupt ? nil : (draft.targetHandle ?? defaultTarget)
+        let clientID: String? = !interrupt ? UUID().uuidString.lowercased() : nil
+        let message = Message(
+            text: interrupt ? "" : draft.text,
+            interrupt: interrupt,
+            mode: mode,
+            target: explicitTarget,
+            mentions: draft.mentions.isEmpty ? nil : draft.mentions,
+            images: pictures.isEmpty ? nil : pictures.map(\.payload),
+            clientId: clientID
+        )
+        // Local console commands (/mcp, /status, …) never become user turns.
+        let isCommand = message.text.trimmingCharacters(in: .whitespaces).hasPrefix("/")
+        var optimisticID: String?
+        if !interrupt, let clientID, !isCommand, explicitTarget == nil {
+            // Show the message at once instead of after the POST and the next page read.
+            let id = "chat:" + clientID
+            optimisticID = id
+            history.insertOptimistic(ChatEntry(id: id, role: "user", text: message.text,
+                                               imageCount: pictures.isEmpty ? nil : pictures.count,
+                                               delivery: "sending", mentions: message.mentions))
+            if !pictures.isEmpty { draft.remember(pictures, clientID: clientID) }
+            scroll = ChatScroll()
+        }
+        if !interrupt {
+            draft.text = ""
+            draft.targetHandle = nil
+            draft.mentions = []
+            draft.pictures.removeAll()
+        }
         posting = true
         stopping = interrupt
-        if agy && !interrupt { sentAt = Date() }
+        if !interrupt { sentAt = Date() }
         error = ""
         draft.error = ""
         draft.showModels = false
+        draft.showEfforts = false
+        draft.showPermissions = false
         Task {
             let failure = await SessionSheetModel.post(endpoints.conversation(id: short), message)
             posting = false
@@ -76,15 +157,67 @@ struct ExecutorChat: View {
             if let failure {
                 sentAt = nil
                 stopping = false
+                if let optimisticID { history.removeEntry(id: optimisticID) }
+                if !interrupt, draft.text.isEmpty, draft.pictures.isEmpty {
+                    draft.text = message.text
+                    draft.pictures = pictures
+                }
                 error = failure.text + " " + strings["chat_again"]
             } else if !interrupt {
-                if draft.text == message.text { draft.text = "" }
                 if let id = message.clientId { draft.submitted(id, text: message.text, pictures: pictures) }
-                let ids = Set(pictures.map(\.id))
-                draft.pictures.removeAll { ids.contains($0.id) }
+                draft.focus += 1
+                if isCommand { sentAt = nil }
+                await fetchSnapshotPage()
+            }
+        }
+    }
+
+    private func enqueueDraft() {
+        guard canEnqueue else { return }
+        let pictures = draft.pictures
+        let payload = QueueMutation(
+            action: "enqueue",
+            text: draft.text,
+            clientId: UUID().uuidString.lowercased(),
+            target: draft.targetHandle ?? defaultTarget,
+            mentions: draft.mentions.isEmpty ? nil : draft.mentions,
+            images: pictures.isEmpty ? nil : pictures.map(\.payload)
+        )
+        posting = true
+        error = ""
+        Task {
+            let res = await mutateQueue(payload)
+            posting = false
+            if let res {
+                queuedItems = res.queue ?? []
+                queuePaused = res.queuePaused ?? false
+                draft.text = ""
+                draft.targetHandle = nil
+                draft.mentions = []
+                draft.pictures.removeAll()
                 draft.focus += 1
             }
         }
+    }
+
+    private func mutateQueue(_ body: QueueMutation) async -> QueueResponse? {
+        var req = URLRequest(url: endpoints.sessionQueue(id: short))
+        req.httpMethod = "POST"
+        req.timeoutInterval = 20
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONEncoder().encode(body)
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if (200..<300).contains(code) {
+                return try? JSONDecoder().decode(QueueResponse.self, from: data)
+            }
+            let said = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
+            error = said ?? "HTTP \(code)"
+        } catch {
+            self.error = error.localizedDescription
+        }
+        return nil
     }
 
     private func changeModel(_ id: String) {
@@ -97,8 +230,55 @@ struct ExecutorChat: View {
             changing = false
             if let failure { error = failure.text }
             revision += 1
+            await fetchSnapshotPage()
             draft.focus += 1
         }
+    }
+
+    private func changeEffort(_ effort: String) {
+        draft.showEfforts = false
+        guard !posting, !changing, !waiting, !busy, controls?.effort != effort else { return }
+        changing = true
+        error = ""
+        Task {
+            let failure = await SessionSheetModel.post(endpoints.conversation(id: short), Message(effort: effort))
+            changing = false
+            if let failure { error = failure.text }
+            revision += 1
+            await fetchSnapshotPage()
+            draft.focus += 1
+        }
+    }
+
+    private func changePermission(_ mode: String) {
+        draft.showPermissions = false
+        guard !posting, !changing, !waiting, controls?.session?.permissionMode != mode else { return }
+        changing = true
+        error = ""
+        Task {
+            let failure = await SessionSheetModel.post(endpoints.conversation(id: short), Message(permission: mode))
+            changing = false
+            if let failure { error = failure.text }
+            revision += 1
+            await fetchSnapshotPage()
+            draft.focus += 1
+        }
+    }
+
+    /// Runs a console command from the inspector as if typed.
+    private func runCommand(_ text: String) {
+        guard !posting, !waiting else { return }
+        draft.text = text
+        send(interrupt: false)
+    }
+
+    private var availableEfforts: [String] {
+        if let modelID = controls?.model,
+           let modelEfforts = controls?.models?.first(where: { $0.modelId == modelID })?.efforts,
+           !modelEfforts.isEmpty {
+            return modelEfforts
+        }
+        return controls?.efforts ?? []
     }
 
     var body: some View {
@@ -106,9 +286,9 @@ struct ExecutorChat: View {
             if showingTerminal, let terminal {
                 TerminalHost(terminal: terminal, placed: placed)
                     .id(ObjectIdentifier(terminal))
-                    .task {
+                    .task { [weak terminal] in
                         await Task.yield()
-                        guard showingTerminal, !Task.isCancelled else { return }
+                        guard !Task.isCancelled, showingTerminal, let terminal else { return }
                         terminal.window?.makeFirstResponder(terminal.terminal)
                     }
                 if !agy && waiting { RequestsView(model: pending, inChat: false) }
@@ -122,37 +302,157 @@ struct ExecutorChat: View {
         }
         .padding(.vertical, showingTerminal ? 0 : Design.gap)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: snapshot) { _, next in syncAutocompleteContext(next) }
+        .onAppear { syncAutocompleteContext(snapshot) }
+        .onChange(of: draft.text) { _, next in
+            if let trigger = ChatLinks.activeTrigger(in: next), trigger.prefix == "@" {
+                querySessionFiles(trigger.query)
+            }
+        }
         .task(id: short) {
             while !Task.isCancelled {
                 pending.pollRequests(nil)
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(for: .seconds(2))
             }
         }
-        .task(id: showingTerminal ? -1 : revision) {
-            guard !showingTerminal else { return }
-            let url = pageURL("")
-            while !Task.isCancelled {
-                let result: Result<ChatPage, Refusal> = await SessionSheetModel.get(url)
-                guard !Task.isCancelled else { return }
-                switch result {
-                case .success(let rows):
-                    readError = ""
-                    history.refresh(rows)
-                    if controls != rows.controls {
-                        controls = rows.controls
-                        draft.updateCommands(commands)
-                    }
-                    if !posting {
-                        sentAt = nil
-                        if controls?.working != true {
-                            stopping = false
-                            if agy { draft.settle(history.entries) }
-                        }
-                    }
-                case .failure(let failure): readError = failure.text
-                }
-                try? await Task.sleep(for: .seconds(1))
+        .task(id: showingTerminal ? "term" : "chat:\(short)") {
+            guard !showingTerminal, !short.isEmpty else { return }
+            await streamChatEvents()
+        }
+    }
+
+    private func syncAutocompleteContext(_ snap: Snapshot?) {
+        guard let snap else { return }
+        draft.contextCards = snap.cards.compactMap { c in
+            guard let id = c.id, !id.isEmpty else { return nil }
+            return (id: id, title: c.title ?? "")
+        }
+        var handles: [(handle: String, subtitle: String)] = []
+        if let card = snap.cards.first(where: { $0.session == short }) ?? snap.participation(of: short)?.card,
+           let cid = card.id, let team = snap.teams[cid] {
+            handles.append(("@team", strings["team_tab_all"]))
+            handles.append(("@lead", "Lead · \(card.executor ?? "claude")"))
+            for job in team.jobs ?? [] {
+                handles.append((job.displayHandle, "\(job.effectiveRole) · \(job.provider)"))
             }
+        }
+        draft.contextHandles = handles
+    }
+
+    private func querySessionFiles(_ query: String) {
+        let url = endpoints.sessionFiles(id: short, query: query)
+        Task {
+            struct Resp: Decodable, Sendable { let files: [String]? }
+            if case .success(let r) = await SessionSheetModel.get(url) as Result<Resp, Refusal> {
+                draft.contextFiles = r.files ?? []
+            }
+        }
+    }
+
+    private func applyPage(_ rows: ChatPage) {
+        readError = ""
+        history.refresh(rows)
+        if let ctrl = rows.controls {
+            if controls != ctrl {
+                controls = ctrl
+                draft.updateCommands(commands)
+            }
+            queuedItems = ctrl.queue ?? []
+            queuePaused = ctrl.queuePaused ?? false
+        }
+        if !posting {
+            sentAt = nil
+            if controls?.working != true {
+                stopping = false
+                draft.settle(history.entries)
+            }
+        }
+    }
+
+    private func fetchSnapshotPage() async {
+        let result: Result<ChatPage, Refusal> = await SessionSheetModel.get(pageURL(""))
+        guard !Task.isCancelled else { return }
+        switch result {
+        case .success(let rows): applyPage(rows)
+        case .failure(let failure): readError = failure.text
+        }
+    }
+
+    private func streamChatEvents() async {
+        await fetchSnapshotPage()
+        while !Task.isCancelled {
+            let wsURL = endpoints.chatWS(id: short, after: lastSeq)
+            let task = URLSession.shared.webSocketTask(with: wsURL)
+            task.resume()
+            var connectedOnce = false
+            while !Task.isCancelled {
+                do {
+                    let msg = try await task.receive()
+                    connectedOnce = true
+                    let data: Data
+                    switch msg {
+                    case .data(let d): data = d
+                    case .string(let s): data = Data(s.utf8)
+                    @unknown default: continue
+                    }
+                    guard let ev = try? JSONDecoder().decode(ChatStreamEvent.self, from: data) else { continue }
+                    if let seq = ev.seq, seq > lastSeq { lastSeq = seq }
+                    handleStreamEvent(ev)
+                } catch {
+                    break
+                }
+            }
+            task.cancel(with: .goingAway, reason: nil)
+            guard !Task.isCancelled else { return }
+            if !connectedOnce {
+                // Fallback periodic refresh if WebSocket is unavailable in a test stand.
+                await fetchSnapshotPage()
+                try? await Task.sleep(for: .seconds(1))
+            } else {
+                try? await Task.sleep(for: .milliseconds(350))
+            }
+        }
+    }
+
+    private func handleStreamEvent(_ ev: ChatStreamEvent) {
+        switch ev.kind {
+        case "snapshot":
+            applyPage(ChatPage(controls: ev.controls, entries: ev.entries, next: ev.next))
+            if let reqs = ev.requests { pending.applyStreamRequests(reqs) }
+            if let q = ev.queue { queuedItems = q }
+            if let p = ev.queuePaused { queuePaused = p }
+        case "text_delta":
+            if let itemID = ev.itemId, let delta = ev.delta {
+                history.applyDelta(itemID: itemID, delta: delta)
+            }
+        case "entry_upsert":
+            if let entry = ev.entry {
+                history.upsert(entry)
+            }
+        case "controls_updated":
+            if let ctrl = ev.controls {
+                controls = ctrl
+                draft.updateCommands(commands)
+                if !posting && !ctrl.working {
+                    sentAt = nil
+                    stopping = false
+                }
+            }
+        case "requests_updated":
+            if let reqs = ev.requests {
+                pending.applyStreamRequests(reqs)
+            }
+        case "queue_updated":
+            queuedItems = ev.queue ?? []
+            queuePaused = ev.queuePaused ?? false
+        case "view_changed":
+            if let mode = ev.viewMode {
+                pending.terminalMode = (mode == "terminal")
+            }
+        case "refresh":
+            Task { await fetchSnapshotPage() }
+        default:
+            break
         }
     }
 
@@ -162,6 +462,18 @@ struct ExecutorChat: View {
         url.queryItems = items
         url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         return url.url!
+    }
+
+    private func openWikiTarget(_ rawTarget: String) {
+        let target = rawTarget.removingPercentEncoding ?? rawTarget
+        if let snap = snapshot {
+            if let card = snap.cards.first(where: { $0.id == target || ($0.path ?? "").hasSuffix("/\(target).md") }),
+               let path = card.path {
+                onOpenCard?(path)
+                return
+            }
+        }
+        onOpenDoc?(target)
     }
 
     private var timeline: some View {
@@ -175,9 +487,10 @@ struct ExecutorChat: View {
                     }
                     ForEach(history.groups) { group in
                         if group.tools.isEmpty {
-                            ChatRow(entry: group.first, provider: provider, strings: strings, previews: draft.previews[group.first.id])
+                            ChatRow(entry: group.first, provider: provider, strings: strings,
+                                    previews: draft.previews[group.first.id], onWikiLink: openWikiTarget)
                         } else {
-                            ToolSummary(group: group, t: strings)
+                            ToolSummary(group: group, short: short, endpoints: endpoints, t: strings)
                         }
                     }
                     RequestsView(model: pending, inChat: true)
@@ -190,6 +503,7 @@ struct ExecutorChat: View {
             }
             .defaultScrollAnchor(.bottom, for: .alignment)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .simultaneousGesture(TapGesture().onEnded { _ = draft.dismissMenu() })
             .task(id: older) {
                 let cursor = older
                 guard !cursor.isEmpty else { return }
@@ -231,7 +545,7 @@ struct ExecutorChat: View {
     }
 
     private var modelName: String {
-        guard let controls else { return session?.model ?? provider }
+        guard let controls, !controls.model.isEmpty else { return session?.model ?? provider }
         return controls.models?.first { $0.modelId == controls.model }?.name ?? controls.model
     }
 
@@ -239,13 +553,14 @@ struct ExecutorChat: View {
         if waiting { return strings["dock_state_waiting"] }
         if stopping { return strings["chat_stopping"] }
         if changing || controls?.changing == true { return strings["chat_switching"] }
+        if session?.isResumable == true { return strings["dock_state_stopped"] }
         if busy {
             guard sentAt == nil || controls?.working == true, let last = history.groups.last else { return strings["chat_wait"] }
             if last.first.role == "assistant" { return strings["chat_replying"] }
             if let tool = last.current { return tool.label(strings) }
             return strings["chat_wait"]
         }
-        if agy && controls != nil || state == .idle { return strings["chat_ready"] }
+        if controls != nil || state == .idle { return strings["chat_ready"] }
         return strings[state.wordKey]
     }
 
@@ -254,7 +569,8 @@ struct ExecutorChat: View {
             if busy && !waiting || changing {
                 ProgressView().controlSize(.small)
             } else {
-                Circle().fill(waiting ? Design.attn : Design.ok).frame(width: 7, height: 7)
+                Circle().fill(waiting ? Design.attn : (session?.isResumable == true ? Design.textMuted : Design.ok))
+                    .frame(width: 7, height: 7)
             }
             Text(status).lineLimit(2)
             if busy, !waiting, let start = sentAt ?? controls?.started.map({ Date(timeIntervalSince1970: Double($0) / 1000) }) {
@@ -263,8 +579,60 @@ struct ExecutorChat: View {
         }.font(Design.ui(Design.fsSm, .medium)).foregroundStyle(Design.textMuted)
     }
 
+    @ViewBuilder private var queueDrawer: some View {
+        if !queuedItems.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Label(queuePaused ? strings["chat_queue_paused"] : "\(strings["chat_queue_title"]) (\(queuedItems.count))",
+                          systemImage: queuePaused ? "pause.circle.fill" : "tray.full")
+                        .font(Design.ui(Design.fsXs, .semibold))
+                        .foregroundStyle(queuePaused ? Design.attn : Design.textMuted)
+                    Spacer()
+                    if queuePaused {
+                        Button(strings["chat_queue_resume"]) {
+                            Task {
+                                if let res = await mutateQueue(QueueMutation(action: "resume")) {
+                                    queuedItems = res.queue ?? []
+                                    queuePaused = res.queuePaused ?? false
+                                }
+                            }
+                        }
+                        .buttonStyle(ChipButtonStyle())
+                    }
+                }
+                ForEach(queuedItems) { item in
+                    HStack(spacing: 8) {
+                        if let target = item.target, !target.isEmpty {
+                            Text(target).font(Design.mono(Design.fs2xs, .semibold)).foregroundStyle(accent.strong)
+                        }
+                        Text(item.text).font(Design.ui(Design.fsXs)).lineLimit(1).truncationMode(.tail)
+                        Spacer(minLength: 4)
+                        Button {
+                            Task {
+                                if let res = await mutateQueue(QueueMutation(action: "remove", id: item.id)) {
+                                    queuedItems = res.queue ?? []
+                                    queuePaused = res.queuePaused ?? false
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "xmark").font(.caption2)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Design.textMuted)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Design.neutralSoft, in: RoundedRectangle(cornerRadius: 7))
+                }
+            }
+            .padding(8)
+            .background(Design.surface, in: RoundedRectangle(cornerRadius: 10))
+        }
+    }
+
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
+            queueDrawer
             if !readError.isEmpty { Text(readError).foregroundStyle(Design.danger) }
             if !error.isEmpty { Text(error).foregroundStyle(Design.danger) }
             if !draft.error.isEmpty { Text(draft.error).foregroundStyle(Design.danger) }
@@ -280,17 +648,29 @@ struct ExecutorChat: View {
                     .font(.callout).foregroundStyle(Design.attn)
             } else {
                 if !draft.pictures.isEmpty { thumbnails }
-                if draft.showModels, let controls { modelList(controls) }
-                else if !suggestions.isEmpty { commandList }
+                if !unifiedSuggestions.isEmpty { suggestionList }
                 else if !supported && draft.dismissed != draft.text {
                     Text(strings["chat_unavailable"]).font(.callout).foregroundStyle(Design.attn)
                 } else if let command = commands.first(where: { draft.text == "/" + $0.name + " " }),
                           let hint = command.input?.hint {
                     Text("\(strings["chat_arguments"]) · \(hint)").font(.callout).foregroundStyle(Design.textMuted)
                 }
-                ChatInput(draft: draft, menu: suggestions, blocked: !canSend,
-                          send: { send(interrupt: false) },
-                          paste: controls?.images == true ? { draft.add($0, clipboard: true, strings: strings) } : nil)
+                ChatInput(draft: draft, menu: unifiedSuggestions, blocked: !(canSendImmediate || canEnqueue),
+                          send: {
+                              if busy {
+                                  send(interrupt: false, mode: "steer")
+                              } else {
+                                  send(interrupt: false)
+                              }
+                          },
+                          enqueue: {
+                              if busy {
+                                  if canEnqueue { send(interrupt: false, mode: "queue") }
+                              } else {
+                                  send(interrupt: false)
+                              }
+                          },
+                          paste: { draft.add($0, clipboard: true, strings: strings) })
                     .onAppear { pending.chatDraft = draft }
                     .task {
                         await Task.yield()
@@ -300,40 +680,96 @@ struct ExecutorChat: View {
                     .frame(height: draft.height)
                     .overlay(alignment: .topLeading) {
                         if draft.text.isEmpty {
-                            Text(strings["chat_message"]).font(Design.ui(15)).padding(5)
+                            Text(strings["chat_message_hint"]).font(Design.ui(15)).padding(5).lineLimit(1)
                                 .foregroundStyle(Design.textFaint).allowsHitTesting(false)
                         }
                     }
                     .accessibilityLabel(strings["chat_message"])
             }
             if session != nil { progress }
-            HStack(spacing: 6) {
-                if controls?.images == true {
+            if let meta = controls?.session {
+                SessionStatusLine(meta: meta, strings: strings, commands: commands,
+                                  change: changePermission, run: runCommand)
+                    .popover(isPresented: $draft.showPermissions, arrowEdge: .top) {
+                        permissionList(meta.availablePermissions ?? [])
+                            .padding(14)
+                            .frame(minWidth: 260)
+                    }
+            }
+            HStack(spacing: 8) {
+                if controls?.images != false {
                     icon("paperclip", strings["chat_attach"]) { draft.pick(strings) }
                         .disabled(waiting || posting || draft.pictures.count >= 4)
                 }
                 if let controls, !(controls.models ?? []).isEmpty {
-                    Button { draft.showModels.toggle() } label: {
-                        HStack(spacing: 4) {
+                    Button {
+                        draft.showEfforts = false
+                        draft.showPermissions = false
+                        draft.showModels.toggle()
+                    } label: {
+                        HStack(spacing: 5) {
                             Text(modelName).lineLimit(1).truncationMode(.middle)
                             Image(systemName: "chevron.up.chevron.down").font(.caption)
-                        }.padding(.horizontal, 8).frame(minHeight: 36)
-                            .background(Design.neutralSoft, in: Capsule()).contentShape(Capsule())
+                        }
+                        .font(Design.ui(13.5, .medium))
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 36)
+                        .background(Design.neutralSoft, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Design.border, lineWidth: 1))
+                        .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain).help(strings["chat_models"])
+                    .buttonStyle(.plain)
+                    .help(strings["chat_models"])
                     .disabled(busy || waiting || changing || posting || controls.changing)
+                    .popover(isPresented: $draft.showModels, arrowEdge: .top) {
+                        modelList(controls)
+                            .padding(14)
+                            .frame(width: 300)
+                    }
                 } else {
-                    Text(modelName).lineLimit(1).truncationMode(.middle)
+                    Text(modelName).font(Design.ui(13.5, .medium)).lineLimit(1).truncationMode(.middle)
+                }
+                if !availableEfforts.isEmpty {
+                    Button {
+                        draft.showModels = false
+                        draft.showPermissions = false
+                        draft.showEfforts.toggle()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(controls?.effort ?? strings["chat_effort"]).lineLimit(1)
+                            Image(systemName: "chevron.up.chevron.down").font(.caption)
+                        }
+                        .font(Design.ui(13.5, .medium))
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 36)
+                        .background(Design.neutralSoft, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Design.border, lineWidth: 1))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(strings["chat_effort"])
+                    .disabled(busy || waiting || changing || posting || controls?.changing == true)
+                    .popover(isPresented: $draft.showEfforts, arrowEdge: .top) {
+                        effortList(availableEfforts)
+                            .padding(14)
+                            .frame(width: 220)
+                    }
                 }
                 Spacer(minLength: 0)
-                if agy || short.hasPrefix("codex:") {
-                    icon("stop.fill", strings["agy_interrupt"]) { send(interrupt: true) }
-                        .disabled(posting || stopping || session == nil || (agy ? !busy : state == .idle))
+                if busy {
+                    Button(strings["chat_queue_add"]) { send(interrupt: false, mode: "queue") }
+                        .buttonStyle(CapsuleButtonStyle(height: 36))
+                        .help(strings["chat_queue_hint"])
+                        .disabled(!canEnqueue)
                 }
-                icon("arrow.up", strings["request_send"], primary: true) { send(interrupt: false) }
-                    .disabled(!canSend)
+                icon("stop.fill", strings["agy_interrupt"]) { send(interrupt: true) }
+                    .disabled(posting || stopping || session == nil || !busy)
+                icon("arrow.up", strings[busy ? "chat_send_now_hint" : "request_send"], primary: true) {
+                    send(interrupt: false, mode: busy ? "steer" : nil)
+                }
+                .disabled(!canSendImmediate)
             }
-            .font(Design.ui(Design.fsSm, .medium))
+            .font(Design.ui(13.5, .medium))
         }
         .padding(12)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Design.radiusXl))
@@ -343,7 +779,7 @@ struct ExecutorChat: View {
         Button(action: action) {
             Image(systemName: name).font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(primary ? Color.white : Design.text)
-                .frame(width: 40, height: 40)
+                .frame(width: 38, height: 38)
                 .background(primary ? accent.color : Design.neutralSoft, in: Circle())
                 .contentShape(Circle())
         }.buttonStyle(.plain).fixedSize().help(label).accessibilityLabel(label)
@@ -386,29 +822,89 @@ struct ExecutorChat: View {
         }
     }
 
-    private var commandList: some View {
-        let items = suggestions
-        return VStack(alignment: .leading) {
-            Text(strings["chat_commands"]).font(.callout.bold())
+    private func effortList(_ efforts: [String]) -> some View {
+        VStack(alignment: .leading) {
+            Text(strings["chat_effort"]).font(.callout.bold())
+            VStack(spacing: 3) {
+                ForEach(efforts, id: \.self) { eff in
+                    Button { changeEffort(eff) } label: {
+                        HStack {
+                            Text(eff)
+                            Spacer()
+                            if controls?.effort == eff { Image(systemName: "checkmark").foregroundStyle(accent.color) }
+                        }.padding(8).background(controls?.effort == eff ? accent.soft : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func permissionList(_ modes: [String]) -> some View {
+        VStack(alignment: .leading) {
+            Text(strings["chat_permissions"]).font(.callout.bold())
+            if modes.isEmpty {
+                Text(controls?.session?.permissionMode ?? "—").foregroundStyle(Design.textMuted)
+            }
+            VStack(spacing: 3) {
+                ForEach(modes, id: \.self) { mode in
+                    let current = controls?.session?.permissionMode == mode
+                    Button { changePermission(mode) } label: {
+                        HStack {
+                            Text(mode).font(.body.monospaced())
+                            Spacer()
+                            if current { Image(systemName: "checkmark").foregroundStyle(accent.color) }
+                        }.padding(8).background(current ? accent.soft : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var suggestionList: some View {
+        let items = unifiedSuggestions
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(items.first?.kind == .command ? strings["chat_commands"] : strings["chat_mentions"])
+                    .font(Design.ui(13.5, .semibold))
+                Spacer()
+                if items.first?.kind == .command {
+                    Text(strings["chat_slash_keys"]).font(Design.ui(11.5)).foregroundStyle(Design.textFaint)
+                }
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 3) {
-                        ForEach(Array(items.enumerated()), id: \.offset) { offset, command in
-                            Button { draft.choose(command) } label: {
-                                HStack {
-                                    Text("/" + command.name).font(.body.monospaced().bold())
-                                    Text(command.description ?? "").foregroundStyle(Design.textMuted).lineLimit(2)
-                                    Spacer()
-                                }.padding(9).background(draft.index == offset ? accent.soft : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-                                    .contentShape(Rectangle())
+                        ForEach(Array(items.enumerated()), id: \.offset) { offset, item in
+                            Button { draft.applySuggestion(item) } label: {
+                                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                    Text(item.label).font(Design.mono(13.5, .semibold))
+                                        .frame(minWidth: item.kind == .command ? 124 : 0, alignment: .leading)
+                                    if !item.hint.isEmpty {
+                                        Text(item.hint).font(Design.mono(12)).foregroundStyle(Design.textFaint)
+                                    }
+                                    if !item.subtitle.isEmpty {
+                                        Text(item.subtitle).font(Design.ui(13)).foregroundStyle(Design.textMuted).lineLimit(1).truncationMode(.tail)
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(draft.index == offset ? accent.soft : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                                .contentShape(Rectangle())
                             }.buttonStyle(.plain).id(offset)
                         }
                     }
                 }
                 .onChange(of: draft.index) { _, value in proxy.scrollTo(value) }
-                .frame(height: min(175, CGFloat(items.count) * 46))
+                .frame(height: min(260, CGFloat(items.count) * 35))
             }
         }
+        .padding(10)
+        .background(Design.surfaceRaised, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Design.borderStrong, lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.24), radius: 12, y: 4)
     }
 }
 
@@ -417,6 +913,7 @@ private struct ChatRow: View {
     let provider: String
     let strings: Strings
     let previews: [NSImage]?
+    var onWikiLink: ((String) -> Void)? = nil
     @Environment(\.accent) private var accent
 
     @ViewBuilder var body: some View {
@@ -425,6 +922,8 @@ private struct ChatRow: View {
             DisclosureGroup(strings["chat_assignment"]) {
                 Text(verbatim: entry.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
             }.font(.callout).foregroundStyle(Design.textMuted)
+        case "thinking":
+            ThinkingRow(entry: entry, strings: strings)
         case "user":
             VStack(alignment: .leading, spacing: 5) {
                 if let previews {
@@ -438,14 +937,29 @@ private struct ChatRow: View {
                     Label("\(strings["chat_images"]) · \(count)", systemImage: "photo")
                 }
                 if !entry.text.isEmpty { Text(verbatim: entry.text).textSelection(.enabled).font(Design.ui(14)) }
+                if entry.delivery == "sending" {
+                    Text(strings["chat_sending"]).font(Design.ui(Design.fs2xs)).foregroundStyle(Design.textFaint)
+                }
             }
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .background(accent.soft, in: RoundedRectangle(cornerRadius: Design.radiusLg))
+                .opacity(entry.delivery == "sending" ? 0.7 : 1)
                 .padding(.leading, 26).frame(maxWidth: .infinity, alignment: .trailing)
+        case "system":
+            VStack(alignment: .leading, spacing: 4) {
+                Label("fleetdeck", systemImage: "terminal").font(Design.ui(Design.fs2xs, .semibold)).foregroundStyle(Design.textFaint)
+                MarkdownFlow(text: MarkdownRenderer.render(Markdown.parse(entry.text), images: [:], style: .doc)) { _ in }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Design.neutralSoft, in: RoundedRectangle(cornerRadius: Design.radius))
         case "assistant":
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text(provider).font(Design.ui(Design.fsSm, .semibold))
+                    if entry.streaming == true {
+                        ProgressView().controlSize(.mini)
+                    }
                     Spacer()
                     Button {
                         NSPasteboard.general.clearContents()
@@ -453,11 +967,27 @@ private struct ChatRow: View {
                     } label: { Image(systemName: "doc.on.doc") }
                     .buttonStyle(.plain).help(strings["chat_copy"]).accessibilityLabel(strings["chat_copy"])
                 }.foregroundStyle(Design.textMuted)
-                MarkdownFlow(text: MarkdownRenderer.render(Markdown.parse(entry.text), images: [:], style: .doc)) { url in
+                MarkdownFlow(text: MarkdownRenderer.render(Markdown.parse(ChatLinks.enrichMarkdown(entry.text)), images: [:], style: .doc)) { url in
+                    if url.scheme?.lowercased() == "fleetdeck", url.host?.lowercased() == "wiki" {
+                        let target = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                        if !target.isEmpty { onWikiLink?(target) }
+                        return
+                    }
                     guard let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme) else { return }
                     NSWorkspace.shared.open(url)
                 }
             }
+        case "team":
+            HStack(spacing: 8) {
+                Image(systemName: "person.2.fill").foregroundStyle(accent.strong)
+                if let msg = entry.teamMessage {
+                    Text("\(msg.from) → \(msg.to)").font(Design.mono(Design.fsXs, .semibold)).foregroundStyle(accent.strong)
+                }
+                Text(verbatim: entry.text).font(Design.ui(Design.fsSm)).textSelection(.enabled)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Design.neutralSoft, in: RoundedRectangle(cornerRadius: Design.radius))
         case "cancelled":
             Label(strings["chat_cancelled"], systemImage: "stop.circle").foregroundStyle(Design.textMuted)
         case "expiredPermission":
@@ -474,22 +1004,81 @@ private struct ChatRow: View {
     }
 }
 
+/// Live auto-collapsing model reasoning block: stays open while actively
+/// streaming thoughts, then collapses to a compact clickable summary row once
+/// the answer or tool call begins.
+private struct ThinkingRow: View {
+    let entry: ChatEntry
+    let strings: Strings
+    @State private var manualOpen: Bool?
+    @Environment(\.accent) private var accent
+
+    private var live: Bool { entry.streaming == true }
+    private var expanded: Bool { manualOpen ?? live }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                manualOpen = !expanded
+            } label: {
+                HStack(spacing: 7) {
+                    if live {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: "brain")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(accent.strong)
+                    }
+                    Text(strings[live ? "chat_thinking_live" : "chat_thinking_done"])
+                        .font(Design.ui(13, .semibold))
+                        .foregroundStyle(live ? accent.strong : Design.textMuted)
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Design.textFaint)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .frame(minHeight: 28)
+                .background(Design.neutralSoft, in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+
+            if expanded, !entry.text.isEmpty {
+                Text(verbatim: entry.text)
+                    .font(Design.ui(13))
+                    .foregroundStyle(Design.textMuted)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 12)
+                    .overlay(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(live ? accent.color.opacity(0.6) : Design.borderStrong)
+                            .frame(width: 3)
+                    }
+            }
+        }
+        .onChange(of: live) { wasLive, isLive in
+            // Auto-collapse once reasoning ends unless the user opened it after completion.
+            if wasLive && !isLive && manualOpen == nil {
+                manualOpen = false
+            }
+        }
+    }
+}
+
 private struct ToolSummary: View {
     let group: ChatGroup
+    let short: String
+    let endpoints: PanelEndpoints
     let t: Strings
 
     var body: some View {
         DisclosureGroup {
-            VStack(alignment: .leading, spacing: Design.gap) {
+            VStack(alignment: .leading, spacing: 8) {
                 ForEach(group.tools) { entry in
-                    let tool = ChatTool(entry.text)
-                    let steps = (entry.toolSteps ?? [tool.status]).map { t["chat_\(ChatTool("tool " + $0).status)"] }
-                    HStack(alignment: .firstTextBaseline) {
-                        Image(systemName: tool.failed ? "exclamationmark.circle" : "chevron.right")
-                        Text(t["chat_\(tool.action)"]).fontWeight(.medium)
-                        Text(steps.joined(separator: " → "))
-                    }
-                    .foregroundStyle(tool.failed ? Design.danger : Design.textMuted)
+                    ToolDetailCard(entry: entry, short: short, endpoints: endpoints, t: t)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
@@ -497,10 +1086,113 @@ private struct ToolSummary: View {
             HStack(spacing: 6) {
                 Image(systemName: group.failed ? "exclamationmark.triangle" : "wrench.and.screwdriver")
                 Text("\(t["chat_done"]) \(group.completed)/\(group.tools.count)")
+                if group.totalAdditions > 0 || group.totalDeletions > 0 {
+                    Text("+\(group.totalAdditions)").foregroundStyle(Design.ok).monospacedDigit()
+                    Text("-\(group.totalDeletions)").foregroundStyle(Design.danger).monospacedDigit()
+                }
                 if group.failed { Text(t["chat_failed"]).bold() }
                 if let current = group.current { Text(current.label(t)).foregroundStyle(Design.text) }
             }.foregroundStyle(group.failed ? Design.danger : Design.textMuted)
         }
-        .font(Design.ui(Design.fsXs))
+        .font(Design.ui(13))
+    }
+}
+
+private struct ToolDetailCard: View {
+    let entry: ChatEntry
+    let short: String
+    let endpoints: PanelEndpoints
+    let t: Strings
+    @State private var showDiff = false
+    @State private var fullOutput: String?
+    @State private var loadingOutput = false
+
+    var body: some View {
+        let tool = ChatTool(entry.text, detail: entry.tool)
+        let detail = entry.tool
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: tool.failed ? "exclamationmark.circle.fill" : "chevron.right")
+                    .foregroundStyle(tool.failed ? Design.danger : Design.textMuted)
+                Text(detail?.name ?? t["chat_\(tool.action)"]).fontWeight(.semibold)
+                if let target = detail?.target, !target.isEmpty {
+                    Text(target).font(Design.mono(Design.fs2xs)).foregroundStyle(Design.text).lineLimit(1).truncationMode(.middle)
+                }
+                if let add = detail?.additions, let del = detail?.deletions, (add > 0 || del > 0) {
+                    Text("+\(add)").foregroundStyle(Design.ok).monospacedDigit()
+                    Text("-\(del)").foregroundStyle(Design.danger).monospacedDigit()
+                }
+                if let dur = detail?.durationMs, dur > 0 {
+                    Text("\(dur)ms").font(Design.mono(Design.fs2xs)).foregroundStyle(Design.textFaint)
+                }
+                Spacer(minLength: 4)
+                if let diff = detail?.diff, !diff.isEmpty {
+                    Button(t["chat_tool_diff"]) { showDiff.toggle() }.buttonStyle(ChipButtonStyle())
+                }
+                if detail?.hasFullOutput == true {
+                    Button(t["chat_tool_output"]) { loadOutput() }
+                        .buttonStyle(ChipButtonStyle())
+                        .disabled(loadingOutput)
+                }
+            }
+            if let errTail = detail?.errorTail, !errTail.isEmpty {
+                Text(verbatim: errTail)
+                    .font(Design.mono(Design.fs2xs))
+                    .foregroundStyle(Design.danger)
+                    .textSelection(.enabled)
+                    .padding(6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Design.neutralSoft, in: RoundedRectangle(cornerRadius: 6))
+            }
+            if showDiff, let diff = detail?.diff, !diff.isEmpty {
+                ScrollView(.horizontal) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        ForEach(Array(diff.components(separatedBy: "\n").enumerated()), id: \.offset) { _, line in
+                            Text(verbatim: line)
+                                .font(Design.mono(Design.fs2xs))
+                                .foregroundStyle(diffColor(line))
+                        }
+                    }
+                    .padding(6)
+                }
+                .frame(maxHeight: 220)
+                .background(Design.surface, in: RoundedRectangle(cornerRadius: 6))
+            }
+            if let fullOutput {
+                ScrollView {
+                    Text(verbatim: fullOutput)
+                        .font(Design.mono(Design.fs2xs))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(6)
+                }
+                .frame(maxHeight: 220)
+                .background(Design.surface, in: RoundedRectangle(cornerRadius: 6))
+            }
+        }
+        .padding(.vertical, 3)
+    }
+
+    private func diffColor(_ line: String) -> Color {
+        if line.hasPrefix("+") && !line.hasPrefix("+++") { return Design.ok }
+        if line.hasPrefix("-") && !line.hasPrefix("---") { return Design.danger }
+        if line.hasPrefix("@@") { return Design.attn }
+        return Design.textMuted
+    }
+
+    private func loadOutput() {
+        if fullOutput != nil {
+            fullOutput = nil
+            return
+        }
+        loadingOutput = true
+        let url = endpoints.toolOutput(id: short, itemID: entry.id)
+        Task {
+            struct Resp: Decodable, Sendable { let output: String? }
+            if case .success(let r) = await SessionSheetModel.get(url) as Result<Resp, Refusal> {
+                fullOutput = r.output ?? ""
+            }
+            loadingOutput = false
+        }
     }
 }

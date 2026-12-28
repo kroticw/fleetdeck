@@ -29,21 +29,33 @@ func Dir(boardDir, cardID string) string {
 }
 
 type Comment struct {
-	ID       string `json:"id"`
-	Round    int    `json:"round"`
-	ReplyTo  string `json:"replyTo"`
-	Anchor   Anchor `json:"anchor"`
-	Body     string `json:"body"`
-	Created  string `json:"created"`
-	Resolved bool   `json:"resolved"`
+	ID           string `json:"id"`
+	Round        int    `json:"round"`
+	ReplyTo      string `json:"replyTo"`
+	Anchor       Anchor `json:"anchor"`
+	Body         string `json:"body"`
+	Created      string `json:"created"`
+	Resolved     bool   `json:"resolved"`
+	Author       string `json:"author,omitempty"`
+	AuthorHandle string `json:"authorHandle,omitempty"`
 }
 
 type Round struct {
-	N         int                 `json:"n"`
-	Sent      string              `json:"sent"`
-	Head      string              `json:"head"`
-	Positions map[string]Position `json:"positions"`
-	Delivery  string              `json:"delivery"`
+	N            int                 `json:"n"`
+	Sent         string              `json:"sent"`
+	Head         string              `json:"head"`
+	Positions    map[string]Position `json:"positions"`
+	Delivery     string              `json:"delivery"`
+	Author       string              `json:"author,omitempty"`
+	AuthorHandle string              `json:"authorHandle,omitempty"`
+	Verdict      string              `json:"verdict,omitempty"`
+	Summary      string              `json:"summary,omitempty"`
+}
+
+// AgentFinding is one inline file/line comment submitted by a cross-model reviewer.
+type AgentFinding struct {
+	Anchor Anchor
+	Body   string
 }
 
 // Comments is the operator's file. Only the panel writes it; the agent reads
@@ -212,4 +224,40 @@ func (c *Comments) SetDelivery(n int, delivery string) {
 			c.Rounds[i].Delivery = delivery
 		}
 	}
+}
+
+// SubmitAgentReview appends a completed cross-model review round and its inline
+// findings without touching any unsent operator drafts in round 0.
+func (c *Comments) SubmitAgentReview(author, handle, verdict, summary, head, sent string, findings []AgentFinding, positions map[string]Position) (int, []string) {
+	if c.NextID == 0 {
+		c.NextID = 1
+	}
+	n := len(c.Rounds) + 1
+	var ids []string
+	for _, f := range findings {
+		id := "c" + strconv.Itoa(c.NextID)
+		c.NextID++
+		ids = append(ids, id)
+		c.Comments = append(c.Comments, Comment{
+			ID:           id,
+			Round:        n,
+			Anchor:       f.Anchor,
+			Body:         f.Body,
+			Created:      sent,
+			Author:       author,
+			AuthorHandle: handle,
+		})
+	}
+	c.Rounds = append(c.Rounds, Round{
+		N:            n,
+		Sent:         sent,
+		Head:         head,
+		Positions:    positions,
+		Delivery:     "pending",
+		Author:       author,
+		AuthorHandle: handle,
+		Verdict:      verdict,
+		Summary:      summary,
+	})
+	return n, ids
 }

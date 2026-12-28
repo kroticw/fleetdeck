@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/coder/websocket"
@@ -140,5 +141,68 @@ func TestManagedHistoryAcrossFiftyTurns(t *testing.T) {
 	older, err := readHistory(t.Context(), native, nativeThread, head.Next, 50)
 	if err != nil || len(older.Entries) != 20 || older.Next != "" || older.Entries[0].Text != "1" || older.Entries[19].Text != "reply 10" {
 		t.Fatal("older", len(older.Entries), older.Next, err)
+	}
+}
+
+func TestStructuredToolHistoryAndOutputs(t *testing.T) {
+	exitOne := 1
+	dur := int64(240)
+	native := historyNative(t, []map[string]any{
+		{
+			"id":     "t1",
+			"status": "completed",
+			"items": []any{
+				user("fix build"),
+				map[string]any{
+					"type":             "commandExecution",
+					"id":               "cmd-1",
+					"command":          "go test ./...",
+					"cwd":              "/repo",
+					"status":           "completed",
+					"exitCode":         exitOne,
+					"durationMs":       dur,
+					"aggregatedOutput": "FAIL\nAuthorization: Bearer topsecret999\nexit status 1\n",
+				},
+				map[string]any{
+					"type":   "fileChange",
+					"id":     "fc-1",
+					"status": "completed",
+					"changes": []map[string]any{
+						{"path": "/repo/internal/app.go", "diff": "@@ -1 +1,2 @@\n-old\n+new\n+line2\n"},
+					},
+				},
+				map[string]any{
+					"type":   "mcpToolCall",
+					"id":     "mcp-1",
+					"server": "fleetdeck",
+					"tool":   "team_status",
+					"status": "completed",
+				},
+				agent("fixed", "final_answer"),
+			},
+		},
+	}, false)
+	outputs := map[string]string{}
+	h, err := readHistoryWithCWD(t.Context(), native, nativeThread, "/repo", "", 20, outputs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h.Entries) != 5 {
+		t.Fatalf("entries = %d", len(h.Entries))
+	}
+	cmdRow := h.Entries[1]
+	if cmdRow.Role != "tool" || cmdRow.Tool == nil || cmdRow.Tool.Status != "failed" || cmdRow.Tool.DurationMs != 240 || !cmdRow.Tool.HasFullOutput {
+		t.Fatalf("command row: %+v", cmdRow)
+	}
+	if got := outputs["cmd-1"]; got == "" || strings.Contains(got, "topsecret999") || !strings.Contains(got, "[redacted]") {
+		t.Fatalf("missing or unredacted cached output: %q", got)
+	}
+	fcRow := h.Entries[2]
+	if fcRow.Tool == nil || fcRow.Tool.Target != "internal/app.go" || fcRow.Tool.Additions != 2 || fcRow.Tool.Deletions != 1 {
+		t.Fatalf("fileChange row: %+v", fcRow.Tool)
+	}
+	mcpRow := h.Entries[3]
+	if mcpRow.Tool == nil || mcpRow.Tool.Name != "fleetdeck/team_status" {
+		t.Fatalf("mcp row: %+v", mcpRow.Tool)
 	}
 }

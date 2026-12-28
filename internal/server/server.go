@@ -26,6 +26,7 @@ import (
 
 	"github.com/kroticw/fleetdeck/internal/board"
 	"github.com/kroticw/fleetdeck/internal/buildinfo"
+	"github.com/kroticw/fleetdeck/internal/chathub"
 	"github.com/kroticw/fleetdeck/internal/domains"
 	"github.com/kroticw/fleetdeck/internal/executor"
 	"github.com/kroticw/fleetdeck/internal/orchestrator"
@@ -268,9 +269,16 @@ type Deps struct {
 	// next: what this panel owns is left for it rather than put out.
 	HandOver func()
 
-	AntigravityChat func(context.Context, executor.Key, executor.ChatAction) error
-	Conversation    func(context.Context, string, string) (executor.HistoryPage, error)
-	InterruptTurn   func(context.Context, string) error
+	AntigravityChat   func(context.Context, executor.Key, executor.ChatAction) error
+	SessionChat       func(ctx context.Context, fleetName string, key executor.Key, action executor.ChatAction) error
+	SwitchSessionView func(ctx context.Context, session, mode string, interrupt bool) error
+	ToolOutput        func(ctx context.Context, session, itemID string) (string, error)
+	SessionFiles      func(ctx context.Context, session, query string) ([]string, error)
+	DrainSessionQueue func(ctx context.Context, session string)
+	ChatBroker        *chathub.Broker
+	SessionQueue      *chathub.QueueManager
+	Conversation      func(context.Context, string, string) (executor.HistoryPage, error)
+	InterruptTurn     func(context.Context, string) error
 	// SessionRequests lists what a session waits on, and RespondRequest
 	// answers one. Nil on a panel without Codex.
 	SessionRequests func(ctx context.Context, session string) ([]codexruntime.PendingRequest, error)
@@ -418,9 +426,15 @@ func (d Deps) routes() *http.ServeMux {
 	mux.HandleFunc("GET /api/orchestrator", d.handleOrchestratorPreview)
 	mux.HandleFunc("POST /api/orchestrator", d.handleAppoint)
 	mux.HandleFunc("GET /ws", d.handleWS)
+	mux.HandleFunc("GET /ws/sessions/{id}/chat", d.handleChatWS)
+	mux.HandleFunc("GET /ws/cards/{cardId}/team", d.handleTeamWS)
 	mux.HandleFunc("POST /api/handover", d.handleHandOver)
 	mux.HandleFunc("GET /api/sessions/{id}/conversation", d.handleConversation)
 	mux.HandleFunc("POST /api/sessions/{id}/conversation", d.handleConversation)
+	mux.HandleFunc("GET /api/sessions/{id}/conversation/items/{itemId}/output", d.handleToolOutput)
+	mux.HandleFunc("POST /api/sessions/{id}/view", d.handleSwitchView)
+	mux.HandleFunc("POST /api/sessions/{id}/queue", d.handleSessionQueue)
+	mux.HandleFunc("GET /api/sessions/{id}/files", d.handleSessionFiles)
 	mux.HandleFunc("GET /api/sessions/{id}/requests", d.handleSessionRequests)
 	mux.HandleFunc("POST /api/sessions/{id}/requests/respond", d.handleRespondRequest)
 	mux.HandleFunc("GET /api/sessions/{id}/pty", d.handlePTY)

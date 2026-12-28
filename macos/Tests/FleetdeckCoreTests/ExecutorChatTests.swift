@@ -89,3 +89,131 @@ import Testing
         #expect(LiveState.of("antigravity:test", in: snap)?.rawValue != "working")
     }
 }
+
+@Test func streamingDeltasRichToolsAndWikiLinks() throws {
+    var h = ChatHistory()
+    h.applyDelta(itemID: "m1", delta: "Hel")
+    h.applyDelta(itemID: "m1", delta: "lo [[T-042]]")
+    #expect(h.entries.count == 1)
+    #expect(h.entries[0].text == "Hello [[T-042]]")
+    #expect(h.entries[0].streaming == true)
+
+    h.upsert(ChatEntry(id: "t1", role: "tool", text: "edit completed",
+                       tool: ChatToolDetail(category: "edit", name: "Edit", target: "main.go", status: "completed", additions: 5, deletions: 2)))
+    #expect(h.groups.count == 2)
+    #expect(h.groups[1].totalAdditions == 5)
+    #expect(h.groups[1].totalDeletions == 2)
+
+    let enriched = ChatLinks.enrichMarkdown("See [[T-042]] and `[[literal]]`")
+    #expect(enriched.contains("fleetdeck://wiki/T-042"))
+    #expect(enriched.contains("`[[literal]]`"))
+
+    let atTrigger = ChatLinks.activeTrigger(in: "ask @impl")
+    #expect(atTrigger?.prefix == "@")
+    #expect(atTrigger?.query == "impl")
+
+    let cardTrigger = ChatLinks.activeTrigger(in: "link [[T-01")
+    #expect(cardTrigger?.prefix == "[[")
+    #expect(cardTrigger?.query == "T-01")
+}
+
+@Test func cardDependenciesTeamHandlesAndFourEngineOrchestrator() throws {
+    let json = """
+    {
+      "junieEnabled": true,
+      "antigravityEnabled": true,
+      "sessions": [
+        {"short": "junie:01a1a6d4-90a4-70f3-9130-a59ec873d0ba", "state": "idle", "lifecycle": "live"},
+        {"short": "antigravity:01a1a6d4-90a4-70f3-9130-a59ec873d0ba", "state": "idle", "lifecycle": "live"}
+      ],
+      "cards": [
+        {"id": "T-010", "path": "/b/cards/T-010.md", "title": "UI", "stage": "new", "zone": "planned", "dependsOn": ["T-009"], "blockedBy": ["T-009"]}
+      ],
+      "teams": {
+        "T-010": {
+          "allowed": ["codex", "antigravity"],
+          "paused": true,
+          "autonomousHops": 6,
+          "jobs": [
+            {"id": "j1", "handle": "rev-1", "role": "reviewer", "owner": "abc", "provider": "antigravity", "task": "audit", "state": "running", "session": "s1", "worktree": "/w", "base": "b", "result": ""}
+          ]
+        }
+      }
+    }
+    """
+    let snap = try Snapshot.decode(Data(json.utf8))
+    #expect(canAppoint(snap.sessions[0], in: snap))
+    #expect(canAppoint(snap.sessions[1], in: snap))
+    #expect(snap.cards[0].blockedBy == ["T-009"])
+    #expect(snap.teams["T-010"]?.paused == true)
+    #expect(snap.teams["T-010"]?.jobs?[0].displayHandle == "@rev-1")
+    #expect(snap.teams["T-010"]?.jobs?[0].isReadOnly == true)
+}
+
+@Test func stoppedSessionIsNotWorkingAndOptimisticSendReconciles() throws {
+    let json = #"{"sessions":[{"short":"antigravity:ed55c282-fc35-4d12-b8b5-148c361e97b2","state":"stopped","lifecycle":"stopped"}]}"#
+    let snap = try Snapshot.decode(Data(json.utf8))
+    #expect(SessionHead.of(snap, short: "antigravity:ed55c282-fc35-4d12-b8b5-148c361e97b2").state == .stopped)
+
+    var h = ChatHistory()
+    h.insertOptimistic(ChatEntry(id: "chat:c1", role: "user", text: "hi", delivery: "sending"))
+    #expect(h.entries.count == 1)
+    // Snapshot arriving before the server records the turn must keep the bubble.
+    h.refresh(ChatPage(entries: [ChatEntry(id: "e0", role: "assistant", text: "ready")]))
+    #expect(h.entries.map(\.id) == ["e0", "chat:c1"])
+    // Once the engine echoes the message, the optimistic bubble disappears without duplicating.
+    h.refresh(ChatPage(entries: [ChatEntry(id: "e0", role: "assistant", text: "ready"),
+                                 ChatEntry(id: "chat:c1", role: "user", text: "hi")]))
+    #expect(h.entries.map(\.id) == ["e0", "chat:c1"])
+    #expect(h.entries.last?.delivery == nil)
+
+    let ctrlJSON = """
+    {"model":"gpt-6.3","commands":[{"name":"mcp","description":"MCP","local":"exec"}],
+     "session":{"cwd":"/Users/alice/opensource/fleetdeck","gitBranch":"master","contextTokens":33000,"contextWindow":828000,"contextPercent":4,"permissionMode":"never","sandbox":"workspace-write","mcpServers":[{"name":"hansard","status":"bearer","tools":18}]}}
+    """
+    let ctrl = try JSONDecoder().decode(ChatControls.self, from: Data(ctrlJSON.utf8))
+    #expect(ctrl.commands?.first?.local == "exec")
+    #expect(ctrl.session?.shortFolder == "~/opensource/fleetdeck")
+    #expect(ctrl.session?.gitBranch == "master")
+    #expect(ChatControls.SessionMeta.compactTokens(828_000) == "828K")
+    #expect(ctrl.session?.mcpServers?.first?.tools == 18)
+
+    let reqJSON = """
+    {"token":"t1","kind":"userInput","questions":[{"id":"q1","header":"Test","question":"Pick?","options":["README без коммита","README с коммитом"],"optionDescriptions":["Добавлю строку без коммита.","Добавлю строку и сделаю коммит."]}]}
+    """
+    let req = try JSONDecoder().decode(CodexRequest.self, from: Data(reqJSON.utf8))
+    #expect(req.questions.first?.description(at: 0) == "Добавлю строку без коммита.")
+    #expect(req.questions.first?.description(at: 1) == "Добавлю строку и сделаю коммит.")
+    #expect(req.questions.first?.description(at: 5) == nil)
+}
+
+@Test func repeatedTextDoesNotAcknowledgeAnotherMessage() {
+    var history = ChatHistory()
+    let previous = ChatEntry(id: "chat:old", role: "user", text: "continue")
+    history.refresh(ChatPage(entries: [previous]))
+    history.insertOptimistic(ChatEntry(id: "chat:new", role: "user", text: "continue", delivery: "sending"))
+    history.refresh(ChatPage(entries: [previous]))
+    #expect(history.entries.map(\.id) == ["chat:old", "chat:new"])
+}
+
+@Test func transientThinkingCollapsesWhenTheAnswerStarts() {
+    var history = ChatHistory()
+    let prompt = ChatEntry(id: "u", role: "user", text: "go")
+    let live = ChatEntry(id: "thought:turn", role: "thinking", text: "summary", streaming: true)
+    history.refresh(ChatPage(entries: [prompt, live]))
+    let reply = ChatEntry(id: "a", role: "assistant", text: "answer")
+    history.refresh(ChatPage(entries: [prompt, reply]))
+    history.refresh(ChatPage(entries: [prompt, reply]))
+    #expect(history.entries.map(\.id) == ["u", "thought:turn", "a"])
+    #expect(history.entries.first(where: { $0.role == "thinking" })?.streaming == false)
+}
+
+@Test func junieChatUsesTheSelectedSessionsModelInsteadOfTheConfiguredDefault() throws {
+    let json = #"{"sessions":[{"short":"junie:a","model":"GPT-6.1 Terra"},{"short":"junie:b","model":"Junie Lite"},{"short":"junie:c"}],"junieModel":"junie-lite"}"#
+    let snapshot = try Snapshot.decode(Data(json.utf8))
+    #expect(snapshot.junieChatLabel(short: "junie:a") == "Junie · GPT-6.1 Terra")
+    #expect(snapshot.junieChatLabel(short: "junie:b") == "Junie Lite")
+    #expect(snapshot.junieChatLabel(short: "junie:c") == "Junie")
+    #expect(snapshot.junieChatLabel(short: "junie:unknown") == "Junie")
+    #expect(snapshot.junieLabel(helper: false) == "Junie Lite")
+}

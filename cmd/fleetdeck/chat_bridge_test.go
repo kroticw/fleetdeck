@@ -1,0 +1,255 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kroticw/fleetdeck/internal/board"
+	"github.com/kroticw/fleetdeck/internal/daemon"
+	"github.com/kroticw/fleetdeck/internal/executor"
+	"github.com/kroticw/fleetdeck/internal/mcpbridge"
+	"github.com/kroticw/fleetdeck/internal/orchestrator"
+	"github.com/kroticw/fleetdeck/internal/review"
+	"github.com/kroticw/fleetdeck/internal/server"
+	"github.com/kroticw/fleetdeck/internal/state"
+	"github.com/kroticw/fleetdeck/internal/team"
+	"github.com/kroticw/fleetdeck/internal/transcript"
+)
+
+func TestStoppedClaudeHistoryResolvesViaJobStore(t *testing.T) {
+	tmp := t.TempDir()
+	jobsRoot := filepath.Join(tmp, "jobs")
+	projectsRoot := filepath.Join(tmp, "projects")
+	projSub := filepath.Join(projectsRoot, "test-proj")
+	if err := os.MkdirAll(filepath.Join(jobsRoot, "abcdef12"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(projSub, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cwd := t.TempDir()
+	sessionUUID := "11111111-2222-4333-8444-555555555555"
+	transcriptPath := filepath.Join(projSub, sessionUUID+".jsonl")
+	jsonl := `{"type":"user","message":{"role":"user","content":"hello from stopped session"}}` + "\n" +
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"persisted reply"}]}}` + "\n"
+	if err := os.WriteFile(transcriptPath, []byte(jsonl), 0600); err != nil {
+		t.Fatal(err)
+	}
+	jobJSON, _ := json.Marshal(map[string]any{
+		"id":           "abcdef12",
+		"sessionId":    sessionUUID,
+		"cwd":          cwd,
+		"name":         "T-001 Test",
+		"state":        "idle",
+		"linkScanPath": transcriptPath,
+	})
+	if err := os.WriteFile(filepath.Join(jobsRoot, "abcdef12", "state.json"), jobJSON, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	prevJobDir := jobStoreDir
+	jobStoreDir = jobsRoot
+	defer func() { jobStoreDir = prevJobDir }()
+
+	readHist := claudeHistory(projectsRoot, func(context.Context) ([]daemon.Session, error) {
+		return nil, nil // Not running in daemon!
+	})
+	entries, err := readHist(t.Context(), "abcdef12")
+	if err != nil {
+		t.Fatalf("expected stopped session history, got err=%v", err)
+	}
+	if len(entries) != 2 || entries[0].Text != "hello from stopped session" || entries[1].Text != "persisted reply" {
+		t.Fatalf("unexpected stopped history entries: %+v", entries)
+	}
+}
+
+func TestChatBridgeMCPToolsForOrchestratorAndCrossReviewer(t *testing.T) {
+	_, cfg, collector, _ := twoFleetPanel(t, "")
+	f := cfg.FleetList()[0]
+	orchKey := "junie:01a1a6d4-90a4-70f3-9130-a59ec873d0ba"
+	collector.SetOrchestratorSession(orchKey)
+
+	teams, err := team.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := runOpts{teams: teams}
+	b := newChatBridge(t.Context(), o)
+
+	d := server.Deps{
+		Fleet: func(_ string) (server.FleetDeps, error) {
+			return server.FleetDeps{
+				BoardDir: f.BoardPath,
+				CreateCard: func(c board.NewCard) (string, error) {
+					return board.CreateCard(f.BoardPath, c, time.Now())
+				},
+				StartWork: func(context.Context, orchestrator.Work) (orchestrator.Result, error) {
+					return orchestrator.Result{OK: true, Session: "abcdef12"}, nil
+				},
+				Team: func(context.Context, team.Request) (team.Reply, error) {
+					return team.Reply{Text: "reported"}, nil
+				},
+			}, nil
+		},
+	}
+
+	orchGrant := mcpbridge.Grant{
+		Fleet:      f.Name,
+		BoardDir:   f.BoardPath,
+		SessionKey: orchKey,
+		Role:       executor.Orchestrator,
+	}
+	// Create base card T-001 and dependent card T-002 via MCP tools.
+	_, err = b.handleMCPTool(t.Context(), o, collector, d, orchGrant, "fleet_create_card",
+		json.RawMessage(`{"title":"Base","zone":"planned","repo":"src/test","description":"step 1","executor":"claude"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = b.handleMCPTool(t.Context(), o, collector, d, orchGrant, "fleet_create_card",
+		json.RawMessage(`{"title":"Child","zone":"planned","repo":"src/test","description":"step 2","executor":"codex","depends_on":["T-001"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	statusRes, err := b.handleMCPTool(t.Context(), o, collector, d, orchGrant, "fleet_status", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawStatus, _ := json.Marshal(statusRes)
+	if !json.Valid(rawStatus) || len(rawStatus) < 20 {
+		t.Fatalf("unexpected fleet_status: %s", rawStatus)
+	}
+
+	// Cross-model reviewer submits inline findings into reviews/T-001/comments.json.
+	revGrant := mcpbridge.Grant{
+		Fleet:      f.Name,
+		BoardDir:   f.BoardPath,
+		CardID:     "T-001",
+		JobID:      "job-rev",
+		Handle:     "rev-1",
+		SessionKey: "antigravity:01a1a6d4-90a4-70f3-9130-a59ec873d0ba",
+		Role:       executor.Helper,
+		AgentRole:  "reviewer",
+	}
+	_, err = b.handleMCPTool(t.Context(), o, collector, d, revGrant, "review_submit_findings",
+		json.RawMessage(`{"verdict":"changes_requested","summary":"Missing mutex","comments":[{"file":"internal/app.go","line":42,"body":"Lock before reading map"}]}`))
+	if err != nil {
+		t.Fatalf("review_submit_findings failed: %v", err)
+	}
+
+	loaded, err := review.Load(review.Dir(f.BoardPath, "T-001"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Rounds) != 1 || loaded.Rounds[0].Author != "antigravity" || loaded.Rounds[0].AuthorHandle != "@rev-1" || len(loaded.Comments) != 1 {
+		t.Fatalf("unexpected saved review: %+v", loaded)
+	}
+}
+
+func TestChatBridgeSlashCommandsAndSessionMeta(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".git", "HEAD"), []byte("ref: refs/heads/feat/chat-meta\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, _ := settingsFixture(t)
+	collector := cfg.collector
+	o := runOpts{standSocket: "stand"}
+	b := newChatBridge(t.Context(), o)
+	o.bridge = b
+
+	sessKey := "codex:01a1a6d4-90a4-70f3-9130-a59ec873d0ba"
+	reg, err := executor.NewRegistry(executor.Adapter{
+		ID: executor.Codex,
+		HistoryPage: func(_ context.Context, _ executor.Key, _ string) (executor.HistoryPage, error) {
+			return executor.HistoryPage{
+				Controls: &executor.ChatControls{
+					Model: "gpt-5.3-codex",
+					Session: &executor.SessionMeta{
+						CWD:            repo,
+						Sandbox:        "workspace-write",
+						PermissionMode: "never",
+						MCPServers: []executor.MCPServerInfo{
+							{Name: "hansard", Status: "bearer", Tools: 18},
+							{Name: "figma", Status: "not_logged_in", Tools: 0},
+						},
+					},
+				},
+			}, nil
+		},
+		Chat: func(_ context.Context, _ executor.Key, _ executor.ChatAction) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cost := 0.42
+	d := server.Deps{
+		Conversation: func(cCtx context.Context, id, cursor string) (executor.HistoryPage, error) {
+			a, k, fErr := reg.ForKey(id)
+			if fErr != nil {
+				return executor.HistoryPage{}, fErr
+			}
+			return a.HistoryPage(cCtx, k, cursor)
+		},
+		Snapshot: func() state.Snapshot {
+			return state.Snapshot{
+				Sessions: []state.SessionView{{
+					Session:   daemon.Session{Short: sessKey, CWD: repo, State: "idle"},
+					Lifecycle: state.LifecycleLive,
+					Context:   &transcript.Usage{Tokens: 33120, Window: 828000},
+					CostUSD:   &cost,
+				}},
+			}
+		},
+	}
+	wireChatDeps(t.Context(), o, nil, collector, reg, &d)
+
+	page, err := d.Conversation(t.Context(), sessKey, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Controls == nil || page.Controls.Session == nil {
+		t.Fatalf("missing enriched session metadata: %+v", page.Controls)
+	}
+	meta := page.Controls.Session
+	if meta.GitBranch != "feat/chat-meta" || meta.ContextPercent != 4 || meta.ContextWindow != 828000 {
+		t.Fatalf("unexpected session meta: %+v", meta)
+	}
+	if !slices.ContainsFunc(page.Controls.Commands, func(c executor.ChatCommand) bool { return c.Name == "mcp" && c.Local == "exec" }) {
+		t.Fatalf("missing builtin /mcp command: %+v", page.Controls.Commands)
+	}
+
+	// Execute /mcp and /status without spending a model turn, then /clear.
+	if err := d.SessionChat(t.Context(), "", executor.Key(sessKey), executor.ChatAction{Text: "/mcp"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SessionChat(t.Context(), "", executor.Key(sessKey), executor.ChatAction{Text: "/status"}); err != nil {
+		t.Fatal(err)
+	}
+	pageAfter, err := d.Conversation(t.Context(), sessKey, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pageAfter.Entries) != 2 || !strings.Contains(pageAfter.Entries[0].Text, "hansard") || !strings.Contains(pageAfter.Entries[1].Text, "feat/chat-meta") {
+		t.Fatalf("unexpected local notices: %+v", pageAfter.Entries)
+	}
+	if err := d.SessionChat(t.Context(), "", executor.Key(sessKey), executor.ChatAction{Text: "/clear"}); err != nil {
+		t.Fatal(err)
+	}
+	pageCleared, err := d.Conversation(t.Context(), sessKey, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pageCleared.Entries) != 0 {
+		t.Fatalf("expected /clear to remove notices, got %+v", pageCleared.Entries)
+	}
+}

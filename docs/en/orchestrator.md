@@ -6,7 +6,7 @@ for by a mistake someone already made.
 
 ## What an orchestrator does
 
-When taking over, read the board and preserve current assignments. Check decisions, constraints and open work with the operator. In a new Codex session use the available `fleet_status`, `fleet_create_card` and `fleet_dispatch` tools. Specify `executor` when creating a card and pass its `id` when dispatching. If a tool is unavailable or the result is uncertain, check the board and tell the operator. Stop directing those assignments after handing over.
+When taking over, read the board and preserve current assignments. Check decisions, constraints and open work with the operator. Across Claude Code, Codex, Junie and Antigravity orchestrator sessions, use the role-scoped Fleetdeck MCP tools (`fleet_status`, `fleet_read_card`, `fleet_create_card`, `fleet_set_dependencies`, `fleet_dispatch`, `fleet_message_worker` and `fleet_request_review`). Specify `executor` and any `depends_on` prerequisites when creating cards, and dispatch independent unblocked cards concurrently via `id` or `ids`. If a tool is unavailable or the result is uncertain, check the board and tell the operator. Stop directing those assignments after handing over.
 
 An orchestrator does not write the code. It states tasks, accepts work, merges,
 and answers to one person — the operator.

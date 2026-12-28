@@ -296,3 +296,8 @@ private func requests(_ json: String) -> [CodexRequest] { try! JSONDecoder().dec
         return
     }
 }
+
+@Test func junieProjectTrustShowsTheFolderAndTheSessionScope() {
+    let request = requests(#"[{"kind":"projectTrust","token":"k","cwd":"/sample","command":"Trust this project?"}]"#)[0]
+    #expect(request.shape(t) == .approval(title: "Junie asks to trust this project for this session", command: "Trust this project?", details: ["in: /sample"]))
+}

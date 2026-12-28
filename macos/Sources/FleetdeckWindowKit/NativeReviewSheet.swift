@@ -56,6 +56,8 @@ final class ReviewSheetModel {
     private(set) var terminal: LiveTerminal?
     private(set) var resuming = false
     private(set) var resumeError = ""
+    private(set) var requestingCrossReview = false
+    private(set) var crossReviewError = ""
 
     @ObservationIgnored private(set) var endpoints: PanelEndpoints?
     @ObservationIgnored private var client: PanelClient?
@@ -92,10 +94,26 @@ final class ReviewSheetModel {
     var review: Review? { state.review }
     /// The card's session, docked beside the diff.
     var author: String? {
-        guard let session = snapshot?.cards.first(where: { $0.path == card })?.session, !session.isEmpty else { return nil }
+        guard let session = boardCard?.session, !session.isEmpty else { return nil }
         return session
     }
+    var boardCard: Card? { snapshot?.cards.first { $0.path == card } }
     var authorState: AuthorState? { author.map { AuthorState.of($0, in: snapshot) } }
+
+    func requestCrossReview(_ provider: String) {
+        guard let client, let card = boardCard, !requestingCrossReview else { return }
+        let snap = snapshot
+        requestingCrossReview = true
+        crossReviewError = ""
+        tasks.run { [weak self] in
+            defer { self?.requestingCrossReview = false }
+            do throws(Refusal) {
+                try await CrossReview.run(client: client, card: card, snapshot: snap, provider: provider)
+            } catch {
+                self?.crossReviewError = error.text
+            }
+        }
+    }
 
     // --- reading ---------------------------------------------------------------------------
 
@@ -118,7 +136,9 @@ final class ReviewSheetModel {
     }
 
     func apply(_ snap: Snapshot) {
+        let prevDone = completedReviewers(in: snapshot)
         if snap != snapshot { snapshot = snap }
+        if completedReviewers(in: snap) > prevDone { reload() }
         if let terminal {
             terminal.strings = strings
             if terminal.cards != snap.cards { terminal.cards = snap.cards }
@@ -144,6 +164,11 @@ final class ReviewSheetModel {
             case .failure(let refusal): state.loadFailed(refusal, strings: strings)
             }
         }
+    }
+
+    private func completedReviewers(in snap: Snapshot?) -> Int {
+        guard let id = snap?.cards.first(where: { $0.path == card })?.id else { return 0 }
+        return (snap?.teams[id]?.jobs ?? []).filter { $0.effectiveRole == "reviewer" && $0.state == "completed" }.count
     }
 
     func loaded(_ review: Review) {
@@ -281,12 +306,12 @@ final class ReviewSheetModel {
         }
     }
 
-    func notify(_ n: Int) {
+    func notify(_ n: Int, lang: String? = nil) {
         guard let client, let rev = review?.rev, state.beginNotify(n) else { return }
         let card = self.card
         tasks.run { [weak self] in
             let result: Result<ReviewRoundAnswer, Refusal>
-            do throws(Refusal) { result = .success(try await client.notify(card: card, rev: rev, round: n)) } catch { result = .failure(error) }
+            do throws(Refusal) { result = .success(try await client.notify(card: card, rev: rev, round: n, lang: lang)) } catch { result = .failure(error) }
             guard let self, !Task.isCancelled else { return }
             state.notified(n, result, strings: strings)
             reload()
@@ -438,6 +463,9 @@ struct ReviewSheetRoot: View {
         let t = model.strings
         VStack(alignment: .leading, spacing: Design.gap) {
             ReviewHead(model: model)
+            if !model.crossReviewError.isEmpty {
+                Text(model.crossReviewError).font(Design.ui(Design.fsSm)).foregroundStyle(Design.danger)
+            }
             if !model.state.notice.isEmpty {
                 Text(model.state.notice).font(Design.ui(Design.fsSm)).foregroundStyle(Design.textMuted)
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
@@ -483,6 +511,7 @@ private struct ReviewHead: View {
                 .buttonStyle(CapsuleButtonStyle(height: Design.button))
             Text(t["review_title"]).font(Design.ui(Design.fsMd, .bold)).lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            crossReviewControl(t)
             HStack(spacing: 2) {
                 Button("A−") { model.stepFont(-1) }.disabled(!font.smaller).help(help.smaller).accessibilityLabel(help.smaller)
                 Button(font.label) { model.stepFont(0) }.disabled(!font.reset).help(help.reset).accessibilityLabel(help.reset)
@@ -493,6 +522,25 @@ private struct ReviewHead: View {
                 .buttonStyle(CapsuleButtonStyle(height: Design.button, primary: true))
                 .disabled(!model.state.canSend)
             HeadButton(glyph: "✕", words: t["review_close"]) { model.close() }
+        }
+    }
+
+    @ViewBuilder private func crossReviewControl(_ t: Strings) -> some View {
+        if let card = model.boardCard, let snap = model.snapshot, CrossReview.canRun(on: card, in: snap) {
+            let jobs = (snap.teams[card.id ?? ""]?.jobs ?? []).filter { $0.effectiveRole == "reviewer" }
+            if let running = jobs.last(where: { ["starting", "running"].contains($0.state) }) {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("\(t["cross_review_running"]) \(running.displayHandle)").font(Design.ui(Design.fsXs, .medium))
+                }
+                .padding(.horizontal, 10).frame(height: 28)
+                .background(Capsule().fill(Design.neutralSoft))
+            } else {
+                CrossReviewMenu(title: t["team_request_review"],
+                                choices: CrossReview.choices(for: card, in: snap),
+                                strings: t, busy: model.requestingCrossReview,
+                                pick: { model.requestCrossReview($0) })
+            }
         }
     }
 }
@@ -546,11 +594,22 @@ private struct Overview: View {
             if !rounds.isEmpty {
                 VStack(alignment: .leading, spacing: Design.gapSm) {
                     ForEach(rounds, id: \.n) { row in
-                        Flow(spacing: Design.gapSm) {
+                        VStack(alignment: .leading, spacing: Design.gapSm) {
                             Text(row.title)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if let summary = row.summary {
+                                Text(verbatim: summary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .textSelection(.enabled)
+                            }
                             if let delivery = row.delivery { Text(delivery).foregroundStyle(Design.textMuted) }
                             if let unanswered = row.unanswered { Text(unanswered).foregroundStyle(Design.textMuted) }
-                            if row.offersNotify {
+                            if let label = row.forwardLabel {
+                                Button(label) { model.notify(row.n, lang: t.russian ? "ru" : "en") }
+                                    .buttonStyle(CapsuleButtonStyle(height: 32))
+                                    .help(t["cross_review_forward_help"])
+                                    .disabled(!row.notifyEnabled)
+                            } else if row.offersNotify {
                                 Button(t["review_notify_again"]) { model.notify(row.n) }
                                     .buttonStyle(CapsuleButtonStyle()).disabled(!row.notifyEnabled)
                             }
@@ -811,10 +870,17 @@ private struct CommentBox: View {
             HStack(alignment: .firstTextBaseline, spacing: Design.gapSm) {
                 Text(view.id).font(Design.mono(13))
                 Text(view.round)
-                if let state = view.state { Badge(text: state, fill: Design.attnSoft, foreground: Design.attn) }
+                if !comment.author.isEmpty {
+                    let attribution = comment.authorHandle.isEmpty ? comment.author : "\(comment.author) (\(comment.authorHandle))"
+                    Badge(text: attribution, fill: Design.neutralSoft, foreground: Design.text)
+                }
                 if view.resolved { Badge(text: t["review_resolved"], fill: Design.okSoft, foreground: Design.ok) }
             }
             .foregroundStyle(Design.textMuted)
+            if let state = view.state {
+                Text(state).font(Design.ui(Design.fsXs, .semibold)).foregroundStyle(Design.attn)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let original = view.original {
                 Text(original).font(Design.mono(13)).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -939,7 +1005,7 @@ private struct ReviewDock: View {
         VStack(spacing: 0) {
             HStack(spacing: Design.gap) {
                 StateDot(state: state)
-                Text(short).font(Design.mono(Design.fsXs)).fixedSize()
+                Text(short).font(Design.mono(Design.fsXs)).truncationMode(.middle).help(short)
                 if !name.isEmpty { Text(name).fontWeight(.semibold).truncationMode(.tail) }
                 Text(t["dock_state_\(state.rawValue)"]).fontWeight(.semibold)
                     .foregroundStyle(state == .waiting ? Design.attn : Design.text).fixedSize()
@@ -947,6 +1013,10 @@ private struct ReviewDock: View {
                     Text(needs).foregroundStyle(Design.textMuted).truncationMode(.tail)
                 }
                 Spacer(minLength: 0)
+                if !short.isEmpty {
+                    SessionViewToggle(model: model.dockRequests, strings: t)
+                        .layoutPriority(1)
+                }
             }
             .lineLimit(1)
             .font(Design.ui(Design.fsXs))
@@ -955,7 +1025,8 @@ private struct ReviewDock: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Design.surfaceHover)
             Group {
-                if CardDock.hasTerminal(state), let short = model.author, let api = model.endpoints {
+                if (CardDock.hasTerminal(state) || (state == .stopped && !model.dockRequests.terminalMode)),
+                   let short = model.author, let api = model.endpoints {
                     ExecutorChat(short: short, endpoints: api, strings: t, snapshot: model.snapshot,
                                  pending: model.dockRequests, terminal: model.terminal, placed: model.placed)
                         .id(short)

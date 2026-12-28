@@ -17,6 +17,7 @@ import (
 	"github.com/kroticw/fleetdeck/internal/executor"
 	"github.com/kroticw/fleetdeck/internal/fleet"
 	"github.com/kroticw/fleetdeck/internal/orchestrator"
+	"github.com/kroticw/fleetdeck/internal/review"
 	"github.com/kroticw/fleetdeck/internal/server"
 	"github.com/kroticw/fleetdeck/internal/state"
 	"github.com/kroticw/fleetdeck/internal/team"
@@ -192,5 +193,103 @@ func TestStoppedCodexHelperRecoversLocalAnswerWithoutResume(t *testing.T) {
 	got, err := next(t.Context(), q)
 	if err != nil || got.Jobs[0].State != "completed" || got.Jobs[0].Result != "retained" {
 		t.Fatal(got, err)
+	}
+}
+
+func TestCodexReviewRequiresCurrentReviewer(t *testing.T) {
+	lead := initRepo(t)
+	path := filepath.Join(lead, "calc.py")
+	if err := os.WriteFile(path, []byte("return left + right\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git(t, lead, "add", "--", "calc.py")
+	git(t, lead, "commit", "--quiet", "--message", "seed")
+	if err := os.WriteFile(path, []byte("return left - right\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	isolated := filepath.Join(t.TempDir(), "review")
+	git(t, lead, "worktree", "add", "--detach", isolated, "HEAD")
+	for _, tt := range []struct {
+		role, stage string
+		allow       bool
+	}{
+		{"implementer", "current", false}, {"reviewer", "transferred", false}, {"reviewer", "current", true},
+	} {
+		t.Run(tt.role+"/"+tt.stage, func(t *testing.T) {
+			root := t.TempDir()
+			m, err := team.Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := board.Card{ID: "T-001", Session: "owner", Stage: "active"}
+			const helper = "codex:00000000-0000-4000-8000-000000000001"
+			var delivered []string
+			svc := team.Services{
+				Deliver: func(_ context.Context, session, _ string) error { delivered = append(delivered, session); return nil },
+				Card:    func() (board.Card, error) { return c, nil },
+				Checkout: func(context.Context, board.Card, string) (string, string, error) {
+					return isolated, git(t, isolated, "rev-parse", "HEAD"), nil
+				},
+				Start: func(context.Context, string, string, string) (string, error) { return helper, nil },
+			}
+			call := func(ctx context.Context, q team.Request) (team.Reply, error) { return m.Do(ctx, root, svc, q) }
+			if err = m.Initialize(root, c.ID, []string{"codex"}); err != nil {
+				t.Fatal(err)
+			}
+			row, err := call(t.Context(), team.Request{Owner: c.Session, Action: "spawn", Provider: "codex", Role: tt.role, Text: "check"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			prior := c
+			if tt.stage == "transferred" {
+				c.Session = "other"
+			}
+			replies := make(chan codexruntime.FleetReply, 1)
+			request := codexruntime.FleetCall{Tool: "review_read_diff", Arguments: []byte(`{"path":"calc.py"}`)}
+			bind := func(_ context.Context, _ string, key executor.Key) (codexruntime.Record, teamRPC, error) {
+				if key != helper {
+					return codexruntime.Record{}, nil, executor.ErrInvalidKey
+				}
+				return codexruntime.Record{Role: executor.Helper, Key: key}, func(_ context.Context, method string, in, out any) error {
+					switch method {
+					case "fleet.claim":
+						*out.(*codexruntime.FleetCall) = request
+					case "fleet.reply":
+						replies <- in.(codexruntime.FleetReply)
+					}
+					return nil
+				}, nil
+			}
+			deps := server.Deps{Fleet: func(string) (server.FleetDeps, error) {
+				return server.FleetDeps{BoardDir: root, Team: call, ReviewWorkdir: func(context.Context, board.Card) (string, error) { return lead, nil }}, nil
+			}}
+			invoke := func() codexruntime.FleetReply {
+				claimTeamCall(t.Context(), runOpts{teams: m, teamConnect: bind}, deps, "test", root, prior, helper, row.Jobs[0].ID)
+				select {
+				case reply := <-replies:
+					return reply
+				case <-time.After(2 * time.Second):
+					t.Fatal("no reply")
+					return codexruntime.FleetReply{}
+				}
+			}
+			diff := invoke()
+			if diff.OK != tt.allow || strings.Contains(diff.Text, "+return left - right") != tt.allow {
+				t.Errorf("diff reply %v", diff)
+			}
+			request = codexruntime.FleetCall{Tool: "review_submit_findings", Arguments: []byte(`{"summary":"checked","verdict":"comment"}`)}
+			reply := invoke()
+			result, err := review.Load(review.Dir(root, c.ID))
+			if err != nil || reply.OK != tt.allow || (len(result.Rounds) == 1) != tt.allow {
+				t.Fatalf("reply=%v rounds=%d err=%v", reply, len(result.Rounds), err)
+			}
+			if len(delivered) != 0 {
+				t.Errorf("submission triggered unsolicited delivery to %v", delivered)
+			}
+			if tt.allow && result.Rounds[0].Delivery != "pending" {
+				t.Errorf("unexpected initial delivery: %q", result.Rounds[0].Delivery)
+			}
+
+		})
 	}
 }

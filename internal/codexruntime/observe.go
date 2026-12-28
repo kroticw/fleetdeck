@@ -3,6 +3,8 @@ package codexruntime
 import (
 	"context"
 	"encoding/json"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 // live connection nothing is known: activity and NeedsHuman become unknown.
 type observer struct {
 	mu        sync.Mutex
+	cwd       string
 	connected bool
 	status    string
 	flags     []string
@@ -22,6 +25,19 @@ type observer struct {
 	// when either was last reported.
 	primary, secondary *LimitWindow
 	limitsAt           time.Time
+
+	activeTurn     string
+	turnStarted    int64
+	liveItems      []executor.Entry
+	outputs        map[string]string
+	models         []executor.ChatModel
+	skills         []executor.ChatCommand
+	mcpServers     []executor.MCPServerInfo
+	threadID       string
+	sandbox        string
+	approvalPolicy string
+	model          string
+	effort         string
 }
 
 // ContextUse is the context the thread's last turn filled, as Codex
@@ -143,6 +159,125 @@ func (o *observer) handle(m nativeMessage) {
 			o.mergeLimits(p.RateLimits)
 		}
 		return
+	case "turn/started":
+		var p struct {
+			Turn struct {
+				ID string `json:"id"`
+			} `json:"turn"`
+		}
+		if json.Unmarshal(m.Params, &p) == nil {
+			o.mu.Lock()
+			o.activeTurn = p.Turn.ID
+			o.turnStarted = time.Now().UnixMilli()
+			// Preserve any user message already recorded for this turn so the
+			// bubble never disappears while Codex is thinking.
+			kept := o.liveItems[:0]
+			for _, it := range o.liveItems {
+				if it.Role == "user" {
+					kept = append(kept, it)
+				}
+			}
+			o.liveItems = slices.Clone(kept)
+			o.mu.Unlock()
+		}
+		return
+	case "turn/completed":
+		o.mu.Lock()
+		o.activeTurn = ""
+		o.turnStarted = 0
+		o.liveItems = nil
+		o.mu.Unlock()
+		return
+	case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
+		var p struct {
+			ItemID string `json:"itemId"`
+			Delta  string `json:"delta"`
+		}
+		if json.Unmarshal(m.Params, &p) == nil && p.Delta != "" {
+			o.mu.Lock()
+			now := time.Now()
+			thinkID := "think:" + p.ItemID
+			idx := slices.IndexFunc(o.liveItems, func(e executor.Entry) bool { return e.ID == thinkID })
+			chunk := executor.RedactSecrets(p.Delta)
+			if idx >= 0 {
+				o.liveItems[idx].Text += chunk
+				o.liveItems[idx].Streaming = true
+			} else {
+				o.liveItems = append(o.liveItems, executor.Entry{
+					ID:        thinkID,
+					Role:      "thinking",
+					Text:      chunk,
+					Streaming: true,
+					At:        &now,
+				})
+			}
+			o.mu.Unlock()
+		}
+		return
+	case "item/agentMessage/delta":
+		var p struct {
+			ItemID string `json:"itemId"`
+			Delta  string `json:"delta"`
+		}
+		if json.Unmarshal(m.Params, &p) == nil && p.Delta != "" {
+			o.mu.Lock()
+			for i := range o.liveItems {
+				if o.liveItems[i].Role == "thinking" {
+					o.liveItems[i].Streaming = false
+				}
+			}
+			now := time.Now()
+			idx := slices.IndexFunc(o.liveItems, func(e executor.Entry) bool { return e.ID == p.ItemID })
+			if idx >= 0 {
+				o.liveItems[idx].Text += p.Delta
+				o.liveItems[idx].Streaming = true
+			} else {
+				o.liveItems = append(o.liveItems, executor.Entry{
+					ID:        p.ItemID,
+					Role:      "assistant",
+					Text:      p.Delta,
+					Streaming: true,
+					At:        &now,
+				})
+			}
+			o.mu.Unlock()
+		}
+		return
+	case "item/started", "item/completed":
+		var p struct {
+			Item json.RawMessage `json:"item"`
+		}
+		if json.Unmarshal(m.Params, &p) == nil && len(p.Item) > 0 {
+			o.mu.Lock()
+			if e, out, ok := entry(o.cwd, p.Item); ok {
+				if e.Role != "thinking" && e.Role != "user" {
+					for i := range o.liveItems {
+						if o.liveItems[i].Role == "thinking" {
+							o.liveItems[i].Streaming = false
+						}
+					}
+				}
+				if m.Method == "item/completed" {
+					e.Streaming = false
+				}
+				idx := slices.IndexFunc(o.liveItems, func(old executor.Entry) bool {
+					return old.ID == e.ID && e.ID != ""
+				})
+				if idx >= 0 {
+					o.liveItems[idx] = e
+				} else {
+					o.liveItems = append(o.liveItems, e)
+				}
+				if out != "" && e.ID != "" {
+					if o.outputs == nil {
+						o.outputs = map[string]string{}
+					}
+					o.outputs[e.ID] = out
+				}
+			}
+			o.mu.Unlock()
+		}
+		return
 	case "thread/status/changed":
 	default:
 		return
@@ -159,6 +294,9 @@ func (o *observer) set(s threadStatus) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.connected, o.status, o.flags, o.at = true, s.Type, s.ActiveFlags, time.Now().UTC()
+	if s.Type != "active" {
+		o.liveItems = nil
+	}
 }
 
 func (o *observer) lost() {
@@ -224,8 +362,263 @@ func (l *nativeLink) reconcile(ctx context.Context, c *nativeControl) error {
 	// idle fleet's limits would otherwise go stale. A Codex that cannot say
 	// leaves them unmeasured.
 	l.readLimits(ctx, c)
+	l.readCatalog(ctx, c)
 	go l.pollLimits(ctx, c)
 	return nil
+}
+
+func (l *nativeLink) readCatalog(ctx context.Context, c *nativeControl) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var page struct {
+		Data []struct {
+			ID            string `json:"id"`
+			DisplayName   string `json:"displayName"`
+			Hidden        bool   `json:"hidden"`
+			IsDefault     bool   `json:"isDefault"`
+			DefaultEffort string `json:"defaultReasoningEffort"`
+			Efforts       []struct {
+				Effort string `json:"reasoningEffort"`
+			} `json:"supportedReasoningEfforts"`
+		} `json:"data"`
+	}
+	if c.call(ctx, "model/list", map[string]any{}, &page) == nil {
+		var models []executor.ChatModel
+		defModel := ""
+		for _, m := range page.Data {
+			if m.Hidden || m.ID == "" {
+				continue
+			}
+			var effs []string
+			for _, e := range m.Efforts {
+				if e.Effort != "" {
+					effs = append(effs, e.Effort)
+				}
+			}
+			name := m.DisplayName
+			if name == "" {
+				name = m.ID
+			}
+			models = append(models, executor.ChatModel{
+				ModelID:       m.ID,
+				Name:          name,
+				Efforts:       effs,
+				DefaultEffort: m.DefaultEffort,
+			})
+			if m.IsDefault && defModel == "" {
+				defModel = m.ID
+			}
+		}
+		l.obs.mu.Lock()
+		if len(models) > 0 {
+			l.obs.models = models
+			if l.obs.model == "" && defModel != "" {
+				l.obs.model = defModel
+			}
+		}
+		l.obs.mu.Unlock()
+	}
+
+	l.readSkills(ctx, c)
+	l.refreshMCP(ctx, c)
+}
+
+func (l *nativeLink) readSkills(ctx context.Context, c *nativeControl) {
+	var page struct {
+		Data []struct {
+			Skills []struct {
+				Name             string `json:"name"`
+				Description      string `json:"description"`
+				ShortDescription string `json:"shortDescription"`
+				Enabled          bool   `json:"enabled"`
+			} `json:"skills"`
+		} `json:"data"`
+	}
+	params := map[string]any{}
+	if l.obs.cwd != "" {
+		params["cwds"] = []string{l.obs.cwd}
+	}
+	if c.call(ctx, "skills/list", params, &page) != nil {
+		return
+	}
+	var cmds []executor.ChatCommand
+	for _, entry := range page.Data {
+		for _, sk := range entry.Skills {
+			if !sk.Enabled || sk.Name == "" {
+				continue
+			}
+			desc := sk.ShortDescription
+			if desc == "" {
+				desc = sk.Description
+			}
+			cmds = append(cmds, executor.ChatCommand{
+				Name:        sk.Name,
+				Description: desc,
+			})
+		}
+	}
+	l.obs.mu.Lock()
+	l.obs.skills = cmds
+	l.obs.mu.Unlock()
+}
+
+func (l *nativeLink) refreshMCP(ctx context.Context, c *nativeControl) {
+	mCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	var page struct {
+		Data []struct {
+			Name          string                     `json:"name"`
+			AuthStatus    string                     `json:"authStatus"`
+			RuntimeStatus string                     `json:"runtimeStatus"`
+			Tools         map[string]json.RawMessage `json:"tools"`
+			ToolsError    string                     `json:"toolsError"`
+		} `json:"data"`
+	}
+	params := map[string]any{"detail": "toolsAndAuthOnly"}
+	if l.thread != "" {
+		params["threadId"] = l.thread
+	}
+	if c.call(mCtx, "mcpServerStatus/list", params, &page) != nil {
+		return
+	}
+	servers := make([]executor.MCPServerInfo, 0, len(page.Data))
+	for _, s := range page.Data {
+		if s.Name == "" {
+			continue
+		}
+		status := "connected"
+		switch {
+		case s.RuntimeStatus == "disabled":
+			status = "disabled"
+		case s.AuthStatus == "notLoggedIn" || s.RuntimeStatus == "authenticationRequired":
+			status = "not_logged_in"
+		case s.RuntimeStatus == "failed" || s.ToolsError != "":
+			status = "failed"
+		case s.AuthStatus == "oAuth":
+			status = "oauth"
+		case s.AuthStatus == "bearerToken":
+			status = "bearer"
+		}
+		servers = append(servers, executor.MCPServerInfo{
+			Name:   s.Name,
+			Status: status,
+			Tools:  len(s.Tools),
+		})
+	}
+	l.obs.mu.Lock()
+	l.obs.mcpServers = servers
+	l.obs.mu.Unlock()
+}
+
+func (o *observer) recordUserTurn(op, text string, images int) {
+	if strings.TrimSpace(text) == "" && images == 0 {
+		return
+	}
+	id := "chat:" + strings.TrimPrefix(strings.ToLower(op), "chat:")
+	now := time.Now()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if slices.ContainsFunc(o.liveItems, func(e executor.Entry) bool { return e.ID == id }) {
+		return
+	}
+	o.liveItems = append(o.liveItems, executor.Entry{
+		ID:         id,
+		Role:       "user",
+		Text:       text,
+		ImageCount: images,
+		At:         &now,
+	})
+}
+
+func (o *observer) setSessionConfig(threadID, sandbox, approvalPolicy string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if threadID != "" {
+		o.threadID = threadID
+	}
+	if sandbox != "" {
+		o.sandbox = sandbox
+	}
+	if approvalPolicy != "" {
+		o.approvalPolicy = approvalPolicy
+	}
+}
+
+func (o *observer) chatState() (controls executor.ChatControls, live []executor.Entry, activeTurn string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	working := o.connected && o.status == "active"
+	var efforts []string
+	for _, m := range o.models {
+		if m.ModelID == o.model && len(m.Efforts) > 0 {
+			efforts = slices.Clone(m.Efforts)
+			break
+		}
+	}
+	if len(efforts) == 0 && len(o.models) > 0 {
+		efforts = slices.Clone(o.models[0].Efforts)
+	}
+	builtins := executor.BuiltinChatCommands(len(o.models) > 0, len(efforts) > 0, true, true)
+	meta := &executor.SessionMeta{
+		NativeID:             o.threadID,
+		CWD:                  o.cwd,
+		GitBranch:            executor.ReadGitBranch(o.cwd),
+		Sandbox:              o.sandbox,
+		PermissionMode:       o.approvalPolicy,
+		AvailablePermissions: []string{"never", "on-request", "untrusted"},
+		MCPServers:           slices.Clone(o.mcpServers),
+	}
+	if o.context != nil && o.context.Window > 0 {
+		meta.ContextTokens = o.context.Tokens
+		meta.ContextWindow = o.context.Window
+		meta.ContextPercent = int((o.context.Tokens*100 + o.context.Window/2) / o.context.Window)
+	}
+	controls = executor.ChatControls{
+		Model:         o.model,
+		Effort:        o.effort,
+		Efforts:       efforts,
+		Models:        slices.Clone(o.models),
+		Commands:      executor.MergeCommands(builtins, o.skills),
+		Images:        true,
+		Working:       working,
+		Started:       o.turnStarted,
+		CanSwitchView: true,
+		CanInterrupt:  true,
+		CanSteer:      true,
+		CanQueue:      true,
+		Session:       meta,
+	}
+	return controls, slices.Clone(o.liveItems), o.activeTurn
+}
+
+func (o *observer) setChoice(model, effort string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if model != "" {
+		o.model = model
+	}
+	if effort != "" {
+		o.effort = effort
+	}
+}
+
+func (o *observer) recordOutput(id, out string) {
+	if id == "" || out == "" {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.outputs == nil {
+		o.outputs = map[string]string{}
+	}
+	o.outputs[id] = out
+}
+
+func (o *observer) toolOutput(id string) (string, bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	out, ok := o.outputs[id]
+	return out, ok
 }
 
 // limitsPollEvery is how often a connected runtime asks for the account's

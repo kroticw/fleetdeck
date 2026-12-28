@@ -74,6 +74,8 @@ type Card struct {
 	// in. The review's diff is read there; the agent writes it, the panel
 	// never does.
 	Worktree   string   `json:"worktree"`
+	DependsOn  []string `json:"dependsOn,omitempty"`
+	BlockedBy  []string `json:"blockedBy,omitempty"`
 	Created    string   `json:"created"`
 	Title      string   `json:"title"`
 	Body       string   `json:"body"`
@@ -82,15 +84,16 @@ type Card struct {
 }
 
 type frontmatter struct {
-	ID       string `yaml:"id"`
-	Zone     string `yaml:"zone"`
-	Stage    string `yaml:"stage"`
-	Progress int    `yaml:"progress"`
-	Session  string `yaml:"session"`
-	Executor string `yaml:"executor"`
-	Repo     string `yaml:"repo"`
-	Worktree string `yaml:"worktree"`
-	Created  string `yaml:"created"`
+	ID        string       `yaml:"id"`
+	Zone      string       `yaml:"zone"`
+	Stage     string       `yaml:"stage"`
+	Progress  int          `yaml:"progress"`
+	Session   string       `yaml:"session"`
+	Executor  string       `yaml:"executor"`
+	Repo      string       `yaml:"repo"`
+	Worktree  string       `yaml:"worktree"`
+	DependsOn dependsField `yaml:"depends_on"`
+	Created   string       `yaml:"created"`
 }
 
 // ParseCard reads one card. A malformed card comes back with ParseError set:
@@ -114,6 +117,13 @@ func ParseCard(path string) (Card, error) {
 	c.ID, c.Zone, c.Stage, c.Progress = fm.ID, fm.Zone, fm.Stage, fm.Progress
 	c.Session, c.Repo, c.Created = fm.Session, fm.Repo, fm.Created
 	c.Worktree = fm.Worktree
+	c.DependsOn = []string(fm.DependsOn)
+	for _, dep := range c.DependsOn {
+		if dep == c.ID && c.ID != "" {
+			c.ParseError = "depends_on cannot reference the card itself"
+			return c, nil
+		}
+	}
 	provider, err := executor.ParseID(fm.Executor)
 	if err != nil {
 		c.ParseError = "executor: " + err.Error()

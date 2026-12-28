@@ -62,6 +62,11 @@ func fleetCleaner(o runOpts, cfg config.Config, boardDir string, dc *daemon.Clie
 			if err != nil {
 				return nil, err
 			}
+			if o.bridge != nil && o.bridge.clauderaw != nil {
+				for _, s := range o.bridge.clauderaw.List() {
+					sessions = append(sessions, daemon.Session{Short: string(s.Key), PID: s.PID, CWD: s.CWD, Name: s.Name})
+				}
+			}
 			if a, err := reg.ForID(executor.Antigravity); err == nil {
 				sessions = append(sessions, liveRows(ctx, a)...)
 			}
@@ -73,8 +78,34 @@ func fleetCleaner(o runOpts, cfg config.Config, boardDir string, dc *daemon.Clie
 			}
 			return sessions, nil
 		},
-		stop: stop,
-		now:  time.Now,
+		stop: func(ctx context.Context, short string) error {
+			if o.bridge != nil && o.bridge.mcp != nil {
+				o.bridge.mcp.RevokeSession(short)
+			}
+			if o.bridge != nil && o.bridge.clauderaw != nil && o.bridge.clauderaw.Has(executor.Key(short)) {
+				return o.bridge.clauderaw.Stop(ctx, executor.Key(short))
+			}
+			if o.teams != nil && boardDir != "" {
+				if cards, cErr := board.Scan(boardDir); cErr == nil {
+					for _, card := range cards {
+						if card.Session == short && card.ID != "" {
+							for _, j := range o.teams.View(boardDir, card.ID).Jobs {
+								if j.Session != "" && (j.State == "running" || j.State == "waiting") {
+									if o.bridge != nil && o.bridge.mcp != nil {
+										o.bridge.mcp.RevokeSession(j.Session)
+									}
+									_ = stop(ctx, j.Session)
+								}
+							}
+							_, _ = o.teams.PruneCardWorktrees(ctx, boardDir, card.ID, false)
+							break
+						}
+					}
+				}
+			}
+			return stop(ctx, short)
+		},
+		now: time.Now,
 		words: func(ctx context.Context, key string) (executor.Said, error) {
 			a, k, err := reg.ForKey(key)
 			if err != nil {

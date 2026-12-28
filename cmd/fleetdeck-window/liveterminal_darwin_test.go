@@ -106,3 +106,9 @@ func TestAStoppedLiveTerminalLeavesNothingAlive(t *testing.T) {
 		t.Fatalf("%d live terminals left after stop", left)
 	}
 }
+
+func TestClosedTerminalDoesNotDependOnSwiftUIViewLifetime(t *testing.T) {
+	if got := surfaceResult.liveTerminal.states["retained"]; got != "false" {
+		t.Fatalf("stale view retained its terminal: %q", got)
+	}
+}

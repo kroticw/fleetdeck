@@ -7,13 +7,64 @@ final class RequestModel {
     private var short = ""
     var terminalMode = false
     var terminalError = ""
+    var switchingView = false
+    var confirmSwitchMode: String?
+    var defaultOrchestratorTerminal = false
     private var configured = false
 
     func configure(_ snapshot: Snapshot?) {
-        guard !configured, let snapshot else { return }
-        configured = true
+        guard let snapshot else { return }
         let launched = snapshot.sessions.first { $0.short == short }?.executorView
-        terminalMode = (launched ?? snapshot.executorView) != "chat"
+        if let launched, !launched.isEmpty {
+            terminalMode = launched != "chat"
+            configured = true
+            return
+        }
+        guard !configured else { return }
+        configured = true
+        if defaultOrchestratorTerminal {
+            terminalMode = true
+        } else {
+            terminalMode = snapshot.executorView != "chat"
+        }
+    }
+
+    func switchView(to mode: String, interrupt: Bool = false) {
+        guard !switchingView, let url = endpoints?.sessionView(id: short) else { return }
+        switchingView = true
+        terminalError = ""
+        confirmSwitchMode = nil
+        struct Body: Encodable, Sendable {
+            let mode: String
+            let interrupt: Bool
+        }
+        Task { [weak self] in
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 25
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONEncoder().encode(Body(mode: mode, interrupt: interrupt))
+            var status = 0
+            var errMsg = ""
+            if let (data, resp) = try? await URLSession.shared.data(for: req) {
+                status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                if !(200..<300).contains(status) {
+                    errMsg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String ?? "HTTP \(status)"
+                }
+            } else {
+                errMsg = "Failed to contact panel"
+            }
+            guard let self else { return }
+            self.switchingView = false
+            if (200..<300).contains(status) {
+                self.configured = true
+                self.terminalMode = (mode == "terminal")
+            } else if status == 409 && !interrupt {
+                self.confirmSwitchMode = mode
+            } else {
+                self.terminalError = errMsg
+            }
+        }
     }
 
     func observe(_ terminal: LiveTerminal) {
@@ -53,6 +104,8 @@ final class RequestModel {
         configured = false
         terminalError = ""
         terminalMode = false
+        switchingView = false
+        confirmSwitchMode = nil
         requests = []
         readError = ""
         responseError = ""
@@ -62,18 +115,27 @@ final class RequestModel {
     func bind(_ id: String, _ api: PanelEndpoints, _ t: Strings) {
         strings = t
         guard short != id || endpoints != api else { return }
+        let keepOrchDefault = defaultOrchestratorTerminal
         reset()
+        defaultOrchestratorTerminal = keepOrchDefault
         short = id
         endpoints = api
-        if id.hasPrefix("codex:") || id.hasPrefix("antigravity:") { refreshRequests() }
+        if !id.isEmpty { refreshRequests() }
     }
 
     func pollRequests(_ snapshot: Snapshot?, transfer: TransferView? = nil) {
-        guard reading == nil, !answering, short.hasPrefix("codex:") || short.hasPrefix("antigravity:") else { return }
+        guard reading == nil, !answering, !short.isEmpty else { return }
         let shown = !requests.isEmpty || !requestsSaid.isEmpty
         if RequestPoll.due(session: short, snapshot: snapshot, transfer: transfer, shown: shown, now: Date(), last: requestsAt) {
             refreshRequests()
         }
+    }
+
+    func applyStreamRequests(_ next: [CodexRequest]) {
+        requests = next
+        selections = selections.filter { key, _ in requests.contains { $0.token == key } }
+        readError = ""
+        disclosure.update(tokens: requests.map(\.token), failed: !requestsSaid.isEmpty)
     }
 
     private func refreshRequests() {
@@ -91,7 +153,12 @@ final class RequestModel {
                 readError = ""
             case .failure(let why):
                 requests = []
-                readError = why.text
+                // PTY-mode sessions return 404 unsupported; keep quiet rather than surfacing an error.
+                if why.text.contains("no requests to answer") || why.text.contains("HTTP 404") {
+                    readError = ""
+                } else {
+                    readError = why.text
+                }
             }
             disclosure.update(tokens: requests.map(\.token), failed: !requestsSaid.isEmpty)
         }
@@ -129,6 +196,64 @@ struct RequestButton: View {
             .help(model.strings["request_toggle"])
             .accessibilityLabel(model.strings["request_toggle"])
         }
+    }
+}
+
+/// Compact Chat <-> Terminal segmented toggle shared across all four session surfaces.
+struct SessionViewToggle: View {
+    @Bindable var model: RequestModel
+    let strings: Strings
+    @Environment(\.accent) private var accent
+
+    var body: some View {
+        HStack(spacing: 3) {
+            modeButton("chat", icon: "bubble.left.and.bubble.right", active: !model.terminalMode)
+            modeButton("terminal", icon: "terminal", active: model.terminalMode)
+        }
+        .padding(3)
+        .background(Design.neutralSoft, in: Capsule())
+        .overlay(Capsule().strokeBorder(Design.border, lineWidth: 1))
+        .disabled(model.switchingView)
+        .popover(isPresented: Binding(
+            get: { model.confirmSwitchMode != nil },
+            set: { if !$0 { model.confirmSwitchMode = nil } }
+        )) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(strings["chat_switch_busy"]).font(Design.ui(Design.fsSm, .medium))
+                HStack {
+                    Button(strings["cancel"]) { model.confirmSwitchMode = nil }
+                        .buttonStyle(CapsuleButtonStyle())
+                    Button(strings["agy_interrupt"]) {
+                        if let target = model.confirmSwitchMode {
+                            model.switchView(to: target, interrupt: true)
+                        }
+                    }
+                    .buttonStyle(CapsuleButtonStyle(danger: true))
+                }
+            }
+            .padding(12)
+            .frame(width: 280)
+        }
+    }
+
+    private func modeButton(_ mode: String, icon: String, active: Bool) -> some View {
+        let label = strings["chat_view_\(mode)"]
+        return Button {
+            guard !active else { return }
+            model.switchView(to: mode)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 12, weight: .semibold))
+                Text(label).font(Design.ui(12.5, active ? .semibold : .medium))
+            }
+            .foregroundStyle(active ? accent.strong : Design.textMuted)
+            .padding(.horizontal, 11)
+            .frame(height: 27)
+            .background(active ? Design.surfaceRaised : Color.clear, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(label)
     }
 }
 
@@ -200,7 +325,7 @@ private struct RequestRow: View {
             case .approval(let title, let command, let details):
                 Text(model.isAntigravity ? t["chat_permission"] : title).font(.callout.bold())
                 if let command { Text(command).font(.callout.monospaced()).textSelection(.enabled) }
-                if !inChat {
+                if !inChat || request.kind == "projectTrust" {
                     ForEach(details, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
                 } else if !details.isEmpty {
                     DisclosureGroup(t["chat_details"]) {
@@ -208,8 +333,13 @@ private struct RequestRow: View {
                     }
                 }
                 buttons {
-                    ForEach(CodexRequest.decisions, id: \.self) { decision in
-                        Button(t["request_\(decision)"]) { model.answer(RequestAnswer(token: request.token, decision: decision)) }
+                    if request.kind == "projectTrust" {
+                        Button(t["request_no_trust"]) { model.answer(RequestAnswer(token: request.token, decision: "decline")) }
+                        Button(t["request_trust"]) { model.answer(RequestAnswer(token: request.token, decision: "accept")) }
+                    } else {
+                        ForEach(CodexRequest.decisions, id: \.self) { decision in
+                            Button(t["request_\(decision)"]) { model.answer(RequestAnswer(token: request.token, decision: decision)) }
+                        }
                     }
                 }
                 .disabled(model.answering)
@@ -226,24 +356,64 @@ private struct RequestRow: View {
                     Text(verbatim: q.question ?? questionTitle)
                         .font(inChat ? Design.ui(16, .semibold) : .callout)
                         .fixedSize(horizontal: false, vertical: true)
-                    buttons {
-                        ForEach(q.options, id: \.self) { option in
-                            let chosen = drafts[q.id, in: request] == option
-                            Button {
-                                drafts[q.id, in: request] = option
-                            } label: {
-                                HStack(spacing: 6) {
-                                    if inChat { Image(systemName: chosen ? "checkmark.circle.fill" : "circle") }
-                                    Text(verbatim: option).fixedSize(horizontal: false, vertical: true)
+                    if inChat {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(Array(q.options.enumerated()), id: \.offset) { idx, option in
+                                let chosen = drafts[q.id, in: request] == option
+                                let desc = q.description(at: idx)
+                                Button {
+                                    drafts[q.id, in: request] = option
+                                } label: {
+                                    HStack(alignment: .top, spacing: 10) {
+                                        Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
+                                            .font(.system(size: 16, weight: .semibold))
+                                            .foregroundStyle(chosen ? Color.accentColor : Design.textMuted)
+                                            .padding(.top, 1)
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(verbatim: option)
+                                                .font(Design.ui(14, .semibold))
+                                                .foregroundStyle(Design.text)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                            if let desc {
+                                                Text(verbatim: desc)
+                                                    .font(Design.ui(13))
+                                                    .foregroundStyle(Design.textMuted)
+                                                    .fixedSize(horizontal: false, vertical: true)
+                                            }
+                                        }
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 10)
+                                    .background(RoundedRectangle(cornerRadius: 10).fill(chosen ? Color.accentColor.opacity(0.14) : Design.surface))
+                                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(chosen ? Color.accentColor : Design.borderStrong, lineWidth: chosen ? 1.5 : 1))
+                                    .contentShape(RoundedRectangle(cornerRadius: 10))
                                 }
-                                .font(inChat ? Design.ui(14, .medium) : .body)
-                                .padding(inChat ? 5 : 0)
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(chosen ? .isSelected : [])
                             }
-                            .accessibilityAddTraits(chosen ? .isSelected : [])
-                            .buttonStyle(chosen ? AnyButtonStyle(.borderedProminent) : AnyButtonStyle(.bordered))
                         }
+                        .disabled(model.answering)
+                    } else {
+                        buttons {
+                            ForEach(Array(q.options.enumerated()), id: \.offset) { idx, option in
+                                let chosen = drafts[q.id, in: request] == option
+                                Button {
+                                    drafts[q.id, in: request] = option
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(verbatim: option).fixedSize(horizontal: false, vertical: true)
+                                        if let desc = q.description(at: idx) {
+                                            Text(verbatim: desc).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                                        }
+                                    }
+                                }
+                                .accessibilityAddTraits(chosen ? .isSelected : [])
+                                .buttonStyle(chosen ? AnyButtonStyle(.borderedProminent) : AnyButtonStyle(.bordered))
+                            }
+                        }
+                        .disabled(model.answering)
                     }
-                    .disabled(model.answering)
                     if q.options.isEmpty || q.isOther {
                         TextField(questionTitle, text: Binding(get: { drafts[q.id, in: request] }, set: { drafts[q.id, in: request] = $0 }))
                             .disabled(model.answering)

@@ -120,3 +120,28 @@ func TestIdsAreNeverReusedAfterADraftIsDeleted(t *testing.T) {
 		t.Fatalf("id = %s, want c3: an agent may already have read c2 somewhere", third)
 	}
 }
+
+func TestSubmitAgentReviewPreservesOperatorDraftsAndRecordsAttribution(t *testing.T) {
+	t.Parallel()
+	c := Comments{Version: 1}
+	draftID := c.AddDraft(anchorAt(1), "operator draft", "", "2026-12-25T10:00:00Z")
+	roundN, ids := c.SubmitAgentReview(
+		"codex",
+		"@rev-1",
+		"changes_requested",
+		"Found missing nil check",
+		"deadbeef",
+		"2026-12-25T10:05:00Z",
+		[]AgentFinding{{Anchor: anchorAt(12), Body: "check err != nil"}},
+		nil,
+	)
+	if roundN != 1 || len(ids) != 1 || ids[0] != "c2" {
+		t.Fatalf("unexpected round=%d ids=%v", roundN, ids)
+	}
+	if len(c.Drafts()) != 1 || c.Drafts()[0].ID != draftID {
+		t.Fatalf("operator draft was disturbed: %+v", c.Drafts())
+	}
+	if c.Rounds[0].Author != "codex" || c.Rounds[0].AuthorHandle != "@rev-1" || c.Rounds[0].Verdict != "changes_requested" {
+		t.Fatalf("round attribution missing: %+v", c.Rounds[0])
+	}
+}

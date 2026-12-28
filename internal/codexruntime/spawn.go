@@ -24,6 +24,7 @@ var ErrRuntimeEnded = errors.New("codex runtime ended before it became live")
 // StartSpec describes how a panel spawns a runtime. Command is the argv
 // prefix of the fleetdeck binary; "runtime --key K --state-dir D" follows.
 type StartSpec struct {
+	Reviewer   bool
 	Role       executor.Role
 	Name       string
 	StateDir   string
@@ -46,7 +47,7 @@ func Start(ctx context.Context, spec StartSpec) (executor.Key, Client, error) {
 	}
 	client, err := launch(ctx, spec, key, func(*Record) (Record, error) {
 		return Record{
-			Role: spec.Role, Name: spec.Name, Version: ProtocolVersion, Key: key, CWD: canonical(spec.CWD), Board: canonical(spec.Board), Card: canonical(spec.Card),
+			Role: spec.Role, Reviewer: spec.Reviewer, Name: spec.Name, Version: ProtocolVersion, Key: key, CWD: canonical(spec.CWD), Board: canonical(spec.Board), Card: canonical(spec.Card),
 			ConfigPath: spec.ConfigPath, CreatedAt: time.Now().UTC(),
 		}, nil
 	})
