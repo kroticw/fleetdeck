@@ -277,6 +277,7 @@ type Deps struct {
 	DrainSessionQueue func(ctx context.Context, session string)
 	ChatBroker        *chathub.Broker
 	SessionQueue      *chathub.QueueManager
+	WatchChat         func(context.Context, executor.Key, func())
 	ChatLive          func(context.Context, executor.Key) (executor.HistoryPage, error)
 	Conversation      func(context.Context, string, string) (executor.HistoryPage, error)
 	InterruptTurn     func(context.Context, string) error

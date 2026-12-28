@@ -191,6 +191,9 @@ func (d Deps) handleChatWS(w http.ResponseWriter, r *http.Request) {
 func (d Deps) streamSession(ctx context.Context, key executor.Key, wake <-chan struct{}, initial chathub.Event) {
 	id := string(key)
 	topic := chathub.SessionTopic(id)
+	if d.WatchChat != nil {
+		go d.WatchChat(ctx, key, func() { d.ChatBroker.Signal(topic) })
+	}
 	var timeline chathub.Timeline
 	working, offline := initial.Controls != nil && initial.Controls.Working, false
 	if initial.Kind == "snapshot" {
@@ -204,17 +207,8 @@ func (d Deps) streamSession(ctx context.Context, key executor.Key, wake <-chan s
 			return
 		case <-timer.C:
 		case <-wake:
-			// Collapse a burst of provider notifications into one read.
-			timer.Reset(45 * time.Millisecond)
-			select {
-			case <-ctx.Done():
-				return
-			case <-timer.C:
-			}
-			select {
-			case <-wake:
-			default:
-			}
+			// Signal already coalesces a burst while the previous read is
+			// running. Start reading immediately once the provider wakes us.
 		}
 		var page executor.HistoryPage
 		var err error
@@ -248,7 +242,7 @@ func (d Deps) streamSession(ctx context.Context, key executor.Key, wake <-chan s
 		if busy {
 			interval = 160 * time.Millisecond
 			if page.Controls.HistoryWarning == "legacy" {
-				interval = 850 * time.Millisecond
+				interval = 200 * time.Millisecond
 			}
 		}
 		timer.Reset(interval)

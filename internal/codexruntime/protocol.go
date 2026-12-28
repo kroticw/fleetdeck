@@ -169,7 +169,7 @@ func serveConn(ctx context.Context, conn net.Conn, record Record, handle handler
 		}
 		var err error
 		if req.Method == "hello" {
-			result = helloReply{Version: ProtocolVersion, ChatVersion: chatVersion}
+			result = helloReply{Version: ProtocolVersion, ChatVersion: chatVersion, ChatWatch: true}
 		} else if handle == nil {
 			err = executor.ErrUnsupported
 		} else {
@@ -224,6 +224,7 @@ func serveConn(ctx context.Context, conn net.Conn, record Record, handle handler
 // Client addresses one saved runtime identity. It never signals a PID or
 // starts a replacement merely because a socket cannot be reached.
 type Client struct {
+	ChatWatch   bool
 	ChatVersion int
 	Socket      string
 	Record      Record

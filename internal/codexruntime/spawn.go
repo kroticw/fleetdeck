@@ -102,6 +102,7 @@ func Connect(ctx context.Context, stateDir string, key executor.Key) (Client, er
 		return Client{}, err
 	}
 	c.ChatVersion = hello.ChatVersion
+	c.ChatWatch = hello.ChatWatch
 	return c, nil
 }
 

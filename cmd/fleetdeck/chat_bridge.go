@@ -318,6 +318,26 @@ func wireChatDeps(ctx context.Context, o runOpts, dc *daemon.Client, collector *
 	d.ChatBroker = b.broker
 	d.SessionQueue = b.queues
 
+	d.WatchChat = func(ctx context.Context, key executor.Key, changed func()) {
+		a, _, err := reg.ForKey(string(key))
+		if err != nil || a.ID != executor.Codex {
+			return
+		}
+		for ctx.Err() == nil {
+			client, err := codexruntime.Connect(ctx, o.runtimeDir(), key)
+			if err == nil {
+				if !client.ChatWatch {
+					return
+				}
+				_ = client.WatchChat(ctx, changed)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}
 	d.ChatLive = func(ctx context.Context, key executor.Key) (executor.HistoryPage, error) {
 		var page executor.HistoryPage
 		a, _, err := reg.ForKey(string(key))

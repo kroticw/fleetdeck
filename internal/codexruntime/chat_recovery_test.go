@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/kroticw/fleetdeck/internal/executor"
 )
@@ -246,5 +247,85 @@ func TestHistoryUsesReceiptWhenNativeEchoHasNoClientID(t *testing.T) {
 	}}, "", 10, nil)
 	if err != nil || len(page.Entries) != 2 || page.Entries[0].ID != "chat:client-op" {
 		t.Fatalf("%v %+v", err, page)
+	}
+}
+
+func TestObserverWakesChatOnProviderOutput(t *testing.T) {
+	var obs observer
+	watch := obs.watchChat()
+	defer func() { _ = watch.Close() }()
+	obs.handle(notify(t, "turn/started", map[string]any{"turn": map[string]any{"id": "t1"}}))
+	select {
+	case <-watch.changed:
+	default:
+		t.Fatal("missing turn signal")
+	}
+	obs.handle(notify(t, "item/agentMessage/delta", map[string]any{"itemId": "a", "delta": "first"}))
+	select {
+	case <-watch.changed:
+	default:
+		t.Fatal("missing fragment signal")
+	}
+	_, entries, _ := obs.chatState()
+	if len(entries) != 1 || entries[0].Text != "first" {
+		t.Fatal("observer did not publish provider text")
+	}
+}
+func TestChatOnlyUsesPublishedReasoningSummaries(t *testing.T) {
+	var obs observer
+	obs.handle(notify(t, "item/reasoning/textDelta", map[string]any{"itemId": "a", "delta": "private"}))
+	obs.handle(notify(t, "item/reasoning/summaryTextDelta", map[string]any{"itemId": "a", "delta": "summary"}))
+	_, entries, _ := obs.chatState()
+	if len(entries) != 1 || entries[0].Text != "summary" {
+		t.Fatal("unexpected summary")
+	}
+}
+
+func TestChatWatchStreamsActivityWithoutTerminalOrHistory(t *testing.T) {
+	f := newServiceFixture(t, nativeThread)
+	c := f.awaitLive(t, f.run(t))
+	c, err := Connect(t.Context(), f.dir, c.Record.Key)
+	if err != nil || !c.ChatWatch {
+		t.Fatal("watch capability missing", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	wake := make(chan struct{}, 8)
+	stopped := make(chan error, 1)
+	go func() {
+		stopped <- c.WatchChat(ctx, func() {
+			select {
+			case wake <- struct{}{}:
+			default:
+			}
+		})
+	}()
+	wait := func() {
+		t.Helper()
+		select {
+		case <-wake:
+		case err := <-stopped:
+			t.Fatal(err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	wait()
+	for i, part := range []string{"one", " two"} {
+		f.native.push <- map[string]any{"method": "item/agentMessage/delta", "params": map[string]any{"threadId": nativeThread, "itemId": "answer", "delta": part}}
+		wait()
+		var page History
+		if err := c.Call(ctx, "chat.live", nil, &page); err != nil || len(page.Entries) != 1 || page.Entries[0].Text != []string{"one", "one two"}[i] {
+			t.Fatalf("missing fragment %d, %v", i, err)
+		}
+	}
+	cancel()
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("watch did not stop")
+	}
+	if slices.Contains(f.native.seen(), "thread/turns/list") {
+		t.Fatal("watch read history")
 	}
 }

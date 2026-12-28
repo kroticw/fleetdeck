@@ -219,6 +219,8 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 			}
 			context, limits := obs.usage()
 			return Status{Lifecycle: current.Lifecycle, ThreadID: current.ThreadID, Native: nerr == nil, Terminal: !isDone(term.done), Activity: activity, NeedsHuman: needs, ObservedAt: at, Context: context, Limits: limits}, nil
+		case "chat.watch":
+			return obs.watchChat(), nil
 		case "terminal.attach":
 			var req struct {
 				Offset *uint64 `json:"offset"`

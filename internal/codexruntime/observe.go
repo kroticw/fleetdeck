@@ -14,13 +14,14 @@ import (
 // observer keeps the latest thread status Codex reported and when. Without a
 // live connection nothing is known: activity and NeedsHuman become unknown.
 type observer struct {
-	mu        sync.Mutex
-	cwd       string
-	connected bool
-	status    string
-	flags     []string
-	at        time.Time
-	context   *ContextUse
+	chatWatchers map[*chatWatch]struct{}
+	mu           sync.Mutex
+	cwd          string
+	connected    bool
+	status       string
+	flags        []string
+	at           time.Time
+	context      *ContextUse
 	// primary and secondary are the account's limit windows; limitsAt is
 	// when either was last reported.
 	primary, secondary *LimitWindow
@@ -135,6 +136,10 @@ type threadStatus struct {
 // threads' events, including a subagent's.
 func (o *observer) handle(m nativeMessage) {
 	switch m.Method {
+	case "turn/started", "turn/completed", "thread/status/changed", "item/started", "item/completed", "item/agentMessage/delta", "item/reasoning/summaryTextDelta":
+		defer o.signalChat()
+	}
+	switch m.Method {
 	case "thread/tokenUsage/updated":
 		var p struct {
 			TokenUsage struct {
@@ -188,7 +193,7 @@ func (o *observer) handle(m nativeMessage) {
 		o.liveItems = nil
 		o.mu.Unlock()
 		return
-	case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
+	case "item/reasoning/summaryTextDelta":
 		var p struct {
 			ItemID string `json:"itemId"`
 			Delta  string `json:"delta"`

@@ -15,8 +15,9 @@ import (
 const chatVersion = 1
 
 type helloReply struct {
-	Version     int `json:"version"`
-	ChatVersion int `json:"chatVersion"`
+	ChatWatch   bool `json:"chatWatch,omitempty"`
+	Version     int  `json:"version"`
+	ChatVersion int  `json:"chatVersion"`
 }
 
 var ErrLegacyChat = errors.New("legacy Codex runtime supports text only")
