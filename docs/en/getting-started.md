@@ -62,6 +62,10 @@ Antigravity starts the first assignment in the selected interface. In the termin
 
 Open a live worker from Sessions, a card or its review. Chat shows the conversation. Expand the task brief to read the original assignment. Select a reply to copy part of it, or use the copy button for the whole reply. Scroll up to pause following new text. The down arrow returns to the latest message. For a long Codex session, choose **Load earlier messages** at the top of the chat to read older turns.
 
+Chat, cards and documents support italic and strikethrough text, block quotes, nested lists and basic syntax highlighting in fenced code. Switching to Terminal keeps the chat stream open. Text appears as the executor delivers it. Older Codex processes may only supply completed replies and reject images until the main application is updated and the session resumes on the new version.
+
+When Codex reports an interrupted or failed turn, Fleetdeck saves the unfinished assistant message locally alongside the session state. It appears as **Interrupted** after reopening the conversation. Only text already received can be recovered. The saved fragment excludes attachments, tool output and reasoning. It is never sent as another prompt.
+
 In Junie chats, the reply label shows the session’s current model, including on earlier replies. If the session has no model information, it says **Junie**.
 
 In native chat, select an option or enter a supported free-form answer, then press **Reply**. Permissions have separate decisions. When Junie asks whether to trust a project, check the folder and choose **Do not trust** or **Trust for this session**. Fleetdeck sends no decision until you choose. For operations requiring a terminal, including Claude Code approvals, choose Terminal before starting the session. A failed or interrupted request is never retried automatically.

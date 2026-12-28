@@ -481,7 +481,8 @@ final class CardSheetModel {
             items.flatMap { item -> [String] in
                 switch item {
                 case .image(let url, _): [url]
-                case .bold(let inner), .cardLink(_, let inner), .docLink(_, let inner), .missingLink(let inner, _): walk(inner)
+                case .children(let blocks): imageURLs(blocks)
+                case .italic(let inner), .strike(let inner), .bold(let inner), .cardLink(_, let inner), .docLink(_, let inner), .missingLink(let inner, _): walk(inner)
                 default: []
                 }
             }
@@ -489,6 +490,7 @@ final class CardSheetModel {
         return blocks.flatMap { block -> [String] in
             switch block {
             case .heading(_, let items), .paragraph(let items): walk(items)
+            case .quote(let body): imageURLs(body)
             case .list(_, _, let items): items.flatMap(walk)
             case .table(let header, _, let rows): header.flatMap(walk) + rows.flatMap { $0.flatMap(walk) }
             case .code: []

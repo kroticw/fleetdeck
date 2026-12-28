@@ -19,6 +19,9 @@ func html(_ runs: [MarkdownInline]) -> String {
         switch run {
         case .text(let text): escapeHTML(text)
         case .code(let code): "<code>\(escapeHTML(code))</code>"
+        case .italic(let inner): "<em>\(html(inner))</em>"
+        case .strike(let inner): "<del>\(html(inner))</del>"
+        case .children(let blocks): html(blocks)
         case .bold(let inner): "<strong>\(html(inner))</strong>"
         case .cardLink(let target, let label):
             "<button type=\"button\" class=\"wikilink\" data-link=\"\(escapeHTML(target))\">\(html(label))</button>"
@@ -38,6 +41,7 @@ func html(_ blocks: [MarkdownBlock]) -> String {
     blocks.map { block -> String in
         switch block {
         case .heading(let level, let runs): "<h\(level)>\(html(runs))</h\(level)>"
+        case .quote(let body): "<blockquote>\(html(body))</blockquote>"
         case .paragraph(let runs): "<p>\(html(runs))</p>"
         case .code(let code): "<pre><code>\(escapeHTML(code))</code></pre>"
         case .list(let ordered, let start, let items):
@@ -81,6 +85,25 @@ let fixtureCardNames: Set<String> = {
 // --- the cases ------------------------------------------------------------------------
 
 @Suite struct MarkdownTests {
+    @Test func codeTokensKeepUnicodeOffsetsAndIgnoreQuotedKeywords() {
+        let code = "func main() { print(\"ёж // return\") } // 42"
+        let tokens = CodeHighlight.tokens(code)
+        #expect(tokens.map { (code as NSString).substring(with: $0.range) } == ["func", "\"ёж // return\"", "// 42"])
+    }
+
+    @Test func unclosedMarkersStayLiteralAndDoNotConsumeLaterWords() {
+        let prefix = String(repeating: "*abc", count: 3000)
+        #expect(render(prefix + " *next*") == "<p>" + prefix + " <em>next</em></p>")
+        #expect(render("**bold and *italic***") == "<p><strong>bold and <em>italic</em></strong></p>")
+    }
+
+    @Test func sharedFormattingKeepsCodeAndIdentifiersLiteral() {
+        let output = render("*курсив* _тоже_ ~~было~~ foo_bar_baz `*сырой*`")
+        #expect(output == "<p><em>курсив</em> <em>тоже</em> <del>было</del> foo_bar_baz <code>*сырой*</code></p>")
+        #expect(render("> **Цитата**\n>\n> Текст").contains("<blockquote><p><strong>Цитата</strong></p>\n<p>Текст</p></blockquote>"))
+        #expect(render("1. one\n   - inner\n2. two").contains("<li>one<ul>\n<li>inner</li>\n</ul></li>"))
+    }
+
     @Test func aCardBodyCannotInjectAnElement() {
         let body = "An agent wrote <img src=x onerror=alert(1)> and <script>alert(1)</script>."
         #expect(Markdown.parse(body) == [.paragraph([.text(body)])])
