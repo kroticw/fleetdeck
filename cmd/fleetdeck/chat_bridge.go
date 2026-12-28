@@ -564,22 +564,48 @@ func wireChatDeps(ctx context.Context, o runOpts, dc *daemon.Client, collector *
 			return hErr
 		}
 
-		// Auto-resume stopped sessions when operator sends a message or attachment!
-		isLive := true
-		if a.ID == executor.Claude && b.clauderaw != nil && b.clauderaw.Has(key) {
-			isLive = true
-		} else if s, fErr := findSession(cCtx, a, session); fErr == nil && s.Lifecycle == "stopped" {
-			isLive = false
-		}
-		if !isLive && (strings.TrimSpace(q.Text) != "" || len(q.Images) > 0) {
-			if a.ID == executor.Claude && b.clauderaw != nil && (o.views == nil || o.views.explicit(session) != "terminal") {
-				if rErr := b.adoptStoppedClaudeIntoChat(cCtx, o, collector, key); rErr != nil && d.ResumeSession != nil {
+		// Only the send request wakes a session. The owning panel finishes
+		// the resume before the executor sees the original message once.
+		hasMessage := strings.TrimSpace(q.Text) != "" || len(q.Images) > 0
+		rawLive := a.ID == executor.Claude && b.clauderaw != nil && b.clauderaw.Has(key)
+		if hasMessage && !rawLive {
+			row, lookupErr := findSession(cCtx, a, session)
+			if lookupErr != nil && d.Snapshot != nil {
+				for _, s := range d.Snapshot().Sessions {
+					if s.Short == session {
+						row.Lifecycle = s.Lifecycle
+						break
+					}
+				}
+			}
+			switch row.Lifecycle {
+			case "dead":
+				return executor.ErrNotResumable
+			case "stopped":
+				if q.Mode == "steer" {
+					return executor.ErrConflict
+				}
+				if a.ID == executor.Claude && b.clauderaw != nil && (o.views == nil || o.views.explicit(session) != "terminal") {
+					if err := b.adoptStoppedClaudeIntoChat(cCtx, o, collector, key); err != nil {
+						return err
+					}
+				} else {
+					if d.ResumeSession == nil {
+						return executor.ErrNotResumable
+					}
 					if err := d.ResumeSession(session); err != nil {
 						return err
 					}
 				}
-			} else if d.ResumeSession != nil {
-				if err := d.ResumeSession(session); err != nil {
+				if (a.ID == executor.Junie || a.ID == executor.Antigravity) && a.SwitchView != nil {
+					if err := a.SwitchView(cCtx, key, "chat", false); err != nil {
+						return err
+					}
+				}
+				if o.views != nil {
+					o.views.pin(key, "chat")
+				}
+				if err := cCtx.Err(); err != nil {
 					return err
 				}
 			}

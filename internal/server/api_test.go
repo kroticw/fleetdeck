@@ -565,9 +565,14 @@ func TestSetSessionLabelReportsAStoreFailure(t *testing.T) {
 // that still knows anything about it — names its directory by.
 func TestResumeReachesTheSessionByItsShortID(t *testing.T) {
 	d, calls := testDeps()
+	var refreshes int
+	d.Changed = func() { refreshes++ }
 	rec := do(d, http.MethodPost, "/api/sessions/abc123/resume", `{}`)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("want 204, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if refreshes != 1 {
+		t.Fatalf("waiting card received %d refreshes after resume", refreshes)
 	}
 	if len(*calls) != 1 || (*calls)[0] != "resume:abc123" {
 		t.Fatalf("unexpected calls: %v", *calls)

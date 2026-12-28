@@ -317,3 +317,67 @@ func TestCodexJournalContinuationKeepsItsOwnCursor(t *testing.T) {
 		t.Fatal("unrelated page substituted")
 	}
 }
+
+func TestStoppedChatResumesBeforeDelivery(t *testing.T) {
+	for _, provider := range []executor.ID{executor.Claude, executor.Codex, executor.Junie, executor.Antigravity} {
+		for _, state := range []string{"stopped", "live", "failed", "missing", "dead"} {
+			t.Run(string(provider)+"/"+state, func(t *testing.T) {
+				key := executor.Key(string(provider) + ":01a1a6d4-90a4-70f3-9130-a59ec873d0ba")
+				if provider == executor.Claude {
+					key = "ab12cd34"
+				}
+				var calls []string
+				lifecycle := state
+				if state == "failed" || state == "missing" {
+					lifecycle = "stopped"
+				}
+				reg, err := executor.NewRegistry(executor.Adapter{ID: provider,
+					List: func(context.Context) ([]executor.Session, error) {
+						return []executor.Session{{Key: key, Lifecycle: lifecycle}}, nil
+					},
+					SwitchView: func(_ context.Context, k executor.Key, mode string, interrupt bool) error {
+						if k != key || mode != "chat" || interrupt {
+							t.Fatal("incorrect view switch")
+						}
+						calls = append(calls, "chat")
+						return nil
+					},
+					Chat: func(_ context.Context, k executor.Key, q executor.ChatAction) error {
+						if k != key || q.Text != "hello" || q.ClientID != "one-message" {
+							t.Fatal("changed message")
+						}
+						calls = append(calls, "send")
+						return nil
+					},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				o := runOpts{standSocket: "stand"}
+				o.bridge = newChatBridge(t.Context(), o)
+				d := server.Deps{}
+				if state != "missing" {
+					d.ResumeSession = func(id string) error {
+						if id != string(key) {
+							t.Fatal("wrong target")
+						}
+						calls = append(calls, "resume")
+						if state == "failed" {
+							return executor.ErrUnavailable
+						}
+						return nil
+					}
+				}
+				wireChatDeps(t.Context(), o, nil, &Collector{}, reg, &d)
+				err = d.SessionChat(t.Context(), "", key, executor.ChatAction{Text: "hello", ClientID: "one-message"})
+				want := map[string]string{"live": "send", "stopped": "resume,send", "failed": "resume"}[state]
+				if state == "stopped" && (provider == executor.Antigravity || provider == executor.Junie) {
+					want = "resume,chat,send"
+				}
+				if strings.Join(calls, ",") != want || (err == nil) != (state == "live" || state == "stopped") {
+					t.Fatalf("calls %v err %v", calls, err)
+				}
+			})
+		}
+	}
+}
