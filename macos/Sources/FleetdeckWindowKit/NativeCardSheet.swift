@@ -66,7 +66,7 @@ final class CardSheetModel {
     let dockRequests = RequestModel()
     private(set) var terminal: LiveTerminal?
     private(set) var attached = false
-    private(set) var resuming = false
+    var resuming: Bool { dockRequests.resumingTerminal }
     private(set) var resumeError = ""
     var selectedDockSession = ""
     private(set) var teamDiffPreview: TeamDiffSummary?
@@ -541,20 +541,33 @@ final class CardSheetModel {
     /// Attaches a terminal when the place is open and its author live, and
     /// again only when the author changes; lets it go otherwise.
     func refreshDock() {
-        guard let author, let state = authorState, dockOpen, CardDock.hasTerminal(state) else {
+        guard let author, let state = authorState, dockOpen, let endpoints,
+              state == .stopped || CardDock.hasTerminal(state) else {
             stopTerminal()
             return
         }
-        if attachedShort == author.short {
-            dockRequests.strings = strings
+        let sameSession = attachedShort == author.short
+        if !sameSession || (state == .stopped && terminal != nil) {
+            stopTerminal()
+            attachedShort = author.short
+            dockRequests.bind(author.short, endpoints, strings)
+        }
+        dockRequests.strings = strings
+        // Keep the chat and its draft bound while the terminal is absent.
+        guard state != .stopped else { return }
+        if terminal != nil {
             dockRequests.pollRequests(snapshot)
             return flipOnStand()
         }
-        stopTerminal()
-        guard let endpoints else { return }
-        attachedShort = author.short
-        dockRequests.bind(author.short, endpoints, strings)
-        dockRequests.configure(snapshot)
+        if sameSession {
+            if dockRequests.resumingTerminal {
+                dockRequests.switchView(to: "terminal")
+            }
+            dockRequests.resumingTerminal = false
+            resumeError = ""
+        } else {
+            dockRequests.configure(snapshot)
+        }
         // No reconnect, as the page's xterm: folding and opening attaches anew.
         let made = LiveTerminal(endpoints: endpoints, short: author.short, reconnect: false, fontKey: dockFontKey,
                                 strings: strings, palette: TerminalPalette(themeChoice: themeChoice, snapshot: snapshot))
@@ -588,6 +601,7 @@ final class CardSheetModel {
 
     private func stopTerminal() {
         dockRequests.reset()
+        resumeError = ""
         attachedShort = ""
         attached = false
         guard let terminal else { return }
@@ -600,15 +614,19 @@ final class CardSheetModel {
     }
 
     func resume() {
-        guard !resuming, let client, let short = author?.short else { return }
-        resuming = true
+        guard !resuming, !dockRequests.resumingChat, authorState == .stopped,
+              let client, let short = author?.short else { return }
+        dockRequests.resumingTerminal = true
         resumeError = ""
         tasks.run { [weak self] in
-            var failed = ""
-            do throws(Refusal) { try await client.resume(short: short) } catch { failed = error.text }
-            guard let self, !Task.isCancelled else { return }
-            resuming = false
-            resumeError = failed
+            do throws(Refusal) {
+                try await client.resume(short: short)
+                // refreshDock opens the terminal once the live snapshot arrives.
+            } catch {
+                guard let self, !Task.isCancelled, attachedShort == short, resuming else { return }
+                dockRequests.resumingTerminal = false
+                resumeError = error.text
+            }
         }
     }
 
@@ -1695,7 +1713,18 @@ private struct DockHandle: View {
     private func controls(_ t: Strings, _ room: Bool) -> some View {
         HStack(spacing: Design.gap) {
             if model.dockOpen, model.author != nil {
-                SessionViewToggle(model: model.dockRequests, strings: t)
+                if model.authorState == .stopped {
+                    Button {
+                        model.resume()
+                    } label: {
+                        Label(t[model.resuming ? "dock_resuming" : "resume"], systemImage: "terminal")
+                    }
+                    .buttonStyle(CapsuleButtonStyle(height: Design.button, primary: true))
+                    .disabled(model.resuming || model.dockRequests.resumingChat)
+                    .help(t["resume_hint"])
+                } else {
+                    SessionViewToggle(model: model.dockRequests, strings: t)
+                }
             }
             HStack(spacing: 2) {
                 Button("⬓") { model.choose(.bottom) }
@@ -1721,12 +1750,15 @@ private struct DockBody: View {
         let t = model.strings
         let state = model.authorState ?? .unknown
         Group {
-            if CardDock.hasTerminal(state) || (state == .stopped && !model.dockRequests.terminalMode) {
+            if CardDock.hasTerminal(state) || state == .stopped {
                 if let leadShort = model.author?.short, let api = model.endpoints {
                     let jobs = (model.card?.id).flatMap { model.snapshot?.teams[$0]?.jobs } ?? []
                     let activeShort = (!model.selectedDockSession.isEmpty && jobs.contains { $0.session == model.selectedDockSession })
                         ? model.selectedDockSession : leadShort
                     VStack(spacing: 0) {
+                        if !model.resumeError.isEmpty {
+                            Text(model.resumeError).font(Design.ui(Design.fsXs)).foregroundStyle(Design.danger)
+                        }
                         if !jobs.isEmpty {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 6) {
@@ -1757,13 +1789,6 @@ private struct DockBody: View {
             } else {
                 VStack(alignment: .leading, spacing: Design.gap) {
                     switch state {
-                    case .stopped:
-                        Text(t["dock_stopped_note"]).foregroundStyle(Design.textMuted).fixedSize(horizontal: false, vertical: true)
-                        Button(model.resuming ? t["dock_resuming"] : t["dock_resume"]) { model.resume() }
-                            .buttonStyle(CapsuleButtonStyle(height: Design.button, primary: true)).disabled(model.resuming)
-                        if !model.resumeError.isEmpty {
-                            Text(model.resumeError).font(Design.ui(Design.fsXs)).foregroundStyle(Design.danger)
-                        }
                     case .dead, .unknown:
                         Text(t["dock_gone"]).foregroundStyle(Design.textMuted)
                         Button(t["dock_write_orchestrator"]) { model.toOrchestrator() }
@@ -2057,6 +2082,33 @@ public func testNativeCardRun(_ pointer: UnsafeMutableRawPointer, _ command: Uns
     let text = autoreleasepool {
         MainActor.assumeIsolated {
             let made = cardSheet(pointer)
+            if command == "resume-terminal" {
+                made.model.resume()
+                return "requested"
+            }
+            if command == "dock-mode" {
+                return made.model.dockRequests.terminalMode ? "terminal" : "chat"
+            }
+            if command == "write-draft" {
+                guard let draft = made.model.dockRequests.chatDraft else { return "no editor" }
+                draft.text = "hello"
+                return "written"
+            }
+            if command == "submit-draft" {
+                func input(_ view: NSView) -> ChatTextView? {
+                    if let text = view as? ChatTextView { return text }
+                    for child in view.subviews {
+                        if let text = input(child) { return text }
+                    }
+                    return nil
+                }
+                guard let field = input(made.host), field.string == "hello", field.isEditable,
+                      let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                   windowNumber: 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+                                                   isARepeat: false, keyCode: 36) else { return "editor unavailable" }
+                field.keyDown(with: event)
+                return "submitted"
+            }
             if command == "chat-escape" {
                 return probeChatEscape(made.host, made.model.dockRequests, made.key)
             }

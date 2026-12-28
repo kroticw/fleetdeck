@@ -196,10 +196,10 @@ final class SessionSheetModel {
         }
     }
 
-    nonisolated static func post<T: Encodable & Sendable>(_ url: URL, _ body: T) async -> Refusal? {
+    nonisolated static func post<T: Encodable & Sendable>(_ url: URL, _ body: T, timeout: TimeInterval = 30) async -> Refusal? {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 30
+        request.timeoutInterval = timeout
         // The server's guard answers 415 to anything else (internal/server/guard.go).
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let encoder = JSONEncoder()

@@ -97,3 +97,11 @@ func TestTheCardSheetLeavesNothingBehind(t *testing.T) {
 		t.Errorf("after the churn: %d sheets and %d terminals alive, want none", r.left, r.terminalsLeft)
 	}
 }
+
+func TestStoppedCardChatAndTerminal(t *testing.T) {
+	for _, step := range []string{"stopped send", "stopped terminal"} {
+		if surfaceResult.card.states[step] != "ok" {
+			t.Errorf("card did not complete %s", step)
+		}
+	}
+}

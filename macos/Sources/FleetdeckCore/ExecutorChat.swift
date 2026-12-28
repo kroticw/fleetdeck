@@ -175,7 +175,10 @@ public struct ChatHistory: Sendable {
     public private(set) var next = ""
     public init() {}
 
-    public mutating func refresh(_ page: ChatPage) {
+    public mutating func refresh(_ page: ChatPage, acknowledging id: String? = nil) {
+        // Local journal rows have positional IDs. Retire only the placeholder
+        // confirmed by this POST, never match by text or discard another send.
+        if let id { settleOptimistic(id: id) }
         let rows = page.entries ?? []
         let pendingOptimistic = entries.filter { opt in
             guard opt.delivery == "sending" else { return false }

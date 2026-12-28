@@ -229,3 +229,15 @@ import Testing
     #expect(history.entries.map(\.id) == ["one", "two"])
     #expect(history.next == "old")
 }
+
+@Test func confirmedSendRemovesOnlyItsTemporaryRowWhenLocalHistoryHasDifferentIDs() {
+    var history = ChatHistory()
+    history.insertOptimistic(ChatEntry(id: "chat:one", role: "user", text: "hi", delivery: "sending"))
+    history.insertOptimistic(ChatEntry(id: "chat:two", role: "user", text: "hi", delivery: "sending"))
+    let page = ChatPage(entries: [ChatEntry(id: "row-0", role: "user", text: "hi"),
+                                  ChatEntry(id: "row-1", role: "assistant", text: "hello")])
+    history.refresh(page)
+    #expect(history.entries.count == 4)
+    history.refresh(page, acknowledging: "chat:one")
+    #expect(history.entries.map(\.id) == ["row-0", "row-1", "chat:two"])
+}

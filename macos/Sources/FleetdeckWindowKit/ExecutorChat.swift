@@ -38,7 +38,7 @@ struct ExecutorChat: View {
     @Environment(\.accent) private var accent
 
     private var showingTerminal: Bool { pending.terminalMode && terminal != nil }
-    private var waiting: Bool { !pending.requests.isEmpty || pending.answering }
+    private var waiting: Bool { session?.isResumable != true && (!pending.requests.isEmpty || pending.answering) }
     private var session: Session? { snapshot?.sessions.first { $0.short == short } }
     private var state: SessionHead.State { SessionHead.of(snapshot, short: short).state }
     private var provider: String {
@@ -54,7 +54,7 @@ struct ExecutorChat: View {
     private var supported: Bool { commands.isEmpty || ChatCommand.supported(draft.text, commands) }
     @State private var disconnected = false
     private var busy: Bool {
-        if disconnected { return false }
+        if disconnected || session?.isResumable == true { return false }
         if short.hasPrefix("codex:"), let controls, controls.historyWarning != "legacy" {
             return sentAt != nil || controls.working
         }
@@ -85,7 +85,7 @@ struct ExecutorChat: View {
         !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.pictures.isEmpty
     }
     private var canSend: Bool {
-        !posting && !changing && controls?.changing != true && !waiting && !draft.retryAvailable &&
+        !posting && !pending.resumingTerminal && !changing && controls?.changing != true && !waiting && !draft.retryAvailable &&
         supported && sessionUsable && !busy && hasDraftContent
     }
     private var canSteer: Bool {
@@ -138,6 +138,7 @@ struct ExecutorChat: View {
             if !interrupt, draft.openPicker(for: draft.text) { return }
             guard !posting, interrupt || canSend else { return }
         }
+        let waking = !interrupt && session?.isResumable == true
         let pictures = interrupt ? [] : draft.pictures
         let explicitTarget = interrupt ? nil : (draft.targetHandle ?? defaultTarget)
         let clientID: String? = !interrupt ? UUID().uuidString.lowercased() : nil
@@ -163,13 +164,14 @@ struct ExecutorChat: View {
             if !pictures.isEmpty { draft.remember(pictures, clientID: clientID) }
             scroll = ChatScroll()
         }
-        if !interrupt {
+        if !interrupt && !waking {
             draft.text = ""
             draft.targetHandle = nil
             draft.mentions = []
             draft.pictures.removeAll()
         }
         posting = true
+        pending.resumingChat = waking
         stopping = interrupt
         if !interrupt { sentAt = Date() }
         error = ""
@@ -178,24 +180,31 @@ struct ExecutorChat: View {
         draft.showEfforts = false
         draft.showPermissions = false
         Task {
-            let failure = await SessionSheetModel.post(endpoints.conversation(id: short), message)
+            let failure = await SessionSheetModel.post(endpoints.conversation(id: short), message, timeout: waking ? 180 : 30)
             posting = false
+            pending.resumingChat = false
             revision += 1
             if let failure {
                 sentAt = nil
                 stopping = false
-                if let optimisticID { history.removeEntry(id: optimisticID) }
-                if !interrupt, draft.text.isEmpty, draft.pictures.isEmpty {
+                if let optimisticID { history.settleOptimistic(id: optimisticID) }
+                if !interrupt, !waking, draft.text.isEmpty, draft.pictures.isEmpty {
                     draft.text = message.text
                     draft.pictures = pictures
                 }
                 error = chatFailure(failure, sending: true)
                 if failure.text == "executor unavailable" { lostConnection() }
             } else if !interrupt {
+                if waking {
+                    draft.text = ""
+                    draft.targetHandle = nil
+                    draft.mentions = []
+                    draft.pictures.removeAll()
+                }
                 if let id = message.clientId { draft.submitted(id, text: message.text, pictures: pictures) }
                 draft.focus += 1
                 if isCommand { sentAt = nil }
-                await fetchSnapshotPage()
+                await fetchSnapshotPage(acknowledging: optimisticID)
             }
         }
     }
@@ -379,11 +388,11 @@ struct ExecutorChat: View {
         }
     }
 
-    private func applyPage(_ rows: ChatPage) {
+    private func applyPage(_ rows: ChatPage, acknowledging id: String? = nil) {
         let warning = rows.controls?.historyWarning
         disconnected = warning == "offline"
         readError = warning.map { strings["chat_" + $0] } ?? ""
-        history.refresh(rows)
+        history.refresh(rows, acknowledging: id)
         if let ctrl = rows.controls {
             if controls != ctrl {
                 controls = ctrl
@@ -401,12 +410,13 @@ struct ExecutorChat: View {
         }
     }
 
-    private func fetchSnapshotPage() async {
+    private func fetchSnapshotPage(acknowledging id: String? = nil) async {
         let result: Result<ChatPage, Refusal> = await SessionSheetModel.get(pageURL(""))
         guard !Task.isCancelled else { return }
         switch result {
-        case .success(let rows): applyPage(rows)
+        case .success(let rows): applyPage(rows, acknowledging: id)
         case .failure(let failure):
+            if let id { history.settleOptimistic(id: id) }
             lostConnection()
             readError = chatFailure(failure)
         }
@@ -596,6 +606,7 @@ struct ExecutorChat: View {
     }
 
     private var status: String {
+        if pending.resumingChat || pending.resumingTerminal { return strings["dock_resuming"] }
         if disconnected { return strings["chat_offline"] }
         if waiting { return strings["dock_state_waiting"] }
         if stopping { return strings["chat_stopping"] }
@@ -694,7 +705,7 @@ struct ExecutorChat: View {
                 Label(strings["chat_paused"], systemImage: "pause.circle")
                     .font(.callout).foregroundStyle(Design.attn)
             } else {
-                if !draft.pictures.isEmpty { thumbnails }
+                if !draft.pictures.isEmpty { thumbnails.disabled(pending.resumingChat) }
                 if !unifiedSuggestions.isEmpty { suggestionList }
                 else if !supported && draft.dismissed != draft.text {
                     Text(strings["chat_unavailable"]).font(.callout).foregroundStyle(Design.attn)
@@ -718,6 +729,7 @@ struct ExecutorChat: View {
                               }
                           },
                           paste: { draft.add($0, clipboard: true, strings: strings) })
+                    .disabled(pending.resumingChat || pending.resumingTerminal)
                     .onAppear { pending.chatDraft = draft }
                     .task {
                         await Task.yield()
@@ -746,7 +758,7 @@ struct ExecutorChat: View {
             HStack(spacing: 8) {
                 if controls?.images != false {
                     icon("paperclip", strings["chat_attach"]) { draft.pick(strings) }
-                        .disabled(waiting || posting || draft.pictures.count >= 4)
+                        .disabled(waiting || posting || pending.resumingTerminal || draft.pictures.count >= 4)
                 }
                 if let controls, !(controls.models ?? []).isEmpty {
                     Button {

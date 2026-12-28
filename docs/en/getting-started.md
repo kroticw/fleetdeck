@@ -70,6 +70,8 @@ Press Enter to send or Shift+Enter for a new line. During a reply, Enter and the
 
 When the session supports images, use the paperclip or paste with ⌘V. You can send an image alone or with text. Attach up to four PNG or JPEG files, 6 MiB total and 16 megapixels per image. Clipboard TIFF images are converted to PNG. Remove an image with its × button. Fleetdeck keeps small previews in memory while the chat is open. Its journal stores only the image count. The agent receives the image. Check the conversation before retrying an uncertain delivery.
 
+To continue a stopped session, type a message and press Enter or the send arrow. Fleetdeck resumes the same conversation before delivering the message. Typing alone leaves the session stopped. If startup fails, the draft and attachments stay in the composer. To open a terminal without sending a message, click **Resume** in the card chat header. These actions require a resumable session.
+
 After an update, the main window restarts older managed Codex runtimes when they are idle and have no pending questions or approvals. The conversation and card link stay intact. Stopped sessions use the new version on resume. While waiting for an upgrade, use plain text. If a turn is too large to load, chat shows the available text from the local journal with a warning. You can still send messages when Codex is connected.
 
 ## Appointing the orchestrator
