@@ -775,7 +775,14 @@ func (h *host) handleLine(line []byte) bool {
 		if res.IsError {
 			h.session.Activity = "error"
 			if res.Result != "" {
-				h.entries = append(h.entries, executor.Entry{ID: rand.Text(), Role: "error", Text: executor.RedactSecrets(res.Result), At: &now})
+				text := executor.RedactSecrets(res.Result)
+				if last := len(h.entries) - 1; last >= 0 && h.entries[last].Role == "assistant" && strings.TrimSpace(h.entries[last].Text) == strings.TrimSpace(text) {
+					h.entries[last].Role = "error"
+					h.entries[last].Streaming = false
+					h.entries[last].Text = text
+				} else {
+					h.entries = append(h.entries, executor.Entry{ID: rand.Text(), Role: "error", Text: text, At: &now})
+				}
 			}
 		} else {
 			h.session.Activity = "idle"

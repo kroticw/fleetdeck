@@ -384,7 +384,7 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 				return nil, ErrInvalidFrame
 			}
 			outs := map[string]string{}
-			h, herr := readHistoryWithCWD(ctx, native, record.ThreadID, record.CWD, req.Cursor, min(req.Limit, 10), outs)
+			h, herr := readHistoryForRecord(ctx, native, state.snapshot(), req.Cursor, min(req.Limit, 10), outs)
 			if herr != nil {
 				return h, herr
 			}

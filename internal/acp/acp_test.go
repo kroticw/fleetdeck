@@ -75,11 +75,15 @@ func TestApplyToolUpdatePreservesLegacyFieldsAndBuildsStructuredDiff(t *testing.
 		t.Fatalf("unexpected tool detail: %+v", entries[0].Tool)
 	}
 
+	published := entries[0]
 	idx, out := ApplyToolUpdate("/Users/op/repo", &entries, tracked, ToolUpdate{
 		ToolCallID: "call-1",
 		Status:     "failed",
 		RawOutput:  json.RawMessage(`{"stderr":"TOKEN=sk-1234567890abcdef\nsyntax error on line 12"}`),
 	}, start.Add(350*time.Millisecond))
+	if published.Tool.Status != "in_progress" {
+		t.Fatal("live tool update mutated a previously published frame")
+	}
 	if idx != 0 || entries[0].Text != "edit failed" || len(entries[0].ToolSteps) != 2 {
 		t.Fatalf("unexpected updated entry: %+v", entries[0])
 	}

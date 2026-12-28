@@ -64,6 +64,12 @@ func prepareConversation(rows []executor.Entry) {
 	seen := make(map[string]bool, len(rows))
 	for i := range rows {
 		e := &rows[i]
+		if e.Role == "assistant" {
+			const marker = "<oai-mem-citation>"
+			if offset := strings.LastIndex(e.Text, marker); offset >= 0 && strings.HasPrefix(strings.TrimSpace(e.Text[offset+len(marker):]), "<citation_entries>") && (e.Streaming || strings.HasSuffix(strings.TrimSpace(e.Text), "</oai-mem-citation>")) {
+				e.Text = strings.TrimRight(e.Text[:offset], " \t\r\n")
+			}
+		}
 		if e.ID == "" || seen[e.ID] {
 			e.ID = "row-" + strconv.Itoa(i)
 			for seen[e.ID] {

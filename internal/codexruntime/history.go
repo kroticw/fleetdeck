@@ -240,14 +240,33 @@ func readHistory(ctx context.Context, native *nativeControl, thread, cursor stri
 }
 
 func readHistoryWithCWD(ctx context.Context, native *nativeControl, thread, cwd, cursor string, limit int, outputs map[string]string) (History, error) {
-	turns, next, err := listTurns(ctx, native, thread, cursor, limit)
+	return readHistoryForRecord(ctx, native, Record{ThreadID: thread, CWD: cwd}, cursor, limit, outputs)
+}
+
+// The runtime's delivery journal names the accepted turn even if Codex
+// returns a provider-generated ID for its initial user message.
+func readHistoryForRecord(ctx context.Context, native *nativeControl, r Record, cursor string, limit int, outputs map[string]string) (History, error) {
+	turns, next, err := listTurns(ctx, native, r.ThreadID, cursor, limit)
 	if err != nil {
 		return History{}, err
 	}
 	h := History{Next: next}
+	byTurn := make(map[string]string)
+	for op, receipt := range r.Operations {
+		if receipt.TurnID != "" && receipt.Receipt == executor.Accepted {
+			byTurn[receipt.TurnID] = "chat:" + strings.TrimPrefix(strings.ToLower(op), "chat:")
+		}
+	}
 	for _, turn := range slices.Backward(turns) {
+		client := byTurn[turn.ID]
 		for _, raw := range turn.Items {
-			if e, out, ok := entry(cwd, raw); ok {
+			if e, out, ok := entry(r.CWD, raw); ok {
+				if e.Role == "user" && client != "" {
+					if !strings.HasPrefix(e.ID, "chat:") {
+						e.ID = client
+					}
+					client = ""
+				}
 				h.Entries = append(h.Entries, e)
 				if out != "" && outputs != nil && e.ID != "" {
 					outputs[e.ID] = out
@@ -266,7 +285,7 @@ func readHistoryWithCWD(ctx context.Context, native *nativeControl, thread, cwd,
 			return History{}, ErrFrameTooLarge
 		}
 		clear(outputs)
-		return readHistoryWithCWD(ctx, native, thread, cwd, cursor, max(1, min(limit, len(turns))/2), outputs)
+		return readHistoryForRecord(ctx, native, r, cursor, max(1, min(limit, len(turns))/2), outputs)
 	}
 	return h, nil
 }

@@ -237,3 +237,14 @@ func TestOversizedLiveTurnKeepsControls(t *testing.T) {
 		t.Fatal("live size failure blocked controls", err)
 	}
 }
+
+func TestHistoryUsesReceiptWhenNativeEchoHasNoClientID(t *testing.T) {
+	turns := []map[string]any{{"id": "turn", "items": []any{map[string]any{"id": "other", "type": "userMessage", "content": []any{}}, agent("reply", "final_answer")}}}
+	c := historyNative(t, turns, false)
+	page, err := readHistoryForRecord(t.Context(), c, Record{ThreadID: nativeThread, Operations: map[string]Operation{
+		"client-op": {TurnID: "turn", Receipt: executor.Accepted},
+	}}, "", 10, nil)
+	if err != nil || len(page.Entries) != 2 || page.Entries[0].ID != "chat:client-op" {
+		t.Fatalf("%v %+v", err, page)
+	}
+}

@@ -187,6 +187,10 @@ func ApplyToolUpdate(cwd string, entries *[]executor.Entry, tracked map[string]*
 			}
 			if e.Tool == nil {
 				e.Tool = &executor.ToolDetail{Category: oldCat, Status: oldState}
+			} else {
+				// A live page may still reference the previous tool state.
+				detail := *e.Tool
+				e.Tool = &detail
 			}
 			if category != "tool" {
 				e.Tool.Category = category
