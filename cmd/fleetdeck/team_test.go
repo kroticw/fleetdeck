@@ -246,8 +246,11 @@ func TestCodexReviewRequiresCurrentReviewer(t *testing.T) {
 			}
 			replies := make(chan codexruntime.FleetReply, 1)
 			request := codexruntime.FleetCall{Tool: "review_read_diff", Arguments: []byte(`{"path":"calc.py"}`)}
-			bind := func(context.Context, string, executor.Key) (codexruntime.Record, teamRPC, error) {
-				return codexruntime.Record{Role: executor.Helper}, func(_ context.Context, method string, in, out any) error {
+			bind := func(_ context.Context, _ string, key executor.Key) (codexruntime.Record, teamRPC, error) {
+				if key != helper {
+					return codexruntime.Record{}, nil, executor.ErrInvalidKey
+				}
+				return codexruntime.Record{Role: executor.Helper, Key: key}, func(_ context.Context, method string, in, out any) error {
 					switch method {
 					case "fleet.claim":
 						*out.(*codexruntime.FleetCall) = request
