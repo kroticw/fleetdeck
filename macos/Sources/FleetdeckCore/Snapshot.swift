@@ -96,6 +96,14 @@ public struct Snapshot: Decodable, Sendable, Equatable {
         let id = helper ? junieHelperModel : junieModel
         return id.isEmpty || id == "junie-lite" ? "Junie Lite" : "Junie · " + id
     }
+    /// The configured default can differ from the model Junie selected.
+    public func junieChatLabel(short: String) -> String {
+        guard let name = sessions.first(where: { $0.short == short })?.model?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty else { return "Junie" }
+        if name == "junie-lite" || name == "Junie Lite" { return "Junie Lite" }
+        return "Junie · " + name
+    }
+
     public var codexEnabled: Bool
     public var defaultExecutor: String?
     /// Moves when a document under the documentation roots appears, goes or changes.

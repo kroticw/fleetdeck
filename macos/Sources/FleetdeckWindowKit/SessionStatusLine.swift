@@ -43,11 +43,12 @@ struct SessionStatusLine: View {
                     Text(String(format: "$%.2f", cost))
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "info.circle")
+                Image(systemName: "info.circle").font(.system(size: 13))
             }
-            .font(Design.mono(Design.fs2xs))
+            .font(Design.mono(12))
             .foregroundStyle(Design.textMuted)
             .lineLimit(1)
+            .padding(.vertical, 3)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

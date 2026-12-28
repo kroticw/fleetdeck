@@ -802,10 +802,11 @@ public struct ReviewRoundRow: Equatable, Sendable {
     public var title: String
     /// "not delivered: why", when the session was not reached.
     public var delivery: String?
+    public var summary: String? = nil
     /// Said while nobody has answered the round.
     public var unanswered: String?
-    /// A resend is offered where delivery is in doubt: it failed, or it was
-    /// never recorded and nobody answered.
+    /// Agent reviews forward results only. Operator rounds keep the normal resend action.
+    public var forwardLabel: String? = nil
     public var offersNotify: Bool
     /// Off while a resend of this round is in flight.
     public var notifyEnabled: Bool
@@ -814,6 +815,28 @@ public struct ReviewRoundRow: Equatable, Sendable {
 extension Review {
     public func roundRows(notifying: Set<Int>, strings: Strings) -> [ReviewRoundRow] {
         rounds.map { r in
+            if !r.author.isEmpty || !r.authorHandle.isEmpty {
+                let label: String
+                switch r.verdict {
+                case "approve": label = strings["review_approved"]
+                case "changes_requested": label = strings["review_changes_requested"]
+                default: label = strings["review_commented"]
+                }
+                let author = r.authorHandle.isEmpty ? r.author : r.authorHandle
+                let status: String?
+                switch r.delivery {
+                case "pending", "delivered": status = nil // Legacy reviews may have been auto-forwarded.
+                case "": status = strings["cross_review_forwarded"]
+                default: status = "\(strings["review_not_delivered"]) \(r.delivery)"
+                }
+                return ReviewRoundRow(
+                    n: r.n,
+                    title: "\(strings["review_round"]) \(r.n) · \(author) · \(label) · \(r.sent)",
+                    delivery: status, summary: r.summary.isEmpty ? nil : r.summary,
+                    unanswered: nil,
+                    forwardLabel: strings[r.delivery == "pending" ? "cross_review_forward" : "cross_review_forward_again"],
+                    offersNotify: false, notifyEnabled: !notifying.contains(r.n))
+            }
             let answered = comments.contains { $0.round == r.n && !replies(for: $0.id).isEmpty }
             return ReviewRoundRow(
                 n: r.n,

@@ -151,6 +151,7 @@ public struct ChatPage: Decodable, Sendable {
 
 public struct ChatStreamEvent: Decodable, Sendable {
     public let seq: UInt64?
+    public let next: String?
     public let kind: String
     public let session: String?
     public let cardId: String?
@@ -180,10 +181,25 @@ public struct ChatHistory: Sendable {
             guard opt.delivery == "sending" else { return false }
             let rawID = opt.id.hasPrefix("chat:") ? String(opt.id.dropFirst(5)) : opt.id
             return !rows.contains { r in
-                r.id == opt.id || r.id == rawID || (r.role == "user" && r.text == opt.text)
+                r.id == opt.id || r.id == rawID
             }
         }
-        var mergedRows = rows
+        // ACP sends transient updates only. Keep the visible summary in this
+        // chat, anchored to its preceding row, without writing it to disk.
+        var summaries: [String: ChatEntry] = [:]
+        for (index, entry) in entries.enumerated() where index > 0 && entry.id.hasPrefix("thought:") {
+            var collapsed = entry
+            collapsed.streaming = false
+            summaries[entries[index - 1].id] = collapsed
+        }
+        var mergedRows: [ChatEntry] = []
+        for (index, row) in rows.enumerated() {
+            mergedRows.append(row)
+            if let summary = summaries[row.id],
+               index + 1 == rows.count || rows[index + 1].role != "thinking" {
+                mergedRows.append(summary)
+            }
+        }
         if !pendingOptimistic.isEmpty {
             mergedRows.append(contentsOf: pendingOptimistic)
         }

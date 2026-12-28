@@ -177,4 +177,43 @@ import Testing
     #expect(ctrl.session?.gitBranch == "master")
     #expect(ChatControls.SessionMeta.compactTokens(828_000) == "828K")
     #expect(ctrl.session?.mcpServers?.first?.tools == 18)
+
+    let reqJSON = """
+    {"token":"t1","kind":"userInput","questions":[{"id":"q1","header":"Test","question":"Pick?","options":["README без коммита","README с коммитом"],"optionDescriptions":["Добавлю строку без коммита.","Добавлю строку и сделаю коммит."]}]}
+    """
+    let req = try JSONDecoder().decode(CodexRequest.self, from: Data(reqJSON.utf8))
+    #expect(req.questions.first?.description(at: 0) == "Добавлю строку без коммита.")
+    #expect(req.questions.first?.description(at: 1) == "Добавлю строку и сделаю коммит.")
+    #expect(req.questions.first?.description(at: 5) == nil)
+}
+
+@Test func repeatedTextDoesNotAcknowledgeAnotherMessage() {
+    var history = ChatHistory()
+    let previous = ChatEntry(id: "chat:old", role: "user", text: "continue")
+    history.refresh(ChatPage(entries: [previous]))
+    history.insertOptimistic(ChatEntry(id: "chat:new", role: "user", text: "continue", delivery: "sending"))
+    history.refresh(ChatPage(entries: [previous]))
+    #expect(history.entries.map(\.id) == ["chat:old", "chat:new"])
+}
+
+@Test func transientThinkingCollapsesWhenTheAnswerStarts() {
+    var history = ChatHistory()
+    let prompt = ChatEntry(id: "u", role: "user", text: "go")
+    let live = ChatEntry(id: "thought:turn", role: "thinking", text: "summary", streaming: true)
+    history.refresh(ChatPage(entries: [prompt, live]))
+    let reply = ChatEntry(id: "a", role: "assistant", text: "answer")
+    history.refresh(ChatPage(entries: [prompt, reply]))
+    history.refresh(ChatPage(entries: [prompt, reply]))
+    #expect(history.entries.map(\.id) == ["u", "thought:turn", "a"])
+    #expect(history.entries.first(where: { $0.role == "thinking" })?.streaming == false)
+}
+
+@Test func junieChatUsesTheSelectedSessionsModelInsteadOfTheConfiguredDefault() throws {
+    let json = #"{"sessions":[{"short":"junie:a","model":"GPT-6.1 Terra"},{"short":"junie:b","model":"Junie Lite"},{"short":"junie:c"}],"junieModel":"junie-lite"}"#
+    let snapshot = try Snapshot.decode(Data(json.utf8))
+    #expect(snapshot.junieChatLabel(short: "junie:a") == "Junie · GPT-6.1 Terra")
+    #expect(snapshot.junieChatLabel(short: "junie:b") == "Junie Lite")
+    #expect(snapshot.junieChatLabel(short: "junie:c") == "Junie")
+    #expect(snapshot.junieChatLabel(short: "junie:unknown") == "Junie")
+    #expect(snapshot.junieLabel(helper: false) == "Junie Lite")
 }

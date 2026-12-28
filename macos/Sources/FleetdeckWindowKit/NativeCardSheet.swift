@@ -1152,7 +1152,7 @@ struct HelperChoices: View {
                             .foregroundStyle(on ? accent.strong : Design.textMuted)
                     }
                     .fixedSize()
-                    .padding(.horizontal, 11).frame(height: 28)
+                    .padding(.horizontal, 13).frame(height: 32)
                     .background(Capsule().fill(on ? accent.soft : Design.neutralSoft))
                     .overlay(Capsule().strokeBorder(on ? accent.color.opacity(0.32) : Design.border, lineWidth: 1))
                     .contentShape(Capsule())

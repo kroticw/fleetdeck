@@ -562,12 +562,13 @@ private struct UpdatePanel: View {
 /// The terminal's pane. It opens the terminal once the pane has room, so the
 /// session is attached at the pane's size, not at a guess.
 struct TerminalHost: NSViewRepresentable {
-    let terminal: LiveTerminal
+    weak var terminal: LiveTerminal?
     let placed: (LiveTerminal) -> Void
 
     func makeNSView(context: Context) -> TerminalSlot { TerminalSlot() }
 
     func updateNSView(_ slot: TerminalSlot, context: Context) {
+        guard let terminal else { return }
         slot.placed = placed
         slot.hold(terminal)
     }

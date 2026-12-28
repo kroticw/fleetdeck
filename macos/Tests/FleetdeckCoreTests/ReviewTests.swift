@@ -283,6 +283,34 @@ private func layout(_ review: Review, _ context: ReviewContext = ReviewContext()
         #expect(rows[1].unanswered == "the agent has not answered round 2 yet")
     }
 
+    @Test func aCompletedCrossReviewNeedsNoOperatorResend() {
+        let result = ReviewRound(n: 1, sent: "now", head: "", delivery: "delivered", author: "codex",
+                                 authorHandle: "@rev-1", verdict: "comment", summary: "Checked addition.")
+        let row = view(rounds: [result]).roundRows(notifying: [], strings: english)[0]
+        #expect(row.title.contains("@rev-1"))
+        #expect(row.summary == "Checked addition.")
+        #expect(row.delivery == nil)
+        #expect(row.unanswered == nil)
+        #expect(!row.offersNotify)
+    }
+
+    @Test func crossReviewForwardingIsManualAndScopedToOneRound() {
+        let rounds = ["pending", "delivered", "", "offline"].enumerated().map { index, delivery in
+            ReviewRound(n: index + 1, sent: "now", head: "", delivery: delivery,
+                        author: "codex", authorHandle: "@rev", verdict: "comment", summary: "Result")
+        }
+        let review = view(rounds: rounds + [ReviewRound(n: 5, sent: "now", head: HEAD)])
+        let rows = review.roundRows(notifying: [2], strings: Strings(language: "ru"))
+        #expect(rows[0].forwardLabel == "Передать ведущему")
+        #expect(rows[0].delivery == nil && rows[0].notifyEnabled)
+        #expect(rows[1].forwardLabel == "Передать ещё раз")
+        #expect(rows[1].delivery == nil && !rows[1].notifyEnabled)
+        #expect(rows[2].forwardLabel == "Передать ещё раз")
+        #expect(rows[2].delivery != nil)
+        #expect(rows[3].delivery?.contains("offline") == true && rows[3].notifyEnabled)
+        #expect(rows[4].forwardLabel == nil && rows[4].offersNotify)
+    }
+
     @Test func aRoundNotDeliveredOrNotAnsweredOffersAResendAnAnsweredDeliveredOneDoesNot() {
         let v = view(comments: [sent("c1", 1), sent("c2", 2), sent("c3", 3)], replies: [reply("c1"), reply("c2")], rounds: [
             ReviewRound(n: 1, sent: "s", head: ROUND_HEAD),

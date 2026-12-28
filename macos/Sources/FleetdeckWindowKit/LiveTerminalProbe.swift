@@ -20,6 +20,26 @@ private final class LiveTerminalProbe {
         view.openCard = { [weak self] path in self?.opened.append(path) }
     }
 
+    // A SwiftUI update can outlive a closed sheet. Keeping the old view
+    // values alive must not keep the stopped terminal alive with them.
+    private func retainedByViews() -> Bool {
+        let api = PanelEndpoints(page: "http://127.0.0.1:1/")!
+        let strings = Strings(language: "en")
+        weak var observed: LiveTerminal?
+        let views = autoreleasepool {
+            let terminal = LiveTerminal(endpoints: api, short: "probe", reconnect: false,
+                                        fontKey: nil, strings: strings, palette: TerminalPalette(dark: true))
+            observed = terminal
+            let host = TerminalHost(terminal: terminal, placed: { _ in })
+            let chat = ExecutorChat(short: "probe", endpoints: api, strings: strings, snapshot: nil,
+                                    pending: RequestModel(), terminal: terminal, placed: { _ in })
+            terminal.stop()
+            return (host, chat)
+        }
+        testTurnRunLoop(0.3)
+        return withExtendedLifetime(views) { observed != nil }
+    }
+
     /// One command, then the state as JSON. Commands: "feed:<text>",
     /// "type:<text>", "step:<n>", "frame:<w>,<h>", "click:<col>,<row>",
     /// "language:<code>", "scroll:<row>", "wheel:<lines>[,shift]", or "".
@@ -30,6 +50,7 @@ private final class LiveTerminalProbe {
         var wheelBytes = [UInt8]()
         var tookWheel = false
         switch verb {
+        case "retained": return retainedByViews() ? "true" : "false"
         case "wheel" where !numbers.isEmpty:
             let point = NSPoint(x: 1, y: view.terminal.bounds.height - 1)
             if let reports = view.wheelReports(at: point, delta: numbers[0], mode: .line,

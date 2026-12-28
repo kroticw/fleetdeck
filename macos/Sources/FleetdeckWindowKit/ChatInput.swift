@@ -300,6 +300,7 @@ struct ChatInput: NSViewRepresentable {
     let menu: [ChatSuggestion]
     let blocked: Bool
     let send: () -> Void
+    var enqueue: (() -> Void)? = nil
     let paste: (([Data]) -> Void)?
 
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
@@ -370,6 +371,10 @@ struct ChatInput: NSViewRepresentable {
                 draft.applySuggestion(menu[draft.index])
             case 36, 76:
                 if event.isARepeat || draft.showModels || draft.showEfforts || draft.showPermissions { return true }
+                if event.modifierFlags.contains(.option), !event.modifierFlags.contains(.shift), menu.isEmpty {
+                    if let enqueue { enqueue() } else if !blocked { send() }
+                    return true
+                }
                 switch ChatKey.enter(marked: false, shift: event.modifierFlags.contains(.shift), menu: !menu.isEmpty, blocked: blocked) {
                 case .compose, .newline: return false
                 case .select:

@@ -206,12 +206,13 @@ struct SessionViewToggle: View {
     @Environment(\.accent) private var accent
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 3) {
             modeButton("chat", icon: "bubble.left.and.bubble.right", active: !model.terminalMode)
             modeButton("terminal", icon: "terminal", active: model.terminalMode)
         }
-        .padding(2)
+        .padding(3)
         .background(Design.neutralSoft, in: Capsule())
+        .overlay(Capsule().strokeBorder(Design.border, lineWidth: 1))
         .disabled(model.switchingView)
         .popover(isPresented: Binding(
             get: { model.confirmSwitchMode != nil },
@@ -241,13 +242,13 @@ struct SessionViewToggle: View {
             guard !active else { return }
             model.switchView(to: mode)
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: icon).font(.system(size: 10, weight: .semibold))
-                Text(label).font(Design.ui(Design.fs2xs, active ? .semibold : .medium))
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 12, weight: .semibold))
+                Text(label).font(Design.ui(12.5, active ? .semibold : .medium))
             }
             .foregroundStyle(active ? accent.strong : Design.textMuted)
-            .padding(.horizontal, 7)
-            .frame(height: 20)
+            .padding(.horizontal, 11)
+            .frame(height: 27)
             .background(active ? Design.surfaceRaised : Color.clear, in: Capsule())
             .contentShape(Capsule())
         }
@@ -324,7 +325,7 @@ private struct RequestRow: View {
             case .approval(let title, let command, let details):
                 Text(model.isAntigravity ? t["chat_permission"] : title).font(.callout.bold())
                 if let command { Text(command).font(.callout.monospaced()).textSelection(.enabled) }
-                if !inChat {
+                if !inChat || request.kind == "projectTrust" {
                     ForEach(details, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
                 } else if !details.isEmpty {
                     DisclosureGroup(t["chat_details"]) {
@@ -332,8 +333,13 @@ private struct RequestRow: View {
                     }
                 }
                 buttons {
-                    ForEach(CodexRequest.decisions, id: \.self) { decision in
-                        Button(t["request_\(decision)"]) { model.answer(RequestAnswer(token: request.token, decision: decision)) }
+                    if request.kind == "projectTrust" {
+                        Button(t["request_no_trust"]) { model.answer(RequestAnswer(token: request.token, decision: "decline")) }
+                        Button(t["request_trust"]) { model.answer(RequestAnswer(token: request.token, decision: "accept")) }
+                    } else {
+                        ForEach(CodexRequest.decisions, id: \.self) { decision in
+                            Button(t["request_\(decision)"]) { model.answer(RequestAnswer(token: request.token, decision: decision)) }
+                        }
                     }
                 }
                 .disabled(model.answering)
@@ -350,24 +356,64 @@ private struct RequestRow: View {
                     Text(verbatim: q.question ?? questionTitle)
                         .font(inChat ? Design.ui(16, .semibold) : .callout)
                         .fixedSize(horizontal: false, vertical: true)
-                    buttons {
-                        ForEach(q.options, id: \.self) { option in
-                            let chosen = drafts[q.id, in: request] == option
-                            Button {
-                                drafts[q.id, in: request] = option
-                            } label: {
-                                HStack(spacing: 6) {
-                                    if inChat { Image(systemName: chosen ? "checkmark.circle.fill" : "circle") }
-                                    Text(verbatim: option).fixedSize(horizontal: false, vertical: true)
+                    if inChat {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(Array(q.options.enumerated()), id: \.offset) { idx, option in
+                                let chosen = drafts[q.id, in: request] == option
+                                let desc = q.description(at: idx)
+                                Button {
+                                    drafts[q.id, in: request] = option
+                                } label: {
+                                    HStack(alignment: .top, spacing: 10) {
+                                        Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
+                                            .font(.system(size: 16, weight: .semibold))
+                                            .foregroundStyle(chosen ? Color.accentColor : Design.textMuted)
+                                            .padding(.top, 1)
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(verbatim: option)
+                                                .font(Design.ui(14, .semibold))
+                                                .foregroundStyle(Design.text)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                            if let desc {
+                                                Text(verbatim: desc)
+                                                    .font(Design.ui(13))
+                                                    .foregroundStyle(Design.textMuted)
+                                                    .fixedSize(horizontal: false, vertical: true)
+                                            }
+                                        }
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 10)
+                                    .background(RoundedRectangle(cornerRadius: 10).fill(chosen ? Color.accentColor.opacity(0.14) : Design.surface))
+                                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(chosen ? Color.accentColor : Design.borderStrong, lineWidth: chosen ? 1.5 : 1))
+                                    .contentShape(RoundedRectangle(cornerRadius: 10))
                                 }
-                                .font(inChat ? Design.ui(14, .medium) : .body)
-                                .padding(inChat ? 5 : 0)
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(chosen ? .isSelected : [])
                             }
-                            .accessibilityAddTraits(chosen ? .isSelected : [])
-                            .buttonStyle(chosen ? AnyButtonStyle(.borderedProminent) : AnyButtonStyle(.bordered))
                         }
+                        .disabled(model.answering)
+                    } else {
+                        buttons {
+                            ForEach(Array(q.options.enumerated()), id: \.offset) { idx, option in
+                                let chosen = drafts[q.id, in: request] == option
+                                Button {
+                                    drafts[q.id, in: request] = option
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(verbatim: option).fixedSize(horizontal: false, vertical: true)
+                                        if let desc = q.description(at: idx) {
+                                            Text(verbatim: desc).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                                        }
+                                    }
+                                }
+                                .accessibilityAddTraits(chosen ? .isSelected : [])
+                                .buttonStyle(chosen ? AnyButtonStyle(.borderedProminent) : AnyButtonStyle(.bordered))
+                            }
+                        }
+                        .disabled(model.answering)
                     }
-                    .disabled(model.answering)
                     if q.options.isEmpty || q.isOther {
                         TextField(questionTitle, text: Binding(get: { drafts[q.id, in: request] }, set: { drafts[q.id, in: request] = $0 }))
                             .disabled(model.answering)

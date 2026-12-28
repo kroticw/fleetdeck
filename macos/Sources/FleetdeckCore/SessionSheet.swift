@@ -179,10 +179,11 @@ public struct CodexRequest: Decodable, Equatable, Sendable {
         public var header: String?
         public var question: String?
         public var options: [String]
+        public var optionDescriptions: [String]?
         public var isOther: Bool
         public var isSecret: Bool
 
-        enum CodingKeys: String, CodingKey { case id, header, question, options, isOther, isSecret }
+        enum CodingKeys: String, CodingKey { case id, header, question, options, optionDescriptions, isOther, isSecret }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -192,6 +193,13 @@ public struct CodexRequest: Decodable, Equatable, Sendable {
             isSecret = try c.decodeIfPresent(Bool.self, forKey: .isSecret) ?? false
             isOther = try c.decodeIfPresent(Bool.self, forKey: .isOther) ?? false
             options = try c.decodeIfPresent([String].self, forKey: .options) ?? []
+            optionDescriptions = try c.decodeIfPresent([String].self, forKey: .optionDescriptions)
+        }
+
+        public func description(at index: Int) -> String? {
+            guard let list = optionDescriptions, list.indices.contains(index) else { return nil }
+            let text = list[index].trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : text
         }
     }
 
@@ -232,6 +240,9 @@ public struct CodexRequest: Decodable, Equatable, Sendable {
 
     public func shape(_ t: Strings) -> Shape {
         switch kind {
+        case "projectTrust":
+            return .approval(title: t["request_project_trust"], command: command,
+                             details: cwd.map { ["\(t["request_cwd"]): \($0)"] } ?? [])
         case "command", "fileChange":
             let details = [("request_cwd", cwd), ("request_grant_root", grantRoot), ("request_reason", reason)]
                 .compactMap { key, value in value.flatMap { $0.isEmpty ? nil : "\(t[key]): \($0)" } }

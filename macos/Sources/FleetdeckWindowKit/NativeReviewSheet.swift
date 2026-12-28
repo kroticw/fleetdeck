@@ -306,12 +306,12 @@ final class ReviewSheetModel {
         }
     }
 
-    func notify(_ n: Int) {
+    func notify(_ n: Int, lang: String? = nil) {
         guard let client, let rev = review?.rev, state.beginNotify(n) else { return }
         let card = self.card
         tasks.run { [weak self] in
             let result: Result<ReviewRoundAnswer, Refusal>
-            do throws(Refusal) { result = .success(try await client.notify(card: card, rev: rev, round: n)) } catch { result = .failure(error) }
+            do throws(Refusal) { result = .success(try await client.notify(card: card, rev: rev, round: n, lang: lang)) } catch { result = .failure(error) }
             guard let self, !Task.isCancelled else { return }
             state.notified(n, result, strings: strings)
             reload()
@@ -526,7 +526,7 @@ private struct ReviewHead: View {
     }
 
     @ViewBuilder private func crossReviewControl(_ t: Strings) -> some View {
-        if let card = model.boardCard, let snap = model.snapshot, CrossReview.canRun(on: card) {
+        if let card = model.boardCard, let snap = model.snapshot, CrossReview.canRun(on: card, in: snap) {
             let jobs = (snap.teams[card.id ?? ""]?.jobs ?? []).filter { $0.effectiveRole == "reviewer" }
             if let running = jobs.last(where: { ["starting", "running"].contains($0.state) }) {
                 HStack(spacing: 6) {
@@ -594,11 +594,22 @@ private struct Overview: View {
             if !rounds.isEmpty {
                 VStack(alignment: .leading, spacing: Design.gapSm) {
                     ForEach(rounds, id: \.n) { row in
-                        Flow(spacing: Design.gapSm) {
+                        VStack(alignment: .leading, spacing: Design.gapSm) {
                             Text(row.title)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if let summary = row.summary {
+                                Text(verbatim: summary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .textSelection(.enabled)
+                            }
                             if let delivery = row.delivery { Text(delivery).foregroundStyle(Design.textMuted) }
                             if let unanswered = row.unanswered { Text(unanswered).foregroundStyle(Design.textMuted) }
-                            if row.offersNotify {
+                            if let label = row.forwardLabel {
+                                Button(label) { model.notify(row.n, lang: t.russian ? "ru" : "en") }
+                                    .buttonStyle(CapsuleButtonStyle(height: 32))
+                                    .help(t["cross_review_forward_help"])
+                                    .disabled(!row.notifyEnabled)
+                            } else if row.offersNotify {
                                 Button(t["review_notify_again"]) { model.notify(row.n) }
                                     .buttonStyle(CapsuleButtonStyle()).disabled(!row.notifyEnabled)
                             }
@@ -863,10 +874,13 @@ private struct CommentBox: View {
                     let attribution = comment.authorHandle.isEmpty ? comment.author : "\(comment.author) (\(comment.authorHandle))"
                     Badge(text: attribution, fill: Design.neutralSoft, foreground: Design.text)
                 }
-                if let state = view.state { Badge(text: state, fill: Design.attnSoft, foreground: Design.attn) }
                 if view.resolved { Badge(text: t["review_resolved"], fill: Design.okSoft, foreground: Design.ok) }
             }
             .foregroundStyle(Design.textMuted)
+            if let state = view.state {
+                Text(state).font(Design.ui(Design.fsXs, .semibold)).foregroundStyle(Design.attn)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let original = view.original {
                 Text(original).font(Design.mono(13)).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -991,7 +1005,7 @@ private struct ReviewDock: View {
         VStack(spacing: 0) {
             HStack(spacing: Design.gap) {
                 StateDot(state: state)
-                Text(short).font(Design.mono(Design.fsXs)).fixedSize()
+                Text(short).font(Design.mono(Design.fsXs)).truncationMode(.middle).help(short)
                 if !name.isEmpty { Text(name).fontWeight(.semibold).truncationMode(.tail) }
                 Text(t["dock_state_\(state.rawValue)"]).fontWeight(.semibold)
                     .foregroundStyle(state == .waiting ? Design.attn : Design.text).fixedSize()
@@ -1001,6 +1015,7 @@ private struct ReviewDock: View {
                 Spacer(minLength: 0)
                 if !short.isEmpty {
                     SessionViewToggle(model: model.dockRequests, strings: t)
+                        .layoutPriority(1)
                 }
             }
             .lineLimit(1)

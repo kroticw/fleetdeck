@@ -10,7 +10,9 @@ struct ExecutorChat: View {
     let strings: Strings
     let snapshot: Snapshot?
     @Bindable var pending: RequestModel
-    let terminal: LiveTerminal?
+    // The sheet owns the terminal. SwiftUI can retain old view values
+    // while an update or an asynchronous chat read is still pending.
+    weak var terminal: LiveTerminal?
     let placed: (LiveTerminal) -> Void
     var onOpenCard: ((String) -> Void)? = nil
     var onOpenDoc: ((String) -> Void)? = nil
@@ -42,7 +44,7 @@ struct ExecutorChat: View {
     private var provider: String {
         if short.hasPrefix("antigravity:") { return "Antigravity" }
         if short.hasPrefix("codex:") { return "Codex" }
-        if short.hasPrefix("junie:") { return snapshot?.junieLabel(helper: false) ?? "Junie" }
+        if short.hasPrefix("junie:") { return snapshot?.junieChatLabel(short: short) ?? "Junie" }
         return "Claude Code"
     }
 
@@ -61,7 +63,10 @@ struct ExecutorChat: View {
     }
     private var canSteer: Bool {
         !posting && !changing && !waiting && busy && hasDraftContent &&
-        (controls?.canSteer == true || short.hasPrefix("codex:") || !short.contains(":"))
+        (controls?.canSteer != false)
+    }
+    private var canSendImmediate: Bool {
+        busy ? canSteer : canSend
     }
     private var canEnqueue: Bool {
         !posting && busy && hasDraftContent && sessionUsable
@@ -163,11 +168,6 @@ struct ExecutorChat: View {
                 draft.focus += 1
                 if isCommand { sentAt = nil }
                 await fetchSnapshotPage()
-                if let optimisticID {
-                    // Keep the bubble until the engine echoes the turn; drop it if it never does.
-                    try? await Task.sleep(for: .seconds(4))
-                    history.settleOptimistic(id: optimisticID)
-                }
             }
         }
     }
@@ -286,9 +286,9 @@ struct ExecutorChat: View {
             if showingTerminal, let terminal {
                 TerminalHost(terminal: terminal, placed: placed)
                     .id(ObjectIdentifier(terminal))
-                    .task {
+                    .task { [weak terminal] in
                         await Task.yield()
-                        guard showingTerminal, !Task.isCancelled else { return }
+                        guard !Task.isCancelled, showingTerminal, let terminal else { return }
                         terminal.window?.makeFirstResponder(terminal.terminal)
                     }
                 if !agy && waiting { RequestsView(model: pending, inChat: false) }
@@ -417,7 +417,7 @@ struct ExecutorChat: View {
     private func handleStreamEvent(_ ev: ChatStreamEvent) {
         switch ev.kind {
         case "snapshot":
-            applyPage(ChatPage(controls: ev.controls, entries: ev.entries))
+            applyPage(ChatPage(controls: ev.controls, entries: ev.entries, next: ev.next))
             if let reqs = ev.requests { pending.applyStreamRequests(reqs) }
             if let q = ev.queue { queuedItems = q }
             if let p = ev.queuePaused { queuePaused = p }
@@ -433,6 +433,10 @@ struct ExecutorChat: View {
             if let ctrl = ev.controls {
                 controls = ctrl
                 draft.updateCommands(commands)
+                if !posting && !ctrl.working {
+                    sentAt = nil
+                    stopping = false
+                }
             }
         case "requests_updated":
             if let reqs = ev.requests {
@@ -499,6 +503,7 @@ struct ExecutorChat: View {
             }
             .defaultScrollAnchor(.bottom, for: .alignment)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .simultaneousGesture(TapGesture().onEnded { _ = draft.dismissMenu() })
             .task(id: older) {
                 let cursor = older
                 guard !cursor.isEmpty else { return }
@@ -643,18 +648,22 @@ struct ExecutorChat: View {
                     .font(.callout).foregroundStyle(Design.attn)
             } else {
                 if !draft.pictures.isEmpty { thumbnails }
-                if draft.showModels, let controls { modelList(controls) }
-                else if draft.showEfforts, !availableEfforts.isEmpty { effortList(availableEfforts) }
-                else if draft.showPermissions { permissionList(controls?.session?.availablePermissions ?? []) }
-                else if !unifiedSuggestions.isEmpty { suggestionList }
+                if !unifiedSuggestions.isEmpty { suggestionList }
                 else if !supported && draft.dismissed != draft.text {
                     Text(strings["chat_unavailable"]).font(.callout).foregroundStyle(Design.attn)
                 } else if let command = commands.first(where: { draft.text == "/" + $0.name + " " }),
                           let hint = command.input?.hint {
                     Text("\(strings["chat_arguments"]) · \(hint)").font(.callout).foregroundStyle(Design.textMuted)
                 }
-                ChatInput(draft: draft, menu: unifiedSuggestions, blocked: !(canSend || canSteer || canEnqueue),
+                ChatInput(draft: draft, menu: unifiedSuggestions, blocked: !(canSendImmediate || canEnqueue),
                           send: {
+                              if busy {
+                                  send(interrupt: false, mode: "steer")
+                              } else {
+                                  send(interrupt: false)
+                              }
+                          },
+                          enqueue: {
                               if busy {
                                   if canEnqueue { send(interrupt: false, mode: "queue") }
                               } else {
@@ -678,9 +687,16 @@ struct ExecutorChat: View {
                     .accessibilityLabel(strings["chat_message"])
             }
             if session != nil { progress }
-            if let meta = controls?.session { SessionStatusLine(meta: meta, strings: strings, commands: commands,
-                                                                change: changePermission, run: runCommand) }
-            HStack(spacing: 6) {
+            if let meta = controls?.session {
+                SessionStatusLine(meta: meta, strings: strings, commands: commands,
+                                  change: changePermission, run: runCommand)
+                    .popover(isPresented: $draft.showPermissions, arrowEdge: .top) {
+                        permissionList(meta.availablePermissions ?? [])
+                            .padding(14)
+                            .frame(minWidth: 260)
+                    }
+            }
+            HStack(spacing: 8) {
                 if controls?.images != false {
                     icon("paperclip", strings["chat_attach"]) { draft.pick(strings) }
                         .disabled(waiting || posting || draft.pictures.count >= 4)
@@ -688,52 +704,72 @@ struct ExecutorChat: View {
                 if let controls, !(controls.models ?? []).isEmpty {
                     Button {
                         draft.showEfforts = false
+                        draft.showPermissions = false
                         draft.showModels.toggle()
                     } label: {
-                        HStack(spacing: 4) {
+                        HStack(spacing: 5) {
                             Text(modelName).lineLimit(1).truncationMode(.middle)
                             Image(systemName: "chevron.up.chevron.down").font(.caption)
-                        }.padding(.horizontal, 8).frame(minHeight: 34)
-                            .background(Design.neutralSoft, in: Capsule()).contentShape(Capsule())
+                        }
+                        .font(Design.ui(13.5, .medium))
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 36)
+                        .background(Design.neutralSoft, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Design.border, lineWidth: 1))
+                        .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain).help(strings["chat_models"])
+                    .buttonStyle(.plain)
+                    .help(strings["chat_models"])
                     .disabled(busy || waiting || changing || posting || controls.changing)
+                    .popover(isPresented: $draft.showModels, arrowEdge: .top) {
+                        modelList(controls)
+                            .padding(14)
+                            .frame(width: 300)
+                    }
                 } else {
-                    Text(modelName).lineLimit(1).truncationMode(.middle)
+                    Text(modelName).font(Design.ui(13.5, .medium)).lineLimit(1).truncationMode(.middle)
                 }
                 if !availableEfforts.isEmpty {
                     Button {
                         draft.showModels = false
+                        draft.showPermissions = false
                         draft.showEfforts.toggle()
                     } label: {
-                        HStack(spacing: 4) {
+                        HStack(spacing: 5) {
                             Text(controls?.effort ?? strings["chat_effort"]).lineLimit(1)
-                            Image(systemName: "chevron.up.chevron.down").font(.caption2)
-                        }.padding(.horizontal, 8).frame(minHeight: 34)
-                            .background(Design.neutralSoft, in: Capsule()).contentShape(Capsule())
+                            Image(systemName: "chevron.up.chevron.down").font(.caption)
+                        }
+                        .font(Design.ui(13.5, .medium))
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 36)
+                        .background(Design.neutralSoft, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Design.border, lineWidth: 1))
+                        .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain).help(strings["chat_effort"])
+                    .buttonStyle(.plain)
+                    .help(strings["chat_effort"])
                     .disabled(busy || waiting || changing || posting || controls?.changing == true)
+                    .popover(isPresented: $draft.showEfforts, arrowEdge: .top) {
+                        effortList(availableEfforts)
+                            .padding(14)
+                            .frame(width: 220)
+                    }
                 }
                 Spacer(minLength: 0)
                 if busy {
-                    if canSteer {
-                        Button(strings["chat_steer"]) { send(interrupt: false, mode: "steer") }
-                            .buttonStyle(CapsuleButtonStyle(height: 34))
-                            .disabled(!canSteer)
-                    }
                     Button(strings["chat_queue_add"]) { send(interrupt: false, mode: "queue") }
-                        .buttonStyle(CapsuleButtonStyle(height: 34, primary: true))
+                        .buttonStyle(CapsuleButtonStyle(height: 36))
+                        .help(strings["chat_queue_hint"])
                         .disabled(!canEnqueue)
                 }
                 icon("stop.fill", strings["agy_interrupt"]) { send(interrupt: true) }
                     .disabled(posting || stopping || session == nil || !busy)
-                if !busy {
-                    icon("arrow.up", strings["request_send"], primary: true) { send(interrupt: false) }
-                        .disabled(!canSend)
+                icon("arrow.up", strings[busy ? "chat_send_now_hint" : "request_send"], primary: true) {
+                    send(interrupt: false, mode: busy ? "steer" : nil)
                 }
+                .disabled(!canSendImmediate)
             }
-            .font(Design.ui(Design.fsSm, .medium))
+            .font(Design.ui(13.5, .medium))
         }
         .padding(12)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Design.radiusXl))
@@ -828,40 +864,47 @@ struct ExecutorChat: View {
 
     private var suggestionList: some View {
         let items = unifiedSuggestions
-        return VStack(alignment: .leading, spacing: 4) {
+        return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(items.first?.kind == .command ? strings["chat_commands"] : strings["chat_mentions"]).font(.callout.bold())
+                Text(items.first?.kind == .command ? strings["chat_commands"] : strings["chat_mentions"])
+                    .font(Design.ui(13.5, .semibold))
                 Spacer()
                 if items.first?.kind == .command {
-                    Text(strings["chat_slash_keys"]).font(Design.ui(Design.fs2xs)).foregroundStyle(Design.textFaint)
+                    Text(strings["chat_slash_keys"]).font(Design.ui(11.5)).foregroundStyle(Design.textFaint)
                 }
             }
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(spacing: 2) {
+                    VStack(spacing: 3) {
                         ForEach(Array(items.enumerated()), id: \.offset) { offset, item in
                             Button { draft.applySuggestion(item) } label: {
                                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                    Text(item.label).font(Design.mono(13, .semibold))
-                                        .frame(minWidth: item.kind == .command ? 120 : 0, alignment: .leading)
+                                    Text(item.label).font(Design.mono(13.5, .semibold))
+                                        .frame(minWidth: item.kind == .command ? 124 : 0, alignment: .leading)
                                     if !item.hint.isEmpty {
-                                        Text(item.hint).font(Design.mono(Design.fs2xs)).foregroundStyle(Design.textFaint)
+                                        Text(item.hint).font(Design.mono(12)).foregroundStyle(Design.textFaint)
                                     }
                                     if !item.subtitle.isEmpty {
-                                        Text(item.subtitle).foregroundStyle(Design.textMuted).lineLimit(1).truncationMode(.tail)
+                                        Text(item.subtitle).font(Design.ui(13)).foregroundStyle(Design.textMuted).lineLimit(1).truncationMode(.tail)
                                     }
                                     Spacer(minLength: 0)
-                                }.padding(.horizontal, 8).padding(.vertical, 6)
-                                    .background(draft.index == offset ? accent.soft : Color.clear, in: RoundedRectangle(cornerRadius: 7))
-                                    .contentShape(Rectangle())
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(draft.index == offset ? accent.soft : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                                .contentShape(Rectangle())
                             }.buttonStyle(.plain).id(offset)
                         }
                     }
                 }
                 .onChange(of: draft.index) { _, value in proxy.scrollTo(value) }
-                .frame(height: min(260, CGFloat(items.count) * 32))
+                .frame(height: min(260, CGFloat(items.count) * 35))
             }
         }
+        .padding(10)
+        .background(Design.surfaceRaised, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Design.borderStrong, lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.24), radius: 12, y: 4)
     }
 }
 
@@ -879,6 +922,8 @@ private struct ChatRow: View {
             DisclosureGroup(strings["chat_assignment"]) {
                 Text(verbatim: entry.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
             }.font(.callout).foregroundStyle(Design.textMuted)
+        case "thinking":
+            ThinkingRow(entry: entry, strings: strings)
         case "user":
             VStack(alignment: .leading, spacing: 5) {
                 if let previews {
@@ -959,6 +1004,70 @@ private struct ChatRow: View {
     }
 }
 
+/// Live auto-collapsing model reasoning block: stays open while actively
+/// streaming thoughts, then collapses to a compact clickable summary row once
+/// the answer or tool call begins.
+private struct ThinkingRow: View {
+    let entry: ChatEntry
+    let strings: Strings
+    @State private var manualOpen: Bool?
+    @Environment(\.accent) private var accent
+
+    private var live: Bool { entry.streaming == true }
+    private var expanded: Bool { manualOpen ?? live }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                manualOpen = !expanded
+            } label: {
+                HStack(spacing: 7) {
+                    if live {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: "brain")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(accent.strong)
+                    }
+                    Text(strings[live ? "chat_thinking_live" : "chat_thinking_done"])
+                        .font(Design.ui(13, .semibold))
+                        .foregroundStyle(live ? accent.strong : Design.textMuted)
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Design.textFaint)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .frame(minHeight: 28)
+                .background(Design.neutralSoft, in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+
+            if expanded, !entry.text.isEmpty {
+                Text(verbatim: entry.text)
+                    .font(Design.ui(13))
+                    .foregroundStyle(Design.textMuted)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 12)
+                    .overlay(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(live ? accent.color.opacity(0.6) : Design.borderStrong)
+                            .frame(width: 3)
+                    }
+            }
+        }
+        .onChange(of: live) { wasLive, isLive in
+            // Auto-collapse once reasoning ends unless the user opened it after completion.
+            if wasLive && !isLive && manualOpen == nil {
+                manualOpen = false
+            }
+        }
+    }
+}
+
 private struct ToolSummary: View {
     let group: ChatGroup
     let short: String
@@ -985,7 +1094,7 @@ private struct ToolSummary: View {
                 if let current = group.current { Text(current.label(t)).foregroundStyle(Design.text) }
             }.foregroundStyle(group.failed ? Design.danger : Design.textMuted)
         }
-        .font(Design.ui(Design.fsXs))
+        .font(Design.ui(13))
     }
 }
 
