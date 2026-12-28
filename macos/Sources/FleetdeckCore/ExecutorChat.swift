@@ -339,18 +339,24 @@ public struct ChatHistory: Sendable {
         return true
     }
 
+    /// Scope automatic disclosure to the newest prompt, even across partial replies.
+    public func isActive(_ group: ChatGroup, working: Bool) -> Bool {
+        working && (group.first.role == "thinking" || !group.tools.isEmpty) &&
+            group.promptID == groups.last?.promptID
+    }
+
     private mutating func replace(_ row: ChatEntry, at index: Int?) {
         if row.role == "assistant" || row.role == "user" { unpersisted.insert(row.id) }
         if let index {
             guard entries[index] != row else { return }
             entries[index] = row
             if row.role != "tool", groups.last?.id == row.id {
-                groups[groups.count - 1] = ChatGroup(first: row)
+                groups[groups.count - 1] = ChatGroup(first: row, previousPrompt: groups.last?.promptID)
                 return
             }
         } else {
             entries.append(row)
-            if row.role != "tool" { groups.append(ChatGroup(first: row)); return }
+            if row.role != "tool" { groups.append(ChatGroup(first: row, previousPrompt: groups.last?.promptID)); return }
         }
         groups = ChatGroup.group(entries)
     }
@@ -363,8 +369,23 @@ public struct ChatHistory: Sendable {
     }
 }
 
+/// An explicit choice while the turn runs never pins a completed group open.
+public struct ChatDisclosure: Sendable {
+    private var liveOverride: Bool?
+    private var historyOpen = false
+    public init() {}
+    public func open(active: Bool) -> Bool { active ? (liveOverride ?? true) : historyOpen }
+    public mutating func set(_ expanded: Bool, active: Bool) {
+        if active { liveOverride = expanded } else { historyOpen = expanded }
+    }
+}
+
 public struct ChatGroup: Identifiable, Sendable {
-    fileprivate init(first: ChatEntry) { self.first = first }
+    fileprivate let promptID: String?
+    fileprivate init(first: ChatEntry, previousPrompt: String?) {
+        self.first = first
+        promptID = first.role == "user" || first.role == "assignment" ? first.id : previousPrompt
+    }
     public let first: ChatEntry
     public var id: String { first.id }
     public private(set) var tools: [ChatEntry] = []
@@ -378,7 +399,7 @@ public struct ChatGroup: Identifiable, Sendable {
         var groups = [Self]()
         for row in rows {
             if row.role != "tool" || groups.last?.first.role != "tool" {
-                groups.append(Self(first: row))
+                groups.append(Self(first: row, previousPrompt: groups.last?.promptID))
             }
             if row.role == "tool" { groups[groups.count - 1].append(row) }
         }

@@ -26,6 +26,7 @@ struct ExecutorChat: View {
     @State private var queuedItems: [ChatControls.QueuedItem] = []
     @State private var queuePaused = false
     @State private var sentAt: Date?
+    @State private var observedStart: Date?
     @State private var changing = false
     @State private var stopping = false
     @State private var revision = 0
@@ -60,6 +61,14 @@ struct ExecutorChat: View {
         }
         return sentAt != nil || controls?.working == true || state == .working
     }
+    private var active: Bool { !disconnected && (busy || waiting || pending.resumingChat) }
+    private var turnStart: Date? {
+        if let ms = controls?.started, ms > 0, controls?.working == true {
+            return Date(timeIntervalSince1970: Double(ms) / 1000)
+        }
+        return observedStart ?? sentAt
+    }
+
     private func chatFailure(_ failure: Refusal, sending: Bool = false) -> String {
         switch failure.text {
         case "legacy Codex runtime supports text only": return strings["chat_legacy"]
@@ -343,6 +352,9 @@ struct ExecutorChat: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: snapshot) { _, next in syncAutocompleteContext(next) }
         .onAppear { syncAutocompleteContext(snapshot) }
+        .onChange(of: active, initial: true) { _, nowActive in
+            observedStart = nowActive ? (sentAt ?? Date()) : nil
+        }
         .onChange(of: draft.text) { _, next in
             if let trigger = ChatLinks.activeTrigger(in: next), trigger.prefix == "@" {
                 querySessionFiles(trigger.query)
@@ -556,11 +568,12 @@ struct ExecutorChat: View {
                         if !olderError.isEmpty { Text(olderError).foregroundStyle(Design.danger) }
                     }
                     ForEach(history.groups) { group in
+                        let activeGroup = history.isActive(group, working: active)
                         if group.tools.isEmpty {
-                            ChatRow(entry: group.first, provider: provider, strings: strings,
+                            ChatRow(entry: group.first, active: activeGroup, provider: provider, strings: strings,
                                     previews: draft.previews[group.first.id], onWikiLink: openWikiTarget)
                         } else {
-                            ToolSummary(group: group, short: short, endpoints: endpoints, t: strings)
+                            ToolSummary(group: group, active: activeGroup, short: short, endpoints: endpoints, t: strings)
                         }
                     }
                     RequestsView(model: pending, inChat: true)
@@ -628,7 +641,8 @@ struct ExecutorChat: View {
         if session?.isResumable == true { return strings["dock_state_stopped"] }
         if busy {
             guard sentAt == nil || controls?.working == true, let last = history.groups.last else { return strings["chat_wait"] }
-            if last.first.role == "assistant" { return strings["chat_replying"] }
+            if last.first.role == "thinking" && last.first.streaming == true { return strings["chat_thinking_live"] }
+            if last.first.role == "assistant" && last.first.streaming == true { return strings["chat_replying"] }
             if let tool = last.current { return tool.label(strings) }
             return strings["chat_wait"]
         }
@@ -646,7 +660,7 @@ struct ExecutorChat: View {
                     .frame(width: 7, height: 7)
             }
             Text(status).lineLimit(2)
-            if busy, !waiting, let start = sentAt ?? controls?.started.map({ Date(timeIntervalSince1970: Double($0) / 1000) }) {
+            if active, let start = turnStart {
                 Text(start, style: .timer).monospacedDigit().fixedSize()
             }
         }.font(Design.ui(Design.fsSm, .medium)).foregroundStyle(Design.textMuted)
@@ -846,7 +860,13 @@ struct ExecutorChat: View {
             .font(Design.ui(13.5, .medium))
         }
         .padding(12)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Design.radiusXl))
+        .background(Design.surfaceRaised, in: RoundedRectangle(cornerRadius: Design.radiusXl))
+        .overlay {
+            RoundedRectangle(cornerRadius: Design.radiusXl)
+                .strokeBorder(draft.focused ? accent.strong : Design.textMuted.opacity(0.52),
+                              lineWidth: draft.focused ? 2 : 1)
+                .allowsHitTesting(false)
+        }
     }
 
     private func icon(_ name: String, _ label: String, primary: Bool = false, action: @escaping () -> Void) -> some View {
@@ -984,6 +1004,7 @@ struct ExecutorChat: View {
 
 private struct ChatRow: View {
     let entry: ChatEntry
+    let active: Bool
     let provider: String
     let strings: Strings
     let previews: [NSImage]?
@@ -997,7 +1018,7 @@ private struct ChatRow: View {
                 Text(verbatim: entry.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
             }.font(.callout).foregroundStyle(Design.textMuted)
         case "thinking":
-            ThinkingRow(entry: entry, strings: strings)
+            ThinkingRow(entry: entry, active: active, strings: strings)
         case "user":
             VStack(alignment: .leading, spacing: 5) {
                 if let previews {
@@ -1078,22 +1099,21 @@ private struct ChatRow: View {
     }
 }
 
-/// Live auto-collapsing model reasoning block: stays open while actively
-/// streaming thoughts, then collapses to a compact clickable summary row once
-/// the answer or tool call begins.
+/// A provider-published summary follows the same turn as its tools.
 private struct ThinkingRow: View {
     let entry: ChatEntry
+    let active: Bool
     let strings: Strings
-    @State private var manualOpen: Bool?
+    @State private var disclosure = ChatDisclosure()
     @Environment(\.accent) private var accent
 
-    private var live: Bool { entry.streaming == true }
-    private var expanded: Bool { manualOpen ?? live }
+    private var live: Bool { active && entry.streaming == true }
+    private var expanded: Bool { disclosure.open(active: active) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
-                manualOpen = !expanded
+                disclosure.set(!expanded, active: active)
             } label: {
                 HStack(spacing: 7) {
                     if live {
@@ -1133,23 +1153,22 @@ private struct ThinkingRow: View {
                     }
             }
         }
-        .onChange(of: live) { wasLive, isLive in
-            // Auto-collapse once reasoning ends unless the user opened it after completion.
-            if wasLive && !isLive && manualOpen == nil {
-                manualOpen = false
-            }
-        }
     }
 }
 
 private struct ToolSummary: View {
     let group: ChatGroup
+    let active: Bool
+    @State private var disclosure = ChatDisclosure()
     let short: String
     let endpoints: PanelEndpoints
     let t: Strings
 
     var body: some View {
-        DisclosureGroup {
+        DisclosureGroup(isExpanded: Binding(
+            get: { disclosure.open(active: active) },
+            set: { disclosure.set($0, active: active) }
+        )) {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(group.tools) { entry in
                     ToolDetailCard(entry: entry, short: short, endpoints: endpoints, t: t)

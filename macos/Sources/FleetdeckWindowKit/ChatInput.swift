@@ -191,6 +191,7 @@ final class ChatDraft {
     var showPermissions = false
     var error = ""
     var height: CGFloat = 32
+    var focused = false
     var focus = 0
 
     func choose(_ command: ChatCommand) {
@@ -259,6 +260,20 @@ final class ChatDraft {
 }
 
 final class ChatTextView: NSTextView {
+    var focusChanged: ((Bool) -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        focusChanged?(true)
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        focusChanged?(false)
+        return true
+    }
+
     var keyAction: ((NSEvent) -> Bool)?
     var pasteImages: (([Data]) -> Void)?
     var pasteSource: () -> NSPasteboard = { .general }
@@ -341,6 +356,9 @@ struct ChatInput: NSViewRepresentable {
         view.textColor = .labelColor
         view.font = .systemFont(ofSize: 15)
         view.delegate = context.coordinator
+        view.focusChanged = { [weak draft] focused in
+            DispatchQueue.main.async { [weak draft] in draft?.focused = focused }
+        }
         view.textContainerInset = NSSize(width: 0, height: 5)
         view.isVerticallyResizable = true
         view.isHorizontallyResizable = false
@@ -403,6 +421,8 @@ struct ChatInput: NSViewRepresentable {
 
     static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
         guard let view = scroll.documentView as? ChatTextView else { return }
+        view.focusChanged?(false)
+        view.focusChanged = nil
         view.delegate = nil
         view.keyAction = nil
         view.pasteImages = nil

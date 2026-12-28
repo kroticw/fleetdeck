@@ -72,6 +72,8 @@ When the session supports images, use the paperclip or paste with ⌘V. You can 
 
 To continue a stopped session, type a message and press Enter or the send arrow. Fleetdeck resumes the same conversation before delivering the message. Typing alone leaves the session stopped. If startup fails, the draft and attachments stay in the composer. To open a terminal without sending a message, click **Resume** in the card chat header. These actions require a resumable session.
 
+The input border highlights the focused chat. During a turn, the status line shows the current action and elapsed time. Tool groups and available summaries for that turn open automatically and collapse when it finishes. Click a group to inspect it again. Text appears as the executor supplies it. A complete reply sent in one update appears all at once.
+
 Chat keeps an accepted message visible while the history catches up. Reconnecting replays recent updates without sending your message again. Expand a group of actions to inspect commands, file changes and results when available. Older Codex processes use a separate read-only connection for history. If a turn exceeds the size limit, the local journal can still show messages and action summaries.
 
 After an update, the main window restarts older managed Codex runtimes when they are idle and have no pending questions or approvals. The conversation and card link stay intact. Stopped sessions use the new version on resume. While waiting for an upgrade, use plain text.

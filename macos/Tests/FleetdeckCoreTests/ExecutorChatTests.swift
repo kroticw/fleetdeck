@@ -321,3 +321,41 @@ import Testing
     h.refresh(ChatPage(entries: []), acknowledging: "chat:1")
     #expect(h.entries.map(\.id) == ["chat:1", "a"])
 }
+
+@Test func onlyTheCurrentTurnExpandsIncludingCompletedTools() {
+    var history = ChatHistory()
+    history.refresh(ChatPage(entries: [
+        ChatEntry(id:"u1", role:"user", text:"one"),
+        ChatEntry(id:"t1", role:"tool", text:"read completed"),
+        ChatEntry(id:"a1", role:"assistant", text:"ready"),
+        ChatEntry(id:"u2", role:"user", text:"two"),
+        ChatEntry(id:"s2", role:"thinking", text:"Checking the file"),
+        ChatEntry(id:"t2", role:"tool", text:"read completed")
+    ]))
+    history.applyDelta(itemID: "a2", delta: "first")
+    #expect(history.groups.filter { history.isActive($0, working: true) }.map(\.id) == ["s2","t2"])
+    #expect(history.groups.allSatisfy { !history.isActive($0, working: false) })
+    history.insertOptimistic(ChatEntry(id: "u3", role:"user", text:"three", delivery:"sending"))
+    #expect(history.groups.allSatisfy { !history.isActive($0, working: true) })
+}
+
+@Test func activityDisclosureClosesAtFinishAndAllowsManualReopening() {
+    var disclosure = ChatDisclosure()
+    #expect(disclosure.open(active: true))
+    disclosure.set(false, active: true)
+    #expect(!disclosure.open(active: true))
+    disclosure.set(true, active: true)
+    #expect(!disclosure.open(active: false))
+    disclosure.set(true, active: false)
+    #expect(disclosure.open(active: false))
+}
+
+@Test func receivedTextIsVisibleWithoutSyntheticTyping() {
+    var history = ChatHistory()
+    history.applyDelta(itemID:"reply", delta:"привет")
+    #expect(history.groups.last?.first.text == "привет")
+    history.applyDelta(itemID:"reply", delta:" 👋")
+    #expect(history.groups.last?.first.text == "привет 👋")
+    history.upsert(ChatEntry(id:"reply", role:"assistant", text:"привет 👋 весь ответ"))
+    #expect(history.groups.last?.first.text == "привет 👋 весь ответ")
+}
