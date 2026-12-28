@@ -107,6 +107,8 @@ enum MarkdownRenderer {
             case .quote(let body):
                 let quote = NSMutableAttributedString(attributedString: render(body, images: images, style: style, depth: depth))
                 let rule = NSTextBlock()
+                // An auto-sized block loses its left edge on the last line.
+                rule.setValue(100, type: .percentageValueType, for: .width)
                 rule.setWidth(3, type: .absoluteValueType, for: .border, edge: .minX)
                 rule.setBorderColor(Design.Ink.textFaint, for: .minX)
                 rule.setWidth(12, type: .absoluteValueType, for: .padding, edge: .minX)

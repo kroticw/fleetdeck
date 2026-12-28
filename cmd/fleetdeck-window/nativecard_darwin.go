@@ -86,6 +86,7 @@ func probeNativeCardForTest(f *frame) cardProbe {
 	out.states["card made"] = run(c, "")
 	c.load(page)
 	c.focus()
+	out.states["quote layout"] = run(c, "quote-layout")
 	out.states["card listed"] = run(c, "snapshot:"+probeCardSnapshot)
 	out.states["card docs"] = run(c, "docs:"+probeCardDocs)
 	C.fd_test_turn_run_loop(0.2)

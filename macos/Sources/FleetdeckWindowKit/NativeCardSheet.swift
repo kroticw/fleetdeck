@@ -2084,6 +2084,31 @@ public func testNativeCardRun(_ pointer: UnsafeMutableRawPointer, _ command: Uns
     let text = autoreleasepool {
         MainActor.assumeIsolated {
             let made = cardSheet(pointer)
+            if command == "quote-layout" {
+                // TextKit can keep the paragraph attributes but omit the
+                // border and padding from the actual line fragments.
+                let blocks = Markdown.parse("before\n\n> quoted words with a long continuation ending\n\nafter")
+                for style in [MarkdownStyle.doc, .card] {
+                    let view = BodyTextView()
+                    view.textStorage?.setAttributedString(MarkdownRenderer.render(blocks, images: [:], style: style))
+                    guard let manager = view.layoutManager, let container = view.textContainer else { return "no layout" }
+                    let rendered = view.string as NSString
+                    func left(_ word: String) -> CGFloat {
+                        let range = rendered.range(of: word)
+                        guard range.location != NSNotFound else { return -1 }
+                        let glyphs = manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+                        return manager.boundingRect(forGlyphRange: glyphs, in: container).minX
+                    }
+                    for width: CGFloat in [180, 580] {
+                        view.frame = CGRect(x: 0, y: 0, width: width, height: 500)
+                        _ = view.height(for: width)
+                        guard left("quoted") >= 10, left("ending") >= 10, left("after") == left("before") else {
+                            return "missing or leaking quote indent at width \(width)"
+                        }
+                    }
+                }
+                return "ok"
+            }
             if command == "resume-terminal" {
                 made.model.resume()
                 return "requested"

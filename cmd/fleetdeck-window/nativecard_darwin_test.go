@@ -105,3 +105,9 @@ func TestStoppedCardChatAndTerminal(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeQuotesIndentEveryLine(t *testing.T) {
+	if got := surfaceResult.card.states["quote layout"]; got != "ok" {
+		t.Fatalf("quote layout: %s", got)
+	}
+}
