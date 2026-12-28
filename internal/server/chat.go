@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -88,12 +89,10 @@ func (d Deps) handleChatWS(w http.ResponseWriter, r *http.Request) {
 	replay, curSeq, needSnap, stream, cancelSub := d.ChatBroker.Subscribe(chathub.SessionTopic(id), afterSeq)
 	defer cancelSub()
 
-	var initial chathub.Event
-	if needSnap {
+	buildSnap := func(seq uint64) (chathub.Event, string, error) {
 		page, hErr := d.Conversation(r.Context(), id, "")
 		if hErr != nil {
-			requestFailure(w, hErr)
-			return
+			return chathub.Event{}, "", hErr
 		}
 		var reqs []executor.PendingRequest
 		if d.SessionRequests != nil {
@@ -106,15 +105,41 @@ func (d Deps) handleChatWS(w http.ResponseWriter, r *http.Request) {
 		if d.SessionQueue != nil {
 			queueItems, queuePaused = d.SessionQueue.Snapshot(id)
 		}
-		initial = chathub.Event{
-			Seq:      curSeq,
+		ctrl := d.enrichControlsWithQueue(id, page.Controls)
+		ev := chathub.Event{
+			Seq:      seq,
 			Kind:     "snapshot",
 			Session:  id,
 			Entries:  page.Entries,
-			Controls: d.enrichControlsWithQueue(id, page.Controls),
+			Next:     page.Next,
+			Controls: ctrl,
 			Requests: reqs,
 			Queue:    queueItems,
 			Paused:   queuePaused,
+		}
+		rawDigest, _ := json.Marshal(struct {
+			Next string
+			E    []executor.Entry          `json:"e"`
+			W    bool                      `json:"w"`
+			M    string                    `json:"m"`
+			R    []executor.PendingRequest `json:"r"`
+		}{Next: page.Next, E: page.Entries, W: ctrl != nil && ctrl.Working, M: func() string {
+			if ctrl != nil {
+				return ctrl.Model + ":" + ctrl.Effort
+			}
+			return ""
+		}(), R: reqs})
+		return ev, string(rawDigest), nil
+	}
+
+	var initial chathub.Event
+	var lastDigest string
+	if needSnap {
+		var hErr error
+		initial, lastDigest, hErr = buildSnap(curSeq)
+		if hErr != nil {
+			requestFailure(w, hErr)
+			return
 		}
 	}
 
@@ -148,16 +173,40 @@ func (d Deps) handleChatWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Poll external runtimes (e.g. codexruntime / daemon PTY) smoothly while a
+	// client has this chat open, emitting a frame only when state or deltas change.
+	liveTick := time.NewTicker(280 * time.Millisecond)
+	defer liveTick.Stop()
+
 	lastSeq := curSeq
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-liveTick.C:
+			snap, digest, sErr := buildSnap(lastSeq)
+			if sErr != nil || digest == lastDigest {
+				continue
+			}
+			lastDigest = digest
+			if !writeEvent(snap) {
+				return
+			}
 		case ev := <-stream:
 			if ev.Seq <= lastSeq {
 				continue
 			}
 			lastSeq = ev.Seq
+			if ev.Kind == "refresh" {
+				snap, digest, sErr := buildSnap(lastSeq)
+				if sErr == nil {
+					lastDigest = digest
+					if !writeEvent(snap) {
+						return
+					}
+					continue
+				}
+			}
 			if !writeEvent(ev) {
 				return
 			}

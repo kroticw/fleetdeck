@@ -1,7 +1,10 @@
 package junie
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -130,5 +133,75 @@ for line in sys.stdin:
 	}
 	if !hasTool || !hasReply {
 		t.Fatalf("missing tool or reply in Junie ACP entries: %+v", page.Entries)
+	}
+}
+
+func TestProtocolErrorReportsCodeWithoutPrivateMessage(t *testing.T) {
+	dir := t.TempDir()
+	aw := &acpWorker{turn: "check", acpPath: filepath.Join(dir, "chat"), jsonPath: filepath.Join(dir, "session")}
+	err := aw.receive([]byte(`{"jsonrpc":"2.0","id":"check","error":{"code":-32601,"message":"private details"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := aw.record.Entries
+	if len(rows) != 1 || !strings.Contains(rows[0].Text, "-32601") || strings.Contains(rows[0].Text, "private details") {
+		t.Fatalf("error row: %+v", rows)
+	}
+}
+
+type testACPPipe struct{ bytes.Buffer }
+
+func (*testACPPipe) Close() error { return nil }
+
+func TestProjectTrustRequiresAnExplicitSessionDecision(t *testing.T) {
+	for _, decision := range []string{"accept", "decline", "cancel"} {
+		t.Run(decision, func(t *testing.T) {
+			dir := t.TempDir()
+			var pipe testACPPipe
+			aw := &acpWorker{input: &pipe, turn: "turn", pending: map[string]acpPending{}, acpPath: filepath.Join(dir, "chat"), jsonPath: filepath.Join(dir, "session")}
+			aw.record.Session.NativeID = "test"
+			aw.record.Session.CWD = dir
+			const key executor.Key = "junie:00000000-0000-4000-8000-000000000012"
+			m := &Manager{acpLive: map[executor.Key]*acpWorker{key: aw}}
+			if err := aw.receive([]byte(`{"jsonrpc":"2.0","id":12,"method":"elicitation/create","params":{"mode":"form","sessionId":"test","message":"Trust this project? This decision applies only to this session.","requestedSchema":{"type":"object","title":"Project trust","properties":{"trustProject":{"type":"boolean","title":"Trust this project","default":false}},"required":["trustProject"]}}}`)); err != nil {
+				t.Fatal(err)
+			}
+			if pipe.Len() != 0 || len(aw.pending) != 1 {
+				t.Fatalf("expected an operator prompt, pending=%d, bytes written=%d", len(aw.pending), pipe.Len())
+			}
+			var token string
+			for k, v := range aw.pending {
+				token = k
+				if v.view.Kind != "projectTrust" || v.view.CWD != dir || !strings.Contains(v.view.Command, "Trust this project") {
+					t.Fatal(v.view)
+				}
+			}
+			if err := m.Respond(t.Context(), key, executor.Answer{Token: token, Decision: ""}); !errors.Is(err, executor.ErrConflict) || pipe.Len() != 0 {
+				t.Fatalf("missing choice accepted: %v", err)
+			}
+			if err := m.Respond(t.Context(), key, executor.Answer{Token: token, Decision: decision}); err != nil {
+				t.Fatal(err)
+			}
+			var reply struct {
+				ID     int
+				Result struct {
+					Action  string
+					Content map[string]any
+				}
+			}
+			if err := json.Unmarshal(pipe.Bytes(), &reply); err != nil || reply.ID != 12 {
+				t.Fatal(err, reply)
+			}
+			if decision == "cancel" {
+				if reply.Result.Action != "cancel" || reply.Result.Content != nil {
+					t.Fatal(reply)
+				}
+			} else if reply.Result.Action != "accept" || reply.Result.Content["trustProject"] != (decision == "accept") {
+				t.Fatal(reply)
+			}
+			if len(aw.pending) != 0 {
+				t.Fatal("request still pending")
+			}
+		})
 	}
 }

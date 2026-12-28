@@ -49,24 +49,26 @@ type acpChange struct {
 }
 
 type acpWorker struct {
-	mu         sync.Mutex
-	record     acpRecord
-	jsonPath   string
-	acpPath    string
-	controls   executor.ChatControls
-	tracked    map[string]*acp.TrackedTool
-	outputs    map[string]string
-	pending    map[string]acpPending
-	change     *acpChange
-	mcpServers []acp.MCPServer
-	readOnly   bool
-	input      io.WriteCloser
-	output     *bufio.Scanner
-	cancel     context.CancelFunc
-	done       chan struct{}
-	turn       string
-	stopping   bool
-	notify     func()
+	mu          sync.Mutex
+	record      acpRecord
+	jsonPath    string
+	acpPath     string
+	controls    executor.ChatControls
+	tracked     map[string]*acp.TrackedTool
+	outputs     map[string]string
+	pending     map[string]acpPending
+	change      *acpChange
+	mcpServers  []acp.MCPServer
+	readOnly    bool
+	input       io.WriteCloser
+	output      *bufio.Scanner
+	cancel      context.CancelFunc
+	done        chan struct{}
+	turn        string
+	turnDone    chan struct{}
+	liveThought string
+	stopping    bool
+	notify      func()
 }
 
 type rpcFrame struct {
@@ -393,6 +395,7 @@ func (aw *acpWorker) initialize() error {
 	aw.controls.ViewMode = "chat"
 	aw.controls.CanSwitchView = true
 	aw.controls.CanInterrupt = true
+	aw.controls.CanSteer = true
 	aw.controls.CanQueue = true
 
 	s := &aw.record.Session
@@ -538,6 +541,15 @@ func (aw *acpWorker) applyUpdate(pkt rpcPacket) {
 	switch u.SessionUpdate {
 	case "available_commands_update":
 		aw.controls.Commands = u.AvailableCommands
+	case "agent_thought_chunk":
+		var c struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(u.Content, &c) != nil || c.Type != "text" || c.Text == "" || aw.turn == "" {
+			return
+		}
+		aw.liveThought += c.Text
 	case "user_message_chunk", "agent_message_chunk":
 		var c struct {
 			Type string `json:"type"`
@@ -545,6 +557,9 @@ func (aw *acpWorker) applyUpdate(pkt rpcPacket) {
 		}
 		if json.Unmarshal(u.Content, &c) != nil || c.Type != "text" || c.Text == "" {
 			return
+		}
+		if u.SessionUpdate == "agent_message_chunk" {
+			aw.liveThought = ""
 		}
 		role := "assistant"
 		if u.SessionUpdate == "user_message_chunk" {
@@ -566,6 +581,7 @@ func (aw *acpWorker) applyUpdate(pkt rpcPacket) {
 			At:        &now,
 		})
 	case "tool_call", "tool_call_update":
+		aw.liveThought = ""
 		var contentSlice []json.RawMessage
 		if len(u.Content) > 0 {
 			if json.Unmarshal(u.Content, &contentSlice) != nil {
@@ -634,13 +650,18 @@ func (aw *acpWorker) receive(line []byte) error {
 	}
 	clear(aw.pending)
 	aw.refreshWaiting()
+	aw.liveThought = ""
 	aw.turn = ""
+	if aw.turnDone != nil {
+		close(aw.turnDone)
+		aw.turnDone = nil
+	}
 	aw.record.Session.Activity = "idle"
 	now := time.Now()
 	switch {
 	case pkt.Error != nil:
 		aw.record.Session.Activity = "error"
-		aw.record.Entries = append(aw.record.Entries, executor.Entry{ID: rand.Text(), Role: "error", Text: "Junie could not complete the turn.", At: &now})
+		aw.record.Entries = append(aw.record.Entries, executor.Entry{ID: rand.Text(), Role: "error", Text: fmt.Sprintf("Junie could not complete the turn (ACP error %d).", pkt.Error.Code), At: &now})
 	case pkt.Result.StopReason == "cancelled":
 		aw.record.Entries = append(aw.record.Entries, executor.Entry{ID: rand.Text(), Role: "cancelled", Text: "", At: &now})
 	}
@@ -699,6 +720,13 @@ func (aw *acpWorker) handleRequest(pkt rpcPacket) error {
 		props := p.RequestedSchema.Properties
 		if (p.Mode != "" && p.Mode != "form") || len(props) == 0 {
 			return refuse()
+		}
+		if trust, ok := props["trustProject"]; ok && len(props) == 1 && trust.Type == "boolean" {
+			// This is a session permission, not a string question. Never
+			// infer consent from the schema default or from a previous turn.
+			req.view.Kind = "projectTrust"
+			req.view.Command = p.Message
+			break
 		}
 		req.view.Kind = "userInput"
 		for _, id := range slices.Sorted(maps.Keys(props)) {
@@ -775,6 +803,7 @@ func (m *Manager) sendACP(aw *acpWorker, msg executor.Message, images []executor
 	op := cmp.Or(msg.OperationID, rand.Text())
 	aw.record.Operations = append(aw.record.Operations, op)
 	aw.turn = rand.Text()
+	aw.turnDone = make(chan struct{})
 	aw.record.Session.Activity = "working"
 	now := time.Now()
 	clear(aw.tracked)
@@ -857,7 +886,16 @@ func (m *Manager) HistoryPage(_ context.Context, k executor.Key, cursor string) 
 			}
 		}
 		c.Session = meta
-		return executor.HistoryPage{Controls: &c, Entries: slices.Clone(aw.record.Entries)}, nil
+		entries := slices.Clone(aw.record.Entries)
+		if aw.turn != "" && aw.liveThought != "" {
+			entries = append(entries, executor.Entry{
+				ID:        fmt.Sprintf("thought:%s:%d", aw.turn, len(entries)),
+				Role:      "thinking",
+				Text:      executor.RedactSecrets(aw.liveThought),
+				Streaming: true,
+			})
+		}
+		return executor.HistoryPage{Controls: &c, Entries: entries}, nil
 	}
 	s, rows, err := m.read(k)
 	if err != nil {
@@ -897,6 +935,25 @@ func (m *Manager) Chat(ctx context.Context, k executor.Key, q executor.ChatActio
 	op := rand.Text()
 	if q.ClientID != "" {
 		op = "chat:" + strings.ToLower(q.ClientID)
+	}
+	if q.Mode == "steer" {
+		aw.mu.Lock()
+		waitCh := aw.turnDone
+		if !aw.stopping && aw.turn != "" {
+			_ = aw.write(rpcFrame{Method: "session/cancel", Params: map[string]string{"sessionId": aw.record.Session.NativeID}})
+			clear(aw.pending)
+			aw.refreshWaiting()
+		} else {
+			waitCh = nil
+		}
+		aw.mu.Unlock()
+		if waitCh != nil {
+			select {
+			case <-waitCh:
+			case <-ctx.Done():
+			case <-time.After(3 * time.Second):
+			}
+		}
 	}
 	_, err := m.sendACP(aw, executor.Message{OperationID: op, Text: q.Text}, q.Images, q.Mentions, true)
 	return err
@@ -978,7 +1035,16 @@ func (m *Manager) Respond(_ context.Context, k executor.Key, a executor.Answer) 
 		return executor.ErrConflict
 	}
 	var res any
-	if req.view.Kind != "userInput" {
+	if req.view.Kind == "projectTrust" {
+		switch a.Decision {
+		case "accept", "decline":
+			res = map[string]any{"action": "accept", "content": map[string]bool{"trustProject": a.Decision == "accept"}}
+		case "cancel":
+			res = map[string]string{"action": "cancel"}
+		default:
+			return executor.ErrConflict
+		}
+	} else if req.view.Kind != "userInput" {
 		outcome := map[string]string{"outcome": "cancelled"}
 		if id := req.grants[a.Decision]; id != "" {
 			outcome = map[string]string{"outcome": "selected", "optionId": id}

@@ -39,26 +39,25 @@ func listTurns(ctx context.Context, native *nativeControl, thread, cursor string
 }
 
 type historyItem struct {
-	Type             string `json:"type"`
-	ID               string `json:"id"`
-	Text             string `json:"text"`
-	Phase            string `json:"phase"`
-	Command          string `json:"command"`
-	CWD              string `json:"cwd"`
-	Status           string `json:"status"`
-	ExitCode         *int   `json:"exitCode"`
-	DurationMs       *int64 `json:"durationMs"`
-	AggregatedOutput string `json:"aggregatedOutput"`
-	Server           string `json:"server"`
-	Tool             string `json:"tool"`
+	Type             string          `json:"type"`
+	ID               string          `json:"id"`
+	ClientID         string          `json:"clientId"`
+	Text             string          `json:"text"`
+	Phase            string          `json:"phase"`
+	Command          string          `json:"command"`
+	CWD              string          `json:"cwd"`
+	Status           string          `json:"status"`
+	ExitCode         *int            `json:"exitCode"`
+	DurationMs       *int64          `json:"durationMs"`
+	AggregatedOutput string          `json:"aggregatedOutput"`
+	Server           string          `json:"server"`
+	Tool             string          `json:"tool"`
+	Summary          []string        `json:"summary"`
+	Content          json.RawMessage `json:"content"`
 	Changes          []struct {
 		Path string `json:"path"`
 		Diff string `json:"diff"`
 	} `json:"changes"`
-	Content []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	} `json:"content"`
 }
 
 func mapCodexToolStatus(raw string, exitCode *int) string {
@@ -77,8 +76,7 @@ func mapCodexToolStatus(raw string, exitCode *int) string {
 	}
 }
 
-// entry maps conversation messages and structured tool items; hidden reasoning
-// blocks stay excluded.
+// entry maps conversation messages, reasoning summaries, and structured tool items.
 func entry(cwd string, raw json.RawMessage) (executor.Entry, string, bool) {
 	var item historyItem
 	if json.Unmarshal(raw, &item) != nil {
@@ -86,9 +84,14 @@ func entry(cwd string, raw json.RawMessage) (executor.Entry, string, bool) {
 	}
 	switch item.Type {
 	case "userMessage":
+		var content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		_ = json.Unmarshal(item.Content, &content)
 		var parts []string
 		images := 0
-		for _, c := range item.Content {
+		for _, c := range content {
 			switch c.Type {
 			case "text":
 				parts = append(parts, c.Text)
@@ -96,7 +99,23 @@ func entry(cwd string, raw json.RawMessage) (executor.Entry, string, bool) {
 				images++
 			}
 		}
-		return executor.Entry{ID: item.ID, Role: "user", Text: strings.Join(parts, "\n"), ImageCount: images}, "", true
+		id := item.ID
+		if item.ClientID != "" {
+			clean := strings.TrimPrefix(strings.ToLower(item.ClientID), "chat:")
+			id = "chat:" + clean
+		}
+		return executor.Entry{ID: id, Role: "user", Text: strings.Join(parts, "\n"), ImageCount: images}, "", true
+	case "reasoning":
+		var parts []string
+		for _, s := range item.Summary {
+			if trimmed := strings.TrimSpace(s); trimmed != "" {
+				parts = append(parts, executor.RedactSecrets(trimmed))
+			}
+		}
+		if len(parts) == 0 {
+			return executor.Entry{}, "", false
+		}
+		return executor.Entry{ID: "think:" + item.ID, Role: "thinking", Text: strings.Join(parts, "\n\n")}, "", true
 	case "agentMessage":
 		return executor.Entry{ID: item.ID, Role: "assistant", Text: item.Text}, "", true
 	case "commandExecution":

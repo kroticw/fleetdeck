@@ -253,7 +253,7 @@ func (c *Comments) SubmitAgentReview(author, handle, verdict, summary, head, sen
 		Sent:         sent,
 		Head:         head,
 		Positions:    positions,
-		Delivery:     "delivered",
+		Delivery:     "pending",
 		Author:       author,
 		AuthorHandle: handle,
 		Verdict:      verdict,

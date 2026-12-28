@@ -48,7 +48,8 @@ func requestView(m nativeMessage) PendingRequest {
 		Questions  []struct {
 			Question
 			Options []struct {
-				Label string `json:"label"`
+				Label       string `json:"label"`
+				Description string `json:"description"`
 			} `json:"options"`
 		} `json:"questions"`
 	}
@@ -60,8 +61,17 @@ func requestView(m nativeMessage) PendingRequest {
 	for _, q := range p.Questions {
 		view := q.Question
 		view.Options = nil
+		view.OptionDescriptions = nil
+		hasDesc := false
 		for _, o := range q.Options {
 			view.Options = append(view.Options, o.Label)
+			view.OptionDescriptions = append(view.OptionDescriptions, o.Description)
+			if o.Description != "" {
+				hasDesc = true
+			}
+		}
+		if !hasDesc {
+			view.OptionDescriptions = nil
 		}
 		r.Questions = append(r.Questions, view)
 	}

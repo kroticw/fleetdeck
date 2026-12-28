@@ -47,9 +47,11 @@ func (d Deps) handleTeam(w http.ResponseWriter, r *http.Request) {
 	pid := d.callerPID(r)
 	allowed := false
 	switch q.Action {
-	case "context", "delegate", "wait":
+	case "context", "delegate", "wait", "report", "ask":
 		allowed = pid > 0 && d.TeamAgent != nil && d.TeamAgent(r.Context(), pid, q)
-	case "allow", "deny", "stopWorker", "stop", "retry", "resend", "resume":
+	case "send":
+		allowed = pid > 0 && (pid == d.OperatorPID || (d.TeamAgent != nil && d.TeamAgent(r.Context(), pid, q)))
+	case "allow", "deny", "stopWorker", "stop", "retry", "resend", "resume", "spawn", "diff", "integrate", "resumeTeam", "prune":
 		allowed = pid > 0 && pid == d.OperatorPID
 	}
 	if !allowed {

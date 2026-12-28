@@ -2,6 +2,7 @@ package antigravity
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -331,4 +332,82 @@ for line in sys.stdin:
 		t.Fatalf("expected crashed terminal record to recover into ACP chat, got session=%+v err=%v", resumed, err)
 	}
 	_ = m.Adapter().Stop(t.Context(), brokenKey)
+}
+
+func TestBaseModelMatchesEffortSuffixedTUIAndCleansTranscriptTags(t *testing.T) {
+	// ACP stores base model ID "gemini-4-neon" + separate Effort "high", while
+	// agy TUI statusLine reports combined ID "gemini-4-neon-high" with effort "high".
+	var st terminalStatus
+	st.ID = "01234567-89ab-4def-8123-456789abcdef"
+	st.Model.ID = "gemini-4-neon-high"
+	st.Model.Name = "Gemini Neon (High)"
+	st.Model.Effort = "high"
+	s := executor.Session{ModelID: "gemini-4-neon", Effort: "high"}
+	if !st.matches(s, nil) {
+		t.Fatal("base ACP model ID with effort failed to match TUI combined model-effort ID")
+	}
+	if !st.matches(executor.Session{ModelID: "gemini-4-neon"}, nil) {
+		t.Fatal("base ACP model ID without pinned effort failed to match TUI default-effort ID")
+	}
+
+	// Transcript reader must strip internal <USER_REQUEST> / <ADDITIONAL_METADATA> wrappers.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	folder := filepath.Join(home, ".gemini", "antigravity-cli", "brain", st.ID, ".system_generated", "logs")
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	wrapped := "<USER_REQUEST>\naaaa\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-28.\n</ADDITIONAL_METADATA>"
+	line, _ := json.Marshal(map[string]string{"type": "USER_INPUT", "content": wrapped})
+	if err := os.WriteFile(filepath.Join(folder, "transcript.jsonl"), append(line, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rec := record{Session: executor.Session{NativeID: st.ID, Capabilities: executor.Capabilities{Terminal: true}}}
+	rec.refreshTranscript()
+	if len(rec.Entries) != 1 || rec.Entries[0].Text != "aaaa" {
+		t.Fatalf("expected stripped user text 'aaaa', got %+v", rec.Entries)
+	}
+}
+
+func TestFailedTerminalSwitchKeepsChatRegistered(t *testing.T) {
+	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "agy")
+	if err := os.WriteFile(bin, []byte(`#!/usr/bin/env python3
+import sys,json
+if sys.argv[1]=="models":
+ print("test\tTest")
+ sys.exit(0)
+if sys.argv[1]!="acp": sys.exit(2)
+for line in sys.stdin:
+ q=json.loads(line)
+ ans={"protocolVersion":1} if q["method"]=="initialize" else {"sessionId":"00000000-0000-4000-8000-000000000111","models":{"currentModelId":"test"}}
+ print(json.dumps({"jsonrpc":"2.0","id":q.get("id"),"result":ans}),flush=True)
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	m := New(ctx, dir, func() string { return bin }, func(executor.Role) (bool, string) { return true, "" })
+	a := m.Adapter()
+	s, err := a.Start(ctx, executor.StartRequest{CWD: dir, Role: executor.Worker})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.lookup(s.Key) == nil {
+		t.Fatal("initial chat missing")
+	}
+	err = m.SwitchView(ctx, s.Key, "terminal", false)
+	if err == nil {
+		t.Fatal("failed terminal reported success")
+	}
+	if m.lookup(s.Key) == nil {
+		t.Fatal("chat no longer registered after terminal failure")
+	}
+	page, err := m.chatPage(ctx, s.Key, "")
+	if err != nil || page.Controls == nil || page.Controls.ViewMode != "chat" {
+		t.Fatalf("missing chat: %v %v", page.Controls, err)
+	}
+	if err := a.Stop(ctx, s.Key); err != nil {
+		t.Fatal(err)
+	}
 }

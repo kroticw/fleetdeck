@@ -22,7 +22,7 @@ type FleetReply struct {
 	OK          bool
 }
 
-func toolsFor(role executor.Role) []any {
+func toolsFor(role executor.Role, reviewer bool) []any {
 	tool := func(name, description string, fields ...string) any {
 		props := map[string]any{}
 		for _, key := range fields {
@@ -35,7 +35,43 @@ func toolsFor(role executor.Role) []any {
 	}
 	switch role {
 	case executor.Helper:
-		return []any{tool("team_context", "Read the latest task, shared log and linked artifact paths from your assigned card.")}
+		tools := []any{tool("team_context", "Read the latest task, shared log and linked artifact paths from your assigned card.")}
+		if !reviewer {
+			return tools
+		}
+		tools = append(tools, map[string]any{
+			"type": "function", "name": "review_read_diff",
+			"description": "Read the lead worker's diff, including changes absent from the isolated review checkout. Optionally restrict it to a relative path.",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}}, "additionalProperties": false},
+		})
+		return append(tools, map[string]any{
+			"type":        "function",
+			"name":        "review_submit_findings",
+			"description": "Submit structured cross-model code review findings into the card's Review tab.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"verdict": map[string]any{"type": "string", "enum": []string{"approve", "changes_requested", "comment"}},
+					"summary": map[string]any{"type": "string"},
+					"comments": map[string]any{
+						"type": "array",
+						"items": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"file":     map[string]any{"type": "string"},
+								"line":     map[string]any{"type": "integer"},
+								"end_line": map[string]any{"type": "integer"},
+								"body":     map[string]any{"type": "string"},
+							},
+							"required":             []string{"file", "line", "body"},
+							"additionalProperties": false,
+						},
+					},
+				},
+				"required":             []string{"verdict", "summary"},
+				"additionalProperties": false,
+			},
+		})
 	case executor.Worker:
 		return []any{
 			tool("team_delegate", "Start one isolated helper for this card. Use only executors allowed by the operator. Returns a job ID. Use team_result to collect it.", "provider", "task"),
@@ -52,14 +88,14 @@ func toolsFor(role executor.Role) []any {
 	}
 }
 
-func FleetTools() []any { return toolsFor(executor.Orchestrator) }
+func FleetTools() []any { return toolsFor(executor.Orchestrator, false) }
 func toolRole(name string) executor.Role {
 	switch name {
 	case "fleet_status", "fleet_create_card", "fleet_dispatch":
 		return executor.Orchestrator
 	case "team_delegate", "team_result":
 		return executor.Worker
-	case "team_context":
+	case "team_context", "review_read_diff", "review_submit_findings":
 		return executor.Helper
 	}
 	return ""

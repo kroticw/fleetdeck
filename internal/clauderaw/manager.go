@@ -479,13 +479,38 @@ func (h *host) handleLine(line []byte) bool {
 			Event struct {
 				Type  string `json:"type"`
 				Delta struct {
-					Type string `json:"type"`
-					Text string `json:"text"`
+					Type     string `json:"type"`
+					Text     string `json:"text"`
+					Thinking string `json:"thinking"`
 				} `json:"delta"`
 			} `json:"event"`
 		}
-		if json.Unmarshal(line, &ev) != nil || ev.Event.Type != "content_block_delta" || ev.Event.Delta.Type != "text_delta" || ev.Event.Delta.Text == "" {
+		if json.Unmarshal(line, &ev) != nil || ev.Event.Type != "content_block_delta" {
 			return false
+		}
+		if ev.Event.Delta.Type == "thinking_delta" && ev.Event.Delta.Thinking != "" {
+			chunk := executor.RedactSecrets(ev.Event.Delta.Thinking)
+			if n := len(h.entries); n > 0 && h.entries[n-1].Role == "thinking" {
+				h.entries[n-1].Text += chunk
+				h.entries[n-1].Streaming = true
+				return true
+			}
+			h.entries = append(h.entries, executor.Entry{
+				ID:        "think:" + rand.Text(),
+				Role:      "thinking",
+				Text:      chunk,
+				Streaming: true,
+				At:        &now,
+			})
+			return true
+		}
+		if ev.Event.Delta.Type != "text_delta" || ev.Event.Delta.Text == "" {
+			return false
+		}
+		for i := range h.entries {
+			if h.entries[i].Role == "thinking" {
+				h.entries[i].Streaming = false
+			}
 		}
 		if h.streamIdx >= 0 && h.streamIdx < len(h.entries) && h.entries[h.streamIdx].Role == "assistant" {
 			h.entries[h.streamIdx].Text += ev.Event.Delta.Text
@@ -507,11 +532,12 @@ func (h *host) handleLine(line []byte) bool {
 			UUID    string `json:"uuid"`
 			Message struct {
 				Content []struct {
-					Type  string          `json:"type"`
-					Text  string          `json:"text"`
-					ID    string          `json:"id"`
-					Name  string          `json:"name"`
-					Input json.RawMessage `json:"input"`
+					Type     string          `json:"type"`
+					Text     string          `json:"text"`
+					Thinking string          `json:"thinking"`
+					ID       string          `json:"id"`
+					Name     string          `json:"name"`
+					Input    json.RawMessage `json:"input"`
 				} `json:"content"`
 			} `json:"message"`
 		}
@@ -522,11 +548,36 @@ func (h *host) handleLine(line []byte) bool {
 		changed := false
 		for _, b := range msg.Message.Content {
 			switch b.Type {
+			case "thinking":
+				if trimmed := strings.TrimSpace(b.Thinking); trimmed != "" {
+					if n := len(h.entries); n > 0 && h.entries[n-1].Role == "thinking" {
+						h.entries[n-1].Text = executor.RedactSecrets(trimmed)
+						h.entries[n-1].Streaming = false
+					} else {
+						h.entries = append(h.entries, executor.Entry{
+							ID:   "think:" + cmp.Or(msg.UUID, rand.Text()),
+							Role: "thinking",
+							Text: executor.RedactSecrets(trimmed),
+							At:   &now,
+						})
+					}
+					changed = true
+				}
 			case "text":
+				for i := range h.entries {
+					if h.entries[i].Role == "thinking" {
+						h.entries[i].Streaming = false
+					}
+				}
 				if b.Text != "" {
 					textParts = append(textParts, b.Text)
 				}
 			case "tool_use":
+				for i := range h.entries {
+					if h.entries[i].Role == "thinking" {
+						h.entries[i].Streaming = false
+					}
+				}
 				// Close current text stream before placing a tool card after it.
 				if h.streamIdx >= 0 && h.streamIdx < len(h.entries) {
 					h.entries[h.streamIdx].Streaming = false
@@ -772,10 +823,18 @@ func buildClaudePendingRequest(cwd, reqID, toolName, reason string, input json.R
 				Question: q.Question,
 				IsOther:  true,
 			}
+			hasDesc := false
 			for _, o := range q.Options {
 				if o.Label != "" {
 					eq.Options = append(eq.Options, o.Label)
+					eq.OptionDescriptions = append(eq.OptionDescriptions, o.Description)
+					if o.Description != "" {
+						hasDesc = true
+					}
 				}
+			}
+			if !hasDesc {
+				eq.OptionDescriptions = nil
 			}
 			view.Questions = append(view.Questions, eq)
 		}

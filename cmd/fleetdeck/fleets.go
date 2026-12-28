@@ -130,7 +130,7 @@ func newFleets(o runOpts, dc *daemon.Client, collector *Collector) func(name str
 			// here is addressed to a session that has been working for a while
 			// (server.Deps.SendToSession).
 			SendToSession: sendVia(executors(o, fleetConfig(collector.Config(), f), orchestrator.Claude{Send: dc.SendText})),
-			ReviewWorkdir: reviewWorkdir(jobStoreDir, o.runtimeDir()),
+			ReviewWorkdir: fleetReviewWorkdir(dispatcherOf(f).Executors, reviewWorkdir(jobStoreDir, o.runtimeDir())),
 		}
 		// Left nil without a board, as deps leaves the first fleet's: the route
 		// then says this fleet has no board instead of writing somewhere else.

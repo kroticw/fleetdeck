@@ -138,17 +138,19 @@ type dialog struct {
 	notify        func()
 	mu            sync.Mutex
 	record
-	path     string
-	output   *bufio.Scanner
-	input    io.WriteCloser
-	cancel   context.CancelFunc
-	procDone chan struct{}
-	done     chan struct{}
-	turn     string
-	pending  map[string]request
-	stopping bool
-	owner    *os.File
-	terminal *interactive
+	path        string
+	output      *bufio.Scanner
+	input       io.WriteCloser
+	cancel      context.CancelFunc
+	procDone    chan struct{}
+	done        chan struct{}
+	turn        string
+	turnDone    chan struct{}
+	liveThought string
+	pending     map[string]request
+	stopping    bool
+	owner       *os.File
+	terminal    *interactive
 }
 
 func (m *Manager) path(k executor.Key) string {
@@ -362,7 +364,11 @@ func (m *Manager) launch(ctx context.Context, r record) (executor.Session, error
 			model = s.ModelID
 		}
 		d.stopping = false
-		return m.reserveTerminal(ctx, d, cli, model)
+		session, err := m.reserveTerminal(ctx, d, cli, model)
+		if err != nil {
+			m.release(d)
+		}
+		return session, err
 	}
 	cmd, err := m.startACP(ctx, d, cli, model)
 	if err != nil {
@@ -588,6 +594,7 @@ func (m *Manager) submit(k executor.Key, msg executor.Message, images []executor
 	}
 	d.Operations = append(d.Operations, msg.OperationID)
 	d.turn = rand.Text()
+	d.turnDone = make(chan struct{})
 	d.Session.Activity = "working"
 	d.Session.Reason = ""
 	d.appendEntry("user", msg.Text)

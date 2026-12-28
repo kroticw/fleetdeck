@@ -58,6 +58,7 @@ func NewAdapter(rt Runtimes) executor.Adapter {
 			spec.Role, spec.Name = req.Role, req.Name
 			if req.Role == executor.Helper {
 				spec.Board = ""
+				spec.Reviewer = req.Reviewer
 			}
 			key, client, err := codexruntime.Start(ctx, spec)
 			if err != nil {

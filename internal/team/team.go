@@ -757,13 +757,17 @@ func (m *Manager) handleParticipantReport(ctx context.Context, fleet, key string
 		r.Jobs[pos].HistoryPending = false
 		r.Jobs[pos].Additions = diffAdd
 		r.Jobs[pos].Deletions = diffDel
-		r.Messages = appendBusMessage(r.Messages, newBusMessage(from, "@lead", "report", fmt.Sprintf("[%s] %s", status, summary)))
+		// A reviewer completes the job on the card. Only the operator can
+		// forward a review round, so don't address a report to the lead.
+		if j.Role != "reviewer" {
+			r.Messages = appendBusMessage(r.Messages, newBusMessage(from, "@lead", "report", fmt.Sprintf("[%s] %s", status, summary)))
+		}
 		return nil
 	})
 	if err != nil {
 		return Reply{}, err
 	}
-	if s.Deliver != nil && c.Session != "" {
+	if j.Role != "reviewer" && s.Deliver != nil && c.Session != "" {
 		_ = s.Deliver(ctx, c.Session, fmt.Sprintf("[Card Team %s · %s report (%s)]: %s", c.ID, from, status, summary))
 	}
 	updated := m.View(fleet, c.ID)

@@ -26,8 +26,8 @@ func TestChatWebSocketStreamsSnapshotAndDeltasForOperatorOnly(t *testing.T) {
 	d.SessionQueue = chathub.NewQueueManager()
 	d.Conversation = func(_ context.Context, _, _ string) (executor.HistoryPage, error) {
 		return executor.HistoryPage{
-			Controls: &executor.ChatControls{Model: "sonnet", ViewMode: "chat", CanSwitchView: true},
-			Entries:  []executor.Entry{{ID: "e1", Role: "assistant", Text: "initial"}},
+			Next: "older", Controls: &executor.ChatControls{Model: "sonnet", ViewMode: "chat", CanSwitchView: true},
+			Entries: []executor.Entry{{ID: "e1", Role: "assistant", Text: "initial"}},
 		}, nil
 	}
 
@@ -55,7 +55,7 @@ func TestChatWebSocketStreamsSnapshotAndDeltasForOperatorOnly(t *testing.T) {
 	if err := wsjson.Read(ctx, conn, &snap); err != nil {
 		t.Fatal(err)
 	}
-	if snap.Kind != "snapshot" || len(snap.Entries) != 1 || snap.Controls == nil || snap.Controls.Model != "sonnet" {
+	if snap.Next != "older" || snap.Kind != "snapshot" || len(snap.Entries) != 1 || snap.Controls == nil || snap.Controls.Model != "sonnet" {
 		t.Fatalf("unexpected initial snapshot: %+v", snap)
 	}
 

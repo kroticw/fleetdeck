@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -564,5 +566,64 @@ func TestContextLinesAreConfinedLikeEveryReviewRoute(t *testing.T) {
 	}
 	if _, err := os.Stat(out); !os.IsNotExist(err) {
 		t.Fatalf("git must not have been run with the commit as an option: %s exists", out)
+	}
+}
+
+func TestCrossReviewForwardIsOperatorOnlyAndContainsOnlyTheSelectedResults(t *testing.T) {
+	d, calls, card, _ := reviewDeps(t)
+	dir := review.Dir(d.BoardDir, "T-057")
+	c, err := review.Update(dir, "T-057", 0, func(c *review.Comments) error {
+		c.AddDraft(review.Anchor{}, "unpublished draft", "", "now")
+		c.SubmitAgentReview("codex", "@first", "comment", "other round", "", "now", nil, nil)
+		c.SubmitAgentReview("codex", "@second", "changes_requested", "incorrect sum", "", "now", []review.AgentFinding{{Anchor: review.Anchor{Path: "calc.py", Start: 2, End: 2}, Body: "subtraction instead of addition"}}, nil)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Rounds[1].Delivery != "pending" {
+		t.Errorf("new review already marked %q", c.Rounds[1].Delivery)
+	}
+	d.OperatorPID = 12
+	post := func(pid int, lang string) int {
+		d.TeamPID = func(context.Context, string, string) int { return pid }
+		payload, _ := json.Marshal(map[string]any{"card": card, "round": 2, "rev": c.Rev, "lang": lang})
+		req := httptest.NewRequest(http.MethodPost, "/api/review/notify", strings.NewReader(string(payload)))
+		req.Header.Set("Content-Type", "application/json")
+		req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, &net.TCPAddr{Port: 1234}))
+		w := httptest.NewRecorder()
+		New(d).ServeHTTP(w, req)
+		return w.Code
+	}
+	if code := post(41, "en"); code != http.StatusForbidden || len(*calls) != 0 {
+		t.Fatalf("foreign caller: %d, %v", code, *calls)
+	}
+	for i, lang := range []string{"en", "ru"} {
+		if code := post(12, lang); code != http.StatusOK || len(*calls) != i+1 {
+			t.Fatalf("operator: %d, %v", code, *calls)
+		}
+		text := (*calls)[i]
+		for _, part := range []string{"send:abc12345:", "changes_requested", "incorrect sum", "calc.py", "subtraction instead of addition", []string{"Do not edit files or commit", "Не меняй файлы и не делай коммиты"}[i]} {
+			if !strings.Contains(text, part) {
+				t.Errorf("missing %q in %s", part, text)
+			}
+		}
+		for _, part := range []string{"unpublished draft", "other round", "replies.md", "comments.json", "validate_review.py"} {
+			if strings.Contains(text, part) {
+				t.Errorf("unrelated content %q in %s", part, text)
+			}
+		}
+		c, err = review.Load(dir)
+		if err != nil || c.Rounds[1].Delivery != "" || c.Rounds[0].Delivery != "pending" {
+			t.Fatalf("delivery: %+v %v", c.Rounds, err)
+		}
+	}
+	d.SendToSession = func(context.Context, string, string) error { return errors.New("session offline") }
+	if code := post(12, "en"); code != http.StatusOK {
+		t.Fatal(code)
+	}
+	c, err = review.Load(dir)
+	if err != nil || c.Rounds[1].Delivery != "session offline" {
+		t.Fatal(c.Rounds, err)
 	}
 }

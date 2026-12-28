@@ -12,7 +12,7 @@ This note is for whoever changes the review. The user-facing description is in [
 4. **send to the session** freezes every draft into a new round. The drafts get the round's number, the round records the branch head and where each comment stands at that head, and the session is told about it once.
 5. The agent answers in `replies.md`. The answers appear under the comments they answer.
 6. A sent comment can no longer be edited or deleted. It can be resolved, reopened and replied to.
-7. A round that did not reach the session, or that nobody has answered, can be sent again from the review. One press sends one message. Nothing is retried on its own.
+7. An operator round that did not reach the session, or that nobody has answered, can be sent again from the review. One press sends one message. Nothing is retried on its own.
 
 **card** and Escape go back to the card the review was opened from. An Escape inside a form or the docked session belongs to that form or session and does not leave the review.
 
@@ -23,7 +23,7 @@ A card's review lives on the board, in `reviews/<card number>/`. The number surv
 - **`comments.json` is the panel's.** Only the panel writes it (`internal/review/store.go`).
   - Top-level keys: `version`, `card`, `rev`, `nextId`, `comments` and `rounds`.
   - A comment carries `id`, `round` (0 for a draft), `replyTo`, `anchor`, `body`, `created` and `resolved`.
-  - A round carries `n`, `sent`, `head`, `positions` (comment id to position) and `delivery`. An empty `delivery` means the message was delivered.
+  - A round carries `n`, `sent`, `head`, `positions` (comment id to position) and `delivery`. An empty `delivery` means the message was delivered. Agent rounds also include `author`, `authorHandle`, `verdict` and `summary`. They start with `pending` and remain on the card until the operator forwards them. Legacy `delivered` rounds may already have reached the lead, so the UI offers a repeat send. Other nonempty values describe delivery errors.
 - **`replies.md` is the agent's.** The panel never writes it. Each answer is a section:
 
   ```markdown
@@ -122,7 +122,7 @@ A working tree git cannot read answers 424.
 | `DELETE /api/review/comments?card=&rev=&id=` | Delete a draft |
 | `POST /api/review/resolve` | Resolve or reopen a comment |
 | `POST /api/review/send` | Freeze the drafts into a round and tell the session, in the page's `lang` |
-| `POST /api/review/notify` | Tell the session about an existing round once more, in the page's `lang` |
+| `POST /api/review/notify` | Resend an operator round or forward an agent round from the owning window. Forwarding sends only the selected results and instructions to wait for separate authorization before making changes. |
 
 Writes answer the file as it now stands. A write against a stale revision answers 409, and a draft-only operation on a sent comment answers 400. `send` and `notify` run on a context of their own with a two-minute bound, so a page closed mid-request does not cut a round or a message in half.
 

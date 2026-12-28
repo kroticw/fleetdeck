@@ -131,6 +131,7 @@ const (
 )
 
 type StartRequest struct {
+	Reviewer    bool
 	Role        Role
 	OperationID string
 	Board       string
@@ -215,12 +216,13 @@ type PendingRequest struct {
 }
 
 type Question struct {
-	ID       string   `json:"id"`
-	Header   string   `json:"header"`
-	Question string   `json:"question"`
-	Options  []string `json:"options,omitempty"`
-	IsOther  bool     `json:"isOther,omitempty"`
-	IsSecret bool     `json:"isSecret,omitempty"`
+	ID                 string   `json:"id"`
+	Header             string   `json:"header"`
+	Question           string   `json:"question"`
+	Options            []string `json:"options,omitempty"`
+	OptionDescriptions []string `json:"optionDescriptions,omitempty"`
+	IsOther            bool     `json:"isOther,omitempty"`
+	IsSecret           bool     `json:"isSecret,omitempty"`
 }
 
 // Answer is the panel's explicit reply to one request.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -168,7 +169,15 @@ func (o *observer) handle(m nativeMessage) {
 			o.mu.Lock()
 			o.activeTurn = p.Turn.ID
 			o.turnStarted = time.Now().UnixMilli()
-			o.liveItems = nil
+			// Preserve any user message already recorded for this turn so the
+			// bubble never disappears while Codex is thinking.
+			kept := o.liveItems[:0]
+			for _, it := range o.liveItems {
+				if it.Role == "user" {
+					kept = append(kept, it)
+				}
+			}
+			o.liveItems = slices.Clone(kept)
 			o.mu.Unlock()
 		}
 		return
@@ -179,6 +188,32 @@ func (o *observer) handle(m nativeMessage) {
 		o.liveItems = nil
 		o.mu.Unlock()
 		return
+	case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
+		var p struct {
+			ItemID string `json:"itemId"`
+			Delta  string `json:"delta"`
+		}
+		if json.Unmarshal(m.Params, &p) == nil && p.Delta != "" {
+			o.mu.Lock()
+			now := time.Now()
+			thinkID := "think:" + p.ItemID
+			idx := slices.IndexFunc(o.liveItems, func(e executor.Entry) bool { return e.ID == thinkID })
+			chunk := executor.RedactSecrets(p.Delta)
+			if idx >= 0 {
+				o.liveItems[idx].Text += chunk
+				o.liveItems[idx].Streaming = true
+			} else {
+				o.liveItems = append(o.liveItems, executor.Entry{
+					ID:        thinkID,
+					Role:      "thinking",
+					Text:      chunk,
+					Streaming: true,
+					At:        &now,
+				})
+			}
+			o.mu.Unlock()
+		}
+		return
 	case "item/agentMessage/delta":
 		var p struct {
 			ItemID string `json:"itemId"`
@@ -186,6 +221,11 @@ func (o *observer) handle(m nativeMessage) {
 		}
 		if json.Unmarshal(m.Params, &p) == nil && p.Delta != "" {
 			o.mu.Lock()
+			for i := range o.liveItems {
+				if o.liveItems[i].Role == "thinking" {
+					o.liveItems[i].Streaming = false
+				}
+			}
 			now := time.Now()
 			idx := slices.IndexFunc(o.liveItems, func(e executor.Entry) bool { return e.ID == p.ItemID })
 			if idx >= 0 {
@@ -210,10 +250,19 @@ func (o *observer) handle(m nativeMessage) {
 		if json.Unmarshal(m.Params, &p) == nil && len(p.Item) > 0 {
 			o.mu.Lock()
 			if e, out, ok := entry(o.cwd, p.Item); ok {
+				if e.Role != "thinking" && e.Role != "user" {
+					for i := range o.liveItems {
+						if o.liveItems[i].Role == "thinking" {
+							o.liveItems[i].Streaming = false
+						}
+					}
+				}
 				if m.Method == "item/completed" {
 					e.Streaming = false
 				}
-				idx := slices.IndexFunc(o.liveItems, func(old executor.Entry) bool { return old.ID == e.ID && e.ID != "" })
+				idx := slices.IndexFunc(o.liveItems, func(old executor.Entry) bool {
+					return old.ID == e.ID && e.ID != ""
+				})
 				if idx >= 0 {
 					o.liveItems[idx] = e
 				} else {
@@ -245,6 +294,9 @@ func (o *observer) set(s threadStatus) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.connected, o.status, o.flags, o.at = true, s.Type, s.ActiveFlags, time.Now().UTC()
+	if s.Type != "active" {
+		o.liveItems = nil
+	}
 }
 
 func (o *observer) lost() {
@@ -456,6 +508,26 @@ func (l *nativeLink) refreshMCP(ctx context.Context, c *nativeControl) {
 	l.obs.mu.Lock()
 	l.obs.mcpServers = servers
 	l.obs.mu.Unlock()
+}
+
+func (o *observer) recordUserTurn(op, text string, images int) {
+	if strings.TrimSpace(text) == "" && images == 0 {
+		return
+	}
+	id := "chat:" + strings.TrimPrefix(strings.ToLower(op), "chat:")
+	now := time.Now()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if slices.ContainsFunc(o.liveItems, func(e executor.Entry) bool { return e.ID == id }) {
+		return
+	}
+	o.liveItems = append(o.liveItems, executor.Entry{
+		ID:         id,
+		Role:       "user",
+		Text:       text,
+		ImageCount: images,
+		At:         &now,
+	})
 }
 
 func (o *observer) setSessionConfig(threadID, sandbox, approvalPolicy string) {

@@ -13,6 +13,7 @@ const ringCapacity = 256
 
 // Event is one sequenced frame streamed over /ws/sessions/{id}/chat or /ws/cards/{cardId}/team.
 type Event struct {
+	Next     string                    `json:"next,omitempty"`
 	Seq      uint64                    `json:"seq"`
 	Kind     string                    `json:"kind"`
 	Session  string                    `json:"session,omitempty"`

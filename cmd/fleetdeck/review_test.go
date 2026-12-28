@@ -108,3 +108,22 @@ func TestCodexReviewUsesOnlyTheMatchingCardRuntime(t *testing.T) {
 		t.Fatal("other card")
 	}
 }
+
+func TestReviewUsesJunieSessionWhenCardHasNoWorktree(t *testing.T) {
+	const session = "junie:00000000-0000-4000-8000-000000000001"
+	dir := t.TempDir()
+	registry, err := executor.NewRegistry(executor.Adapter{ID: executor.Junie, List: func(context.Context) ([]executor.Session, error) {
+		return []executor.Session{{Key: session, Role: string(executor.Worker), Lifecycle: "stopped", CWD: dir}}, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolve := fleetReviewWorkdir(registry, reviewWorkdir(""))
+	got, err := resolve(t.Context(), board.Card{Session: session})
+	if err != nil || got != dir {
+		t.Fatalf("session directory %q: %v", got, err)
+	}
+	if _, err := resolve(t.Context(), board.Card{Session: session, Worktree: "relative"}); err == nil {
+		t.Fatal("invalid explicit worktree must not fall back")
+	}
+}

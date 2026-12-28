@@ -9,6 +9,7 @@ import (
 	_ "image/jpeg" // Accepted ACP images.
 	_ "image/png"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -67,7 +68,16 @@ func (m *Manager) chatPage(ctx context.Context, k executor.Key, cursor string) (
 		}
 	}
 	c.Session = meta
-	return executor.HistoryPage{Controls: &c, Entries: slices.Clone(d.history())}, nil
+	entries := slices.Clone(d.history())
+	if d.turn != "" && d.liveThought != "" {
+		entries = append(entries, executor.Entry{
+			ID:        "thought:" + d.turn + ":" + strconv.Itoa(len(entries)),
+			Role:      "thinking",
+			Text:      executor.RedactSecrets(d.liveThought),
+			Streaming: true,
+		})
+	}
+	return executor.HistoryPage{Controls: &c, Entries: entries}, nil
 }
 
 func (d *dialog) supports(text string, pics []executor.ChatImage) bool {
@@ -132,8 +142,35 @@ func (m *Manager) Chat(ctx context.Context, k executor.Key, q executor.ChatActio
 		}
 		operation = "chat:" + strings.ToLower(q.ClientID)
 	}
+	if q.Mode == "steer" {
+		m.cancelActiveTurnForSteer(ctx, k)
+	}
 	_, err := m.submit(k, executor.Message{OperationID: operation, Text: q.Text}, q.Images, true)
 	return err
+}
+
+func (m *Manager) cancelActiveTurnForSteer(ctx context.Context, k executor.Key) {
+	d := m.lookup(k)
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	if d.terminal != nil || d.stopping || d.turn == "" {
+		d.mu.Unlock()
+		return
+	}
+	waitCh := d.turnDone
+	_ = d.write(frame{Method: "session/cancel", Params: params{SessionID: d.Session.NativeID}})
+	clear(d.pending)
+	d.waiting()
+	d.mu.Unlock()
+	if waitCh != nil {
+		select {
+		case <-waitCh:
+		case <-ctx.Done():
+		case <-time.After(3 * time.Second):
+		}
+	}
 }
 
 func (m *Manager) selectModel(ctx context.Context, k executor.Key, id string) error {
@@ -310,6 +347,11 @@ func (m *Manager) SwitchView(ctx context.Context, k executor.Key, mode string, i
 		oldProc := d.procDone
 		d.procDone = nil
 		d.turn = ""
+		d.liveThought = ""
+		if d.turnDone != nil {
+			close(d.turnDone)
+			d.turnDone = nil
+		}
 		clear(d.pending)
 		d.expire()
 		d.cancel()
@@ -320,17 +362,39 @@ func (m *Manager) SwitchView(ctx context.Context, k executor.Key, mode string, i
 		if oldProc != nil {
 			select {
 			case <-oldProc:
-			case <-ctx.Done():
-				return ctx.Err()
 			case <-time.After(5 * time.Second):
+				d.mu.Lock()
+				select {
+				case <-oldProc:
+					d.finish(executor.ErrUnavailable)
+					m.release(d)
+				default:
+					d.procDone = oldProc
+				}
+				d.mu.Unlock()
+				return executor.ErrUnavailable
 			}
 		}
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		if d.stopping {
+			d.finish(nil)
+			m.release(d)
 			return executor.ErrUnavailable
 		}
 		_, err := m.reserveTerminal(ctx, d, cli, d.Session.ModelID)
+		if err != nil {
+			d.terminal = nil
+			if d.stopping {
+				d.finish(nil)
+				m.release(d)
+				return err
+			}
+			if restartErr := m.restoreChat(m.ctx, d, cli); restartErr != nil {
+				return errors.Join(err, restartErr)
+			}
+			return err
+		}
 		if d.notify != nil {
 			go d.notify()
 		}
@@ -355,10 +419,20 @@ func (m *Manager) SwitchView(ctx context.Context, k executor.Key, mode string, i
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.stopping {
+		d.finish(nil)
+		m.release(d)
 		return executor.ErrUnavailable
 	}
+	return m.restoreChat(ctx, d, cli)
+}
+
+// restoreChat transfers ownership to the new reader, or retires the dialog
+// if neither transport survived. The caller holds d.mu.
+func (m *Manager) restoreChat(ctx context.Context, d *dialog, cli string) error {
 	cmd, err := m.startACP(ctx, d, cli, d.Session.ModelID)
 	if err != nil {
+		d.finish(err)
+		m.release(d)
 		return err
 	}
 	procDone := make(chan struct{})

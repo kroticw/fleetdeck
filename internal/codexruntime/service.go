@@ -263,6 +263,7 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 				return nil, ErrInvalidFrame
 			}
 			ctrl, _, _ := obs.chatState()
+			obs.recordUserTurn(req.OperationID, req.Text, 0)
 			return deliverRich(ctx, native, state, req.OperationID, req.Text, nil, ctrl.Model, ctrl.Effort)
 		case "steer":
 			var req struct {
@@ -274,6 +275,7 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 				return nil, ErrInvalidFrame
 			}
 			_, _, activeTurn := obs.chatState()
+			obs.recordUserTurn(req.OperationID, req.Text, len(req.Images))
 			return steer(ctx, native, record.ThreadID, activeTurn, req.OperationID, req.Text, req.Images)
 		case "chat.action":
 			var q executor.ChatAction
@@ -325,11 +327,10 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 				op = rand.Text()
 			}
 			ctrl, _, activeTurn := obs.chatState()
-			if q.Mode == "steer" || (ctrl.Working && activeTurn != "") {
-				if q.Mode == "steer" {
-					_, err := steer(ctx, native, record.ThreadID, activeTurn, op, q.Text, q.Images)
-					return struct{}{}, err
-				}
+			obs.recordUserTurn(op, q.Text, len(q.Images))
+			if q.Mode == "steer" && ctrl.Working && activeTurn != "" {
+				_, err := steer(ctx, native, record.ThreadID, activeTurn, op, q.Text, q.Images)
+				return struct{}{}, err
 			}
 			_, err := deliverRich(ctx, native, state, op, q.Text, q.Images, ctrl.Model, ctrl.Effort)
 			return struct{}{}, err
@@ -361,17 +362,19 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 			}
 			if req.Cursor == "" {
 				ctrl, live, _ := obs.chatState()
-				seen := map[string]bool{}
-				for _, e := range h.Entries {
-					if e.ID != "" {
-						seen[e.ID] = true
+				if ctrl.Working {
+					seen := map[string]bool{}
+					for _, e := range h.Entries {
+						if e.ID != "" {
+							seen[e.ID] = true
+						}
 					}
-				}
-				for _, le := range live {
-					if le.ID != "" && seen[le.ID] {
-						continue
+					for _, le := range live {
+						if le.ID != "" && seen[le.ID] {
+							continue
+						}
+						h.Entries = append(h.Entries, le)
 					}
-					h.Entries = append(h.Entries, le)
 				}
 				h.Controls = &ctrl
 			}
@@ -481,7 +484,7 @@ func registerThread(ctx context.Context, native *nativeControl, state *runtimeSt
 	if params == nil {
 		params = map[string]any{}
 	}
-	if tools := toolsFor(record.Role); len(tools) > 0 {
+	if tools := toolsFor(record.Role, record.Reviewer); len(tools) > 0 {
 		params["dynamicTools"] = tools
 	}
 	params["cwd"] = record.CWD

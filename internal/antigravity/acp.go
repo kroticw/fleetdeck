@@ -112,6 +112,7 @@ func (d *dialog) initialize(model string) error {
 	d.controls.ViewMode = "chat"
 	d.controls.CanSwitchView = true
 	d.controls.CanInterrupt = true
+	d.controls.CanSteer = true
 	d.controls.CanQueue = true
 	s := &d.Session
 	mcps := make([]any, 0, len(d.mcpServers))
@@ -212,10 +213,19 @@ func (d *dialog) update(a packet) {
 	switch u.SessionUpdate {
 	case "available_commands_update":
 		d.controls.Commands = u.AvailableCommands
+	case "agent_thought_chunk":
+		var c struct{ Type, Text string }
+		if json.Unmarshal(u.Content, &c) != nil || c.Type != "text" || c.Text == "" || d.turn == "" {
+			return
+		}
+		d.liveThought += c.Text
 	case "user_message_chunk", "agent_message_chunk":
 		var c struct{ Type, Text string }
 		if json.Unmarshal(u.Content, &c) != nil {
 			return
+		}
+		if u.SessionUpdate == "agent_message_chunk" {
+			d.liveThought = ""
 		}
 		if c.Type == "image" && u.SessionUpdate == "user_message_chunk" {
 			if n := len(d.Entries); n == 0 || d.Entries[n-1].Role != "user" {
@@ -243,6 +253,7 @@ func (d *dialog) update(a packet) {
 			d.Entries[len(d.Entries)-1].Streaming = true
 		}
 	case "tool_call", "tool_call_update":
+		d.liveThought = ""
 		d.updateTool(u.ToolCallID, u.Kind, u.Title, u.Status, u.RawInput, u.RawOutput, u.Locations, u.Content)
 	}
 }
@@ -271,7 +282,12 @@ func (d *dialog) receive() error {
 	d.expire()
 	clear(d.pending)
 	d.waiting()
+	d.liveThought = ""
 	d.turn = ""
+	if d.turnDone != nil {
+		close(d.turnDone)
+		d.turnDone = nil
+	}
 	d.Session.Activity = "idle"
 	switch {
 	case a.Error != nil:

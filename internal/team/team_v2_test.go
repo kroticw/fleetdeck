@@ -221,3 +221,51 @@ func TestTeamRolesHopBudgetDiffIntegrateAndSafePrune(t *testing.T) {
 		t.Fatalf("integrated worktree should have been pruned, statErr=%v", statErr)
 	}
 }
+
+func TestOnlyReviewReportsWaitForTheOperator(t *testing.T) {
+	for _, role := range []string{"reviewer", "implementer", "tester", "researcher"} {
+		for _, status := range []string{"completed", "failed"} {
+			t.Run(role+"/"+status, func(t *testing.T) {
+				m, err := Open(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				card := board.Card{ID: "sample", Session: "lead", Stage: "active"}
+				if err := m.Initialize("board", card.ID, []string{"codex"}); err != nil {
+					t.Fatal(err)
+				}
+				var sent []string
+				svc := Services{
+					Card:     func() (board.Card, error) { return card, nil },
+					Checkout: func(context.Context, board.Card, string) (string, string, error) { return "tree", "", nil },
+					Start:    func(context.Context, string, string, string) (string, error) { return "worker", nil },
+					Deliver:  func(_ context.Context, target, body string) error { sent = append(sent, target+" "+body); return nil },
+				}
+				job, err := m.Do(t.Context(), "board", svc, Request{Action: "spawn", Card: card.ID, Owner: card.Session, Provider: "codex", Role: role, Text: "inspect"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = m.Do(t.Context(), "board", svc, Request{Action: "report", Card: card.ID, ID: job.Jobs[0].ID, Status: status, Text: "sample result"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				view := m.View("board", card.ID)
+				if view.Jobs[0].State != status || view.Jobs[0].Result != "sample result" {
+					t.Fatal("report missing from card")
+				}
+				if role == "reviewer" {
+					if len(sent) != 0 {
+						t.Errorf("review automatically sent: %v", sent)
+					}
+					for _, msg := range view.Messages {
+						if msg.To == "@lead" && msg.Kind == "report" {
+							t.Error("review queued for the lead without an operator press")
+						}
+					}
+				} else if len(sent) != 1 || !strings.HasPrefix(sent[0], "lead ") || !strings.Contains(sent[0], "sample result") {
+					t.Errorf("ordinary report missing: %v", sent)
+				}
+			})
+		}
+	}
+}

@@ -6,9 +6,19 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/kroticw/fleetdeck/internal/executor"
 )
+
+func cleanTranscriptUserText(raw string) string {
+	if _, after, ok := strings.Cut(raw, "<USER_REQUEST>"); ok {
+		if inner, _, endOK := strings.Cut(after, "</USER_REQUEST>"); endOK {
+			return strings.TrimSpace(inner)
+		}
+	}
+	return raw
+}
 
 // Only the active conversation's public message rows are history. Never
 // follow a path supplied by the model, or expose reasoning and tool inputs.
@@ -43,15 +53,20 @@ func (r *record) refreshTranscript() {
 			continue
 		}
 		var role string
+		text := entry.Content
 		switch entry.Type {
 		case "USER_INPUT":
 			role = "user"
+			text = cleanTranscriptUserText(text)
 		case "PLANNER_RESPONSE":
 			role = "assistant"
 		default:
 			continue
 		}
-		rows = append(rows, executor.Entry{ID: "agy-" + strconv.Itoa(len(rows)), Text: entry.Content, Role: role})
+		if text == "" {
+			continue
+		}
+		rows = append(rows, executor.Entry{ID: "agy-" + strconv.Itoa(len(rows)), Text: text, Role: role})
 	}
 	if scan.Err() == nil && len(rows) > 0 {
 		r.Entries = rows
