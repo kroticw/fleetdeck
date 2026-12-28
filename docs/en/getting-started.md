@@ -70,6 +70,8 @@ Press Enter to send or Shift+Enter for a new line. During a reply, Enter and the
 
 When the session supports images, use the paperclip or paste with ⌘V. You can send an image alone or with text. Attach up to four PNG or JPEG files, 6 MiB total and 16 megapixels per image. Clipboard TIFF images are converted to PNG. Remove an image with its × button. Fleetdeck keeps small previews in memory while the chat is open. Its journal stores only the image count. The agent receives the image. Check the conversation before retrying an uncertain delivery.
 
+After an update, the main window restarts older managed Codex runtimes when they are idle and have no pending questions or approvals. The conversation and card link stay intact. Stopped sessions use the new version on resume. While waiting for an upgrade, use plain text. If a turn is too large to load, chat shows the available text from the local journal with a warning. You can still send messages when Codex is connected.
+
 ## Appointing the orchestrator
 
 Enable Codex in [configuration](configuration.md) to use it alongside Claude Code. Set models separately for card workers and helpers. In the wizard choose a new Claude Code session, a new Codex session or a free session. Check the brief path and first message. The panel writes the brief, prepares the session without a task, pins it to the selected fleet and sends the message. Check the step results. If delivery is uncertain, inspect the target terminal first.

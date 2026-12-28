@@ -73,7 +73,7 @@ func (d Deps) handleChatWS(w http.ResponseWriter, r *http.Request) {
 	if !d.requireOperatorWindow(w, r) {
 		return
 	}
-	_, key, err := executor.ParseKey(r.PathValue("id"))
+	provider, key, err := executor.ParseKey(r.PathValue("id"))
 	if err != nil {
 		fail(w, http.StatusBadRequest, "invalid session key")
 		return
@@ -134,6 +134,11 @@ func (d Deps) handleChatWS(w http.ResponseWriter, r *http.Request) {
 
 	var initial chathub.Event
 	var lastDigest string
+	// Live deltas are connection-local and cannot be replayed.
+	incremental := provider == executor.Codex && d.CodexLive != nil
+	if incremental {
+		needSnap = true
+	}
 	if needSnap {
 		var hErr error
 		initial, lastDigest, hErr = buildSnap(curSeq)
@@ -179,11 +184,44 @@ func (d Deps) handleChatWS(w http.ResponseWriter, r *http.Request) {
 	defer liveTick.Stop()
 
 	lastSeq := curSeq
+	var liveDigest string
+	wasWorking := initial.Controls != nil && initial.Controls.Working
+	offline := false
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-liveTick.C:
+			if incremental {
+				live, liveErr := d.CodexLive(ctx, key)
+				if liveErr != nil {
+					if !offline && !writeEvent(chathub.Event{Kind: "offline", Seq: lastSeq, Session: id}) {
+						return
+					}
+					if !offline {
+						liveTick.Reset(2 * time.Second)
+					}
+					offline = true
+					continue
+				}
+				working := live.Controls != nil && live.Controls.Working
+				reload := offline || wasWorking && !working
+				if offline {
+					liveTick.Reset(280 * time.Millisecond)
+				}
+				offline, wasWorking = false, working
+				if !reload {
+					raw, _ := json.Marshal(live)
+					if string(raw) != liveDigest {
+						liveDigest = string(raw)
+						if !writeEvent(chathub.Event{Kind: "live", Seq: lastSeq, Session: id, Controls: live.Controls, Entries: live.Entries}) {
+							return
+						}
+					}
+					continue
+				}
+				liveDigest, lastDigest = "", ""
+			}
 			snap, digest, sErr := buildSnap(lastSeq)
 			if sErr != nil || digest == lastDigest {
 				continue
@@ -201,6 +239,8 @@ func (d Deps) handleChatWS(w http.ResponseWriter, r *http.Request) {
 				snap, digest, sErr := buildSnap(lastSeq)
 				if sErr == nil {
 					lastDigest = digest
+					wasWorking = snap.Controls != nil && snap.Controls.Working
+					liveDigest = ""
 					if !writeEvent(snap) {
 						return
 					}
@@ -361,7 +401,7 @@ func (d Deps) handleSessionQueue(w http.ResponseWriter, r *http.Request) {
 	if !d.requireOperatorWindow(w, r) {
 		return
 	}
-	_, key, err := executor.ParseKey(r.PathValue("id"))
+	provider, key, err := executor.ParseKey(r.PathValue("id"))
 	if err != nil {
 		fail(w, http.StatusBadRequest, "invalid session key")
 		return
@@ -381,6 +421,10 @@ func (d Deps) handleSessionQueue(w http.ResponseWriter, r *http.Request) {
 	}
 	switch body.Action {
 	case "enqueue":
+		if provider == executor.Codex && executor.ValidateChatImages(body.Images) != nil {
+			fail(w, http.StatusBadRequest, executor.ErrChatImages.Error())
+			return
+		}
 		if _, err := d.SessionQueue.Enqueue(id, executor.ChatAction{
 			ClientID: body.ClientID,
 			Text:     body.Text,

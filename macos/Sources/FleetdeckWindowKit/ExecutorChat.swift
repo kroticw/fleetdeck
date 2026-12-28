@@ -52,7 +52,34 @@ struct ExecutorChat: View {
     private var commands: [ChatCommand] { controls?.commands ?? [] }
     private var unifiedSuggestions: [ChatSuggestion] { draft.unifiedSuggestions }
     private var supported: Bool { commands.isEmpty || ChatCommand.supported(draft.text, commands) }
-    private var busy: Bool { sentAt != nil || controls?.working == true || state == .working }
+    @State private var disconnected = false
+    private var busy: Bool {
+        if disconnected { return false }
+        if short.hasPrefix("codex:"), let controls, controls.historyWarning != "legacy" {
+            return sentAt != nil || controls.working
+        }
+        return sentAt != nil || controls?.working == true || state == .working
+    }
+    private func chatFailure(_ failure: Refusal, sending: Bool = false) -> String {
+        switch failure.text {
+        case "legacy Codex runtime supports text only": return strings["chat_legacy"]
+        case "executor unavailable" where short.hasPrefix("codex:"): return strings["chat_offline"]
+        case "runtime protocol frame exceeds limit": return strings["chat_large"]
+        case "use up to four PNG or JPEG images, 6 MiB total, 16 megapixels each": return strings["chat_image_limit"]
+        default:
+            if sending && (failure.status == 0 || failure.status >= 500) {
+                return failure.text + " " + strings["chat_again"]
+            }
+            return failure.text
+        }
+    }
+    private func lostConnection() {
+        guard short.hasPrefix("codex:"), session?.isResumable != true else { return }
+        disconnected = true
+        sentAt = nil
+        stopping = false
+        readError = strings["chat_offline"]
+    }
     private var sessionUsable: Bool { session?.isLive == true || session?.isResumable == true }
     private var hasDraftContent: Bool {
         !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.pictures.isEmpty
@@ -162,7 +189,8 @@ struct ExecutorChat: View {
                     draft.text = message.text
                     draft.pictures = pictures
                 }
-                error = failure.text + " " + strings["chat_again"]
+                error = chatFailure(failure, sending: true)
+                if failure.text == "executor unavailable" { lostConnection() }
             } else if !interrupt {
                 if let id = message.clientId { draft.submitted(id, text: message.text, pictures: pictures) }
                 draft.focus += 1
@@ -205,7 +233,9 @@ struct ExecutorChat: View {
         req.httpMethod = "POST"
         req.timeoutInterval = 20
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONEncoder().encode(body)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        req.httpBody = try? encoder.encode(body)
         do {
             let (data, resp) = try await URLSession.shared.data(for: req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
@@ -350,7 +380,9 @@ struct ExecutorChat: View {
     }
 
     private func applyPage(_ rows: ChatPage) {
-        readError = ""
+        let warning = rows.controls?.historyWarning
+        disconnected = warning == "offline"
+        readError = warning.map { strings["chat_" + $0] } ?? ""
         history.refresh(rows)
         if let ctrl = rows.controls {
             if controls != ctrl {
@@ -374,12 +406,14 @@ struct ExecutorChat: View {
         guard !Task.isCancelled else { return }
         switch result {
         case .success(let rows): applyPage(rows)
-        case .failure(let failure): readError = failure.text
+        case .failure(let failure):
+            lostConnection()
+            readError = chatFailure(failure)
         }
     }
 
     private func streamChatEvents() async {
-        await fetchSnapshotPage()
+        if !short.hasPrefix("codex:") { await fetchSnapshotPage() }
         while !Task.isCancelled {
             let wsURL = endpoints.chatWS(id: short, after: lastSeq)
             let task = URLSession.shared.webSocketTask(with: wsURL)
@@ -404,6 +438,7 @@ struct ExecutorChat: View {
             }
             task.cancel(with: .goingAway, reason: nil)
             guard !Task.isCancelled else { return }
+            if connectedOnce { lostConnection() }
             if !connectedOnce {
                 // Fallback periodic refresh if WebSocket is unavailable in a test stand.
                 await fetchSnapshotPage()
@@ -429,7 +464,18 @@ struct ExecutorChat: View {
             if let entry = ev.entry {
                 history.upsert(entry)
             }
-        case "controls_updated":
+        case "offline":
+            lostConnection()
+        case "live", "controls_updated":
+            if ev.kind == "live" {
+                if let warning = ev.controls?.historyWarning {
+                    readError = strings["chat_" + warning]
+                } else if disconnected {
+                    readError = ""
+                }
+                disconnected = false
+                for entry in ev.entries ?? [] { history.upsert(entry) }
+            }
             if let ctrl = ev.controls {
                 controls = ctrl
                 draft.updateCommands(commands)
@@ -512,7 +558,7 @@ struct ExecutorChat: View {
                 older = ""
                 guard history.next == cursor else { return }
                 switch result {
-                case .failure(let failure): olderError = failure.text
+                case .failure(let failure): olderError = chatFailure(failure)
                 case .success(let page):
                     olderError = ""
                     let anchor = history.groups.first?.id
@@ -550,6 +596,7 @@ struct ExecutorChat: View {
     }
 
     private var status: String {
+        if disconnected { return strings["chat_offline"] }
         if waiting { return strings["dock_state_waiting"] }
         if stopping { return strings["chat_stopping"] }
         if changing || controls?.changing == true { return strings["chat_switching"] }
@@ -569,7 +616,7 @@ struct ExecutorChat: View {
             if busy && !waiting || changing {
                 ProgressView().controlSize(.small)
             } else {
-                Circle().fill(waiting ? Design.attn : (session?.isResumable == true ? Design.textMuted : Design.ok))
+                Circle().fill(waiting || disconnected ? Design.attn : (session?.isResumable == true ? Design.textMuted : Design.ok))
                     .frame(width: 7, height: 7)
             }
             Text(status).lineLimit(2)

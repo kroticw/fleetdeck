@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -114,6 +115,9 @@ func TestViewSwitchQueueToolOutputAndFileAutocompleteRoutes(t *testing.T) {
 		t.Fatalf("expected 204 view switch, got %d mode=%q", rec.Code, switchedMode)
 	}
 
+	if rec := call(http.MethodPost, "/api/sessions/codex:12345678-1234-1234-1234-123456789abc/queue", `{"action":"enqueue","text":"x","images":[{"mimeType":"image/png","data":"eA=="}]}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid image queued: %d", rec.Code)
+	}
 	// 2. Queue enqueue, edit, pause, and remove.
 	rec := call(http.MethodPost, "/api/sessions/abcdef12/queue", `{"action":"enqueue","clientId":"q1","text":"follow up"}`)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "follow up") {
@@ -138,5 +142,38 @@ func TestViewSwitchQueueToolOutputAndFileAutocompleteRoutes(t *testing.T) {
 	rec = call(http.MethodGet, "/api/sessions/abcdef12/files?q=server", "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "internal/server.go") {
 		t.Fatalf("files autocomplete failed: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCodexStreamDoesNotPollHistory(t *testing.T) {
+	d, _ := testDeps()
+	d.OperatorPID = 77
+	d.TeamPID = func(context.Context, string, string) int { return 77 }
+	d.ChatBroker = chathub.NewBroker()
+	var reads atomic.Int32
+	d.Conversation = func(context.Context, string, string) (executor.HistoryPage, error) {
+		reads.Add(1)
+		return executor.HistoryPage{Next: "old", Controls: &executor.ChatControls{}}, nil
+	}
+	d.CodexLive = func(context.Context, executor.Key) (executor.HistoryPage, error) {
+		return executor.HistoryPage{Entries: []executor.Entry{{ID: "answer", Text: "hello"}}, Controls: &executor.ChatControls{Working: true}}, nil
+	}
+	srv := httptest.NewServer(New(d))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/ws/sessions/codex:12345678-1234-1234-1234-123456789abc/chat", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+	for _, kind := range []string{"snapshot", "live"} {
+		var ev chathub.Event
+		if err := wsjson.Read(ctx, conn, &ev); err != nil || ev.Kind != kind {
+			t.Fatalf("%v %+v", err, ev)
+		}
+		if kind == "live" && (len(ev.Entries) != 1 || ev.Entries[0].Text != "hello" || reads.Load() != 1) {
+			t.Fatalf("history reads=%d live=%+v", reads.Load(), ev)
+		}
 	}
 }

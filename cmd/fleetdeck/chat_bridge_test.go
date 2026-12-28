@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kroticw/fleetdeck/internal/board"
+	"github.com/kroticw/fleetdeck/internal/codexruntime"
 	"github.com/kroticw/fleetdeck/internal/daemon"
 	"github.com/kroticw/fleetdeck/internal/executor"
 	"github.com/kroticw/fleetdeck/internal/mcpbridge"
@@ -251,5 +252,68 @@ func TestChatBridgeSlashCommandsAndSessionMeta(t *testing.T) {
 	}
 	if len(pageCleared.Entries) != 0 {
 		t.Fatalf("expected /clear to remove notices, got %+v", pageCleared.Entries)
+	}
+}
+
+func TestCodexJournalContinuationKeepsItsOwnCursor(t *testing.T) {
+	const thread = "01a1a6d4-90a4-70f3-9130-a59ec873d0ba"
+	const session = "codex:01a1a6d4-90a4-70f3-9130-a59ec873d0bb"
+	home := t.TempDir()
+	dir := filepath.Join(home, "sessions", "2026", "12", "13")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	data := `{"type":"session_meta","payload":{"id":"` + thread + `","cwd":"/repo","source":"vscode"}}` + "\n" +
+		strings.Repeat(`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}}`+"\n", 32)
+	if err := os.WriteFile(filepath.Join(dir, "rollout-date-"+thread+".jsonl"), []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	o := runOpts{configPath: filepath.Join(home, "config.yaml"), standSocket: "stand"}
+	o.bridge = newChatBridge(t.Context(), o)
+	store, err := codexruntime.OpenStore(o.runtimeDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	owner, err := store.Acquire(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = owner.Close() }()
+	if err = owner.Save(codexruntime.Record{Key: session, Version: 1, PID: 1, Nonce: strings.Repeat("a", 40), CreatedAt: time.Now(), Role: executor.Standalone, CWD: home, ThreadID: thread, Lifecycle: "stopped"}); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := executor.NewRegistry(executor.Adapter{ID: executor.Codex})
+	if err != nil {
+		t.Fatal(err)
+	}
+	collector := &Collector{}
+	collector.cfg.Codex.Home = home
+	var native int
+	d := server.Deps{Snapshot: func() state.Snapshot { return state.Snapshot{} }, Conversation: func(context.Context, string, string) (executor.HistoryPage, error) {
+		native++
+		return executor.HistoryPage{}, executor.ErrUnavailable
+	}}
+	wireChatDeps(t.Context(), o, nil, collector, reg, &d)
+	h, err := d.Conversation(t.Context(), session, "")
+	if err != nil || len(h.Entries) != 25 || !strings.HasPrefix(h.Next, "local:") {
+		t.Fatal("page", err, h.Next, len(h.Entries))
+	}
+	older, err := d.Conversation(t.Context(), session, h.Next)
+	if err != nil || len(older.Entries) != 7 || native != 1 {
+		t.Fatal("continuation", err, len(older.Entries), native)
+	}
+	a, err := codexAdapter(o, collector.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := a.Requests(t.Context(), session); err != nil || len(pending) != 0 {
+		t.Errorf("stopped session has no live requests: %v", err)
+	}
+	if !h.Controls.Images {
+		t.Error("resumable session cannot attach images")
+	}
+	if _, err = d.Conversation(t.Context(), session, "native-offset"); err == nil {
+		t.Fatal("unrelated page substituted")
 	}
 }

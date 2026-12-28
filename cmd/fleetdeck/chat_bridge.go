@@ -39,6 +39,7 @@ import (
 // Claude stream-json <-> daemon PTY view transitions, @file search, and live
 // role-scoped MCP tool execution across all four engines.
 type chatBridge struct {
+	shared    bool
 	broker    *chathub.Broker
 	queues    *chathub.QueueManager
 	files     *chathub.FileIndex
@@ -53,6 +54,7 @@ type chatBridge struct {
 
 func newChatBridge(ctx context.Context, o runOpts) *chatBridge {
 	b := &chatBridge{
+		shared:        o.shareSessions,
 		broker:        chathub.NewBroker(),
 		queues:        chathub.NewQueueManager(),
 		files:         chathub.NewFileIndex(),
@@ -216,6 +218,9 @@ func (b *chatBridge) observeSnapshot(ctx context.Context, snap state.Snapshot, d
 		}
 	}
 
+	if b.shared {
+		return
+	}
 	// Track newly unblocked cards (`depends_on` satisfied) and notify fleet orchestrator.
 	for _, fb := range snap.Boards {
 		for _, c := range fb.Cards {
@@ -308,6 +313,32 @@ func wireChatDeps(ctx context.Context, o runOpts, dc *daemon.Client, collector *
 	d.ChatBroker = b.broker
 	d.SessionQueue = b.queues
 
+	d.CodexLive = func(ctx context.Context, key executor.Key) (executor.HistoryPage, error) {
+		var page executor.HistoryPage
+		if _, _, err := reg.ForKey(string(key)); err != nil {
+			return page, err
+		}
+		client, err := codexruntime.Connect(ctx, o.runtimeDir(), key)
+		if err != nil {
+			return page, err
+		}
+		if client.ChatVersion == 0 {
+			var status codexruntime.Status
+			if err = client.Call(ctx, "status", nil, &status); err != nil || !status.Native {
+				return page, executor.ErrUnavailable
+			}
+			page.Controls = &executor.ChatControls{HistoryWarning: "legacy", Working: status.Activity == "working", CanSwitchView: true}
+		} else if err = client.Call(ctx, "chat.live", nil, &page); err != nil {
+			return page, err
+		}
+		if page.Controls != nil && !page.Controls.Working {
+			page.Entries = nil
+		}
+		prepareConversation(page.Entries)
+		b.enrichPage(string(key), o, collector, d.Snapshot(), &page)
+		return page, nil
+	}
+
 	prevConv := d.Conversation
 	d.Conversation = func(cCtx context.Context, session, cursor string) (executor.HistoryPage, error) {
 		provider, key, err := executor.ParseKey(session)
@@ -327,28 +358,32 @@ func wireChatDeps(ctx context.Context, o runOpts, dc *daemon.Client, collector *
 				return page, nil
 			}
 		}
-		page, err := prevConv(cCtx, session, cursor)
-		if err != nil && provider == executor.Codex {
-			// Fall back to on-disk Codex rollout history for stopped sessions.
-			cfg := collector.Config()
-			if a, _, fErr := reg.ForKey(session); fErr == nil {
-				if row, sErr := findSession(cCtx, a, session); sErr == nil && row.NativeID != "" {
-					if home, hErr := codexHome(cfg.Codex, userenv.Environ()); hErr == nil {
-						if localPage, lErr := codex.LocalHistory(cCtx, home, row.NativeID, cursor); lErr == nil {
-							prepareConversation(localPage.Entries)
-							ctrl := &executor.ChatControls{
-								ViewMode:      "chat",
-								CanSwitchView: true,
-								CanQueue:      true,
-							}
-							localPage.Controls = ctrl
-							if cursor == "" {
-								b.enrichPage(session, o, collector, d.Snapshot(), &localPage)
-							}
-							return localPage, nil
-						}
-					}
+		var page executor.HistoryPage
+		offset, local := strings.CutPrefix(cursor, "local:")
+		if provider == executor.Codex && local {
+			if offset == "" {
+				return page, executor.ErrConflict
+			}
+			page, err = localCodexPage(cCtx, o, collector.Config(), reg, session, offset)
+		} else {
+			page, err = prevConv(cCtx, session, cursor)
+		}
+		if err != nil && provider == executor.Codex && cursor == "" {
+			cause := err
+			page, err = localCodexPage(cCtx, o, collector.Config(), reg, session, "")
+			if errors.Is(cause, codexruntime.ErrLegacyChat) {
+				page.Controls = &executor.ChatControls{HistoryWarning: "legacy"}
+				err = nil
+			} else if errors.Is(cause, codexruntime.ErrFrameTooLarge) {
+				live, liveErr := d.CodexLive(cCtx, key)
+				if liveErr == nil && live.Controls != nil {
+					page.Controls = live.Controls
+					page.Controls.HistoryWarning = "local"
+					err = nil
 				}
+			}
+			if err != nil {
+				return executor.HistoryPage{}, cause
 			}
 		}
 		if err != nil {
@@ -1379,7 +1414,20 @@ func (b *chatBridge) enrichPage(session string, o runOpts, collector *Collector,
 	}
 
 	// Ensure Fleetdeck's own role-scoped MCP bridge / dynamic toolset appears in MCP inventory.
-	grant := b.resolveGrant(collector, o.teams, session, executor.Worker)
+	// Only the role determines the tool count. Never scan card files for
+	// display metadata on each live frame. Actual grants still use resolveGrant.
+	grant := mcpbridge.Grant{Role: executor.Worker}
+	for _, f := range cfg.FleetList() {
+		if f.Orchestrator == session {
+			grant.Role = executor.Orchestrator
+			break
+		}
+	}
+	if o.teams != nil {
+		if _, _, job, ok := o.teams.Assignment(session); ok {
+			grant.Role, grant.AgentRole = executor.Helper, job.Role
+		}
+	}
 	roleTools := mcpbridge.ToolsForGrant(grant)
 	if len(roleTools) > 0 && !slices.ContainsFunc(meta.MCPServers, func(s executor.MCPServerInfo) bool { return s.Name == "fleetdeck" }) {
 		if b.mcp != nil || provider == executor.Codex {
@@ -1679,4 +1727,40 @@ func formatCompactTokens(n int64) string {
 	default:
 		return fmt.Sprintf("%d", n)
 	}
+}
+
+// Native cursors are opaque. Only the verified rollout reader can interpret
+// a local byte offset, even if the runtime has recovered since the last read.
+func localCodexPage(ctx context.Context, o runOpts, cfg config.Config, reg *executor.Registry, session, offset string) (executor.HistoryPage, error) {
+	var empty executor.HistoryPage
+	_, key, err := reg.ForKey(session)
+	if err != nil {
+		return empty, err
+	}
+	store, err := codexruntime.OpenStore(o.runtimeDir())
+	if err != nil {
+		return empty, err
+	}
+	defer func() { _ = store.Close() }()
+	row, err := store.Read(string(key))
+	if err != nil || row.ThreadID == "" {
+		return empty, executor.ErrUnavailable
+	}
+	home, err := codexHome(cfg.Codex, userenv.Environ())
+	if err != nil {
+		return empty, err
+	}
+	page, err := codex.LocalHistory(ctx, home, row.ThreadID, offset)
+	if err != nil {
+		return empty, err
+	}
+	prepareConversation(page.Entries)
+	if page.Next != "" {
+		page.Next = "local:" + page.Next
+	}
+	page.Controls = &executor.ChatControls{ViewMode: "chat", CanSwitchView: true, CanQueue: true, Images: row.Lifecycle == "stopped" || row.Lifecycle == "unknown"}
+	if row.Lifecycle == "live" {
+		page.Controls.HistoryWarning = "offline"
+	}
+	return page, nil
 }

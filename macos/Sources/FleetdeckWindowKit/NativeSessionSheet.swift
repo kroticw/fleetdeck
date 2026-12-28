@@ -202,7 +202,9 @@ final class SessionSheetModel {
         request.timeoutInterval = 30
         // The server's guard answers 415 to anything else (internal/server/guard.go).
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONEncoder().encode(body)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        request.httpBody = try? encoder.encode(body)
         if case .failure(let why) = await exchange(request) { return why }
         return nil
     }
@@ -215,7 +217,7 @@ final class SessionSheetModel {
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             if (200..<300).contains(code) { return .success(data) }
             let said = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
-            return .failure(Refusal(said ?? "HTTP \(code)"))
+            return .failure(Refusal(said ?? "HTTP \(code)", status: code))
         } catch {
             return .failure(Refusal(error.localizedDescription))
         }

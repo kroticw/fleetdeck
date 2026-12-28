@@ -770,8 +770,9 @@ func serve(parent context.Context, o runOpts) error {
 	if o.teams != nil {
 		d.TeamView = o.teams.View
 		d.HelperAssignment = o.teams.Assignment
-		d.TeamPID, d.OperatorPID = teamClientPID, o.owner
 	}
+	// Shared dev windows have an owner even with team automation disabled.
+	d.TeamPID, d.OperatorPID = teamClientPID, o.owner
 	d.External = externalCodex(o, collector, false)
 	d.CodexLibrary = externalCodex(o, collector, true)
 	d.BeginEdit = beginCardEdit(o)
@@ -827,6 +828,9 @@ func serve(parent context.Context, o runOpts) error {
 		wireChatDeps(ctx, o, dc, collector, regForChat, &d)
 	}
 	var wg sync.WaitGroup
+	if o.canUpgradeCodex(cfg) {
+		wg.Go(func() { o.upgradeCodex(ctx, collector.Config) })
+	}
 	d.HandOver = func() { handedOver.Store(true) }
 	if pollTools := wireFleetAutomation(ctx, o, collector, &d); pollTools != nil {
 		wg.Go(pollTools)

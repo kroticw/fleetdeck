@@ -44,41 +44,10 @@ func runtimeCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	path := record.ConfigPath
-	if path == "" {
-		path = config.DefaultPath()
-	}
-	cfg, err := config.Load(path)
-	if err != nil {
-		return err
-	}
-	if record.Role == executor.Helper {
-		cfg.Codex = cfg.CodexHelper()
-	}
-	cfg.Codex = resumeLaunch(record, cfg.Codex)
 	userenv.Start()
-	spec, err := codexService(cfg.Codex, *stateDir, executor.Key(*key), userenv.Environ())
+	spec, err := runtimeService(record, *stateDir)
 	if err != nil {
 		return err
-	}
-	if cfg.Codex.BoardWrite && cfg.Codex.Sandbox == "workspace-write" && record.Board != "" {
-		allowed := false
-		for _, f := range cfg.FleetList() {
-			if f.BoardPath == "" {
-				continue
-			}
-			path, e := filepath.EvalSymlinks(f.BoardPath)
-			if e == nil && path == record.Board {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
-			return errors.New("board is no longer configured for this runtime")
-		}
-		if err := grantBoard(&spec, record.Board); err != nil {
-			return err
-		}
 	}
 	// Detached from any terminal; a hangup is not a reason to stop.
 	signal.Ignore(syscall.SIGHUP)
@@ -231,4 +200,46 @@ func resumeLaunch(r codexruntime.Record, c config.CodexConfig) config.CodexConfi
 		c.BoardWrite = r.BoardWrite && c.BoardWrite
 	}
 	return c
+}
+
+// Verify the same executable, launch settings and board grant before retiring
+// a legacy runtime as the replacement will check on startup.
+func runtimeService(record codexruntime.Record, stateDir string) (codexruntime.ServiceSpec, error) {
+	path := record.ConfigPath
+	if path == "" {
+		path = config.DefaultPath()
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		return codexruntime.ServiceSpec{}, err
+	}
+	if record.Role == executor.Helper {
+		cfg.Codex = cfg.CodexHelper()
+	}
+	cfg.Codex = resumeLaunch(record, cfg.Codex)
+	spec, err := codexService(cfg.Codex, stateDir, record.Key, userenv.Environ())
+	if err != nil {
+		return codexruntime.ServiceSpec{}, err
+	}
+	if cfg.Codex.BoardWrite && cfg.Codex.Sandbox == "workspace-write" && record.Board != "" {
+		allowed := false
+		for _, f := range cfg.FleetList() {
+			if f.BoardPath == "" {
+				continue
+			}
+			path, e := filepath.EvalSymlinks(f.BoardPath)
+			if e == nil && path == record.Board {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return codexruntime.ServiceSpec{}, errors.New("board is no longer configured for this runtime")
+		}
+		if err := grantBoard(&spec, record.Board); err != nil {
+			return codexruntime.ServiceSpec{}, err
+		}
+	}
+
+	return spec, nil
 }

@@ -217,3 +217,15 @@ import Testing
     #expect(snapshot.junieChatLabel(short: "junie:unknown") == "Junie")
     #expect(snapshot.junieLabel(helper: false) == "Junie Lite")
 }
+
+@Test func codexHistoryWarningRetainsComposerAndCursor() throws {
+    let data = Data(#"{"kind":"live","controls":{"historyWarning":"local","images":true},"entries":[{"id":"two","role":"assistant","text":"reply"}]}"#.utf8)
+    let event = try JSONDecoder().decode(ChatStreamEvent.self, from: data)
+    #expect(event.controls?.historyWarning == "local")
+    #expect(event.controls?.images == true)
+    var history = ChatHistory()
+    history.refresh(ChatPage(entries: [ChatEntry(id: "one", role: "user", text: "hi")], next: "old"))
+    for row in event.entries ?? [] { history.upsert(row) }
+    #expect(history.entries.map(\.id) == ["one", "two"])
+    #expect(history.next == "old")
+}

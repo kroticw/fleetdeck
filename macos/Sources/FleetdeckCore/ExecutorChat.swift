@@ -526,10 +526,11 @@ public struct ChatControls: Decodable, Sendable, Equatable {
     public let queuePaused: Bool?
     public let queue: [QueuedItem]?
     public let session: SessionMeta?
+    public let historyWarning: String?
 
     enum CodingKeys: String, CodingKey {
         case model, effort, efforts, models, commands, images, working, changing, started
-        case viewMode, canSwitchView, canInterrupt, canSteer, canQueue, queuePaused, queue, session
+        case historyWarning, viewMode, canSwitchView, canInterrupt, canSteer, canQueue, queuePaused, queue, session
     }
 
     public init(from decoder: Decoder) throws {
@@ -550,6 +551,7 @@ public struct ChatControls: Decodable, Sendable, Equatable {
         canQueue = try c.decodeIfPresent(Bool.self, forKey: .canQueue)
         queuePaused = try c.decodeIfPresent(Bool.self, forKey: .queuePaused)
         queue = try c.decodeIfPresent([QueuedItem].self, forKey: .queue)
+        historyWarning = try c.decodeIfPresent(String.self, forKey: .historyWarning)
         session = try c.decodeIfPresent(SessionMeta.self, forKey: .session)
     }
 }
