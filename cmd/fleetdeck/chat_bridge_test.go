@@ -396,3 +396,64 @@ func TestChatCommandUsesLiveConfigBeforeFirstSession(t *testing.T) {
 		t.Fatal("changed command ignored")
 	}
 }
+
+func TestLocalNoticesKeepTheirTurnAcrossRefreshAndPaging(t *testing.T) {
+	const session = "codex:12345678-1234-4123-8123-123456789abc"
+	b := newChatBridge(t.Context(), runOpts{shareSessions: true}, func() config.Config { return config.Default() })
+	d := server.Deps{Snapshot: func() state.Snapshot { return state.Snapshot{} }}
+	var rows []executor.Entry
+	d.Conversation = func(_ context.Context, _ string, cursor string) (executor.HistoryPage, error) {
+		p := executor.HistoryPage{Entries: slices.Clone(rows)}
+		if len(rows) > 3 {
+			if cursor == "" {
+				p.Next = "older"
+				p.Entries = p.Entries[2:]
+			} else {
+				p.Entries = p.Entries[:2]
+			}
+		}
+		return p, nil
+	}
+	reg, err := executor.NewRegistry(executor.Adapter{ID: executor.Codex})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := NewCollector(config.Default(), nil, nil, t.TempDir())
+	wireChatDeps(t.Context(), runOpts{bridge: b}, nil, c, reg, &d)
+	issue := func(command string) {
+		t.Helper()
+		handled, err := b.tryHandleSlashCommand(t.Context(), session, executor.Key(session), executor.Adapter{ID: executor.Codex}, c, &d, &executor.ChatAction{Text: command})
+		if err != nil || !handled {
+			t.Fatalf("%s: %v", command, err)
+		}
+	}
+	check := func(cursor string, want ...string) []executor.Entry {
+		t.Helper()
+		page, err := d.Conversation(t.Context(), session, cursor)
+		var got []string
+		for _, row := range page.Entries {
+			got = append(got, row.Role)
+		}
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("got %v, want %v: %v", got, want, err)
+		}
+		return page.Entries
+	}
+	issue("/status")
+	rows = []executor.Entry{{ID: "a", Role: "assistant"}}
+	issue("/mcp")
+	issue("/status")
+	before := check("", "system", "assistant", "system", "system")
+	rows = append(rows, executor.Entry{ID: "b", Role: "user"}, executor.Entry{ID: "c", Role: "assistant"})
+	after := check("", "system", "assistant", "system", "system", "user", "assistant")
+	for i, row := range before {
+		if row.ID != after[i].ID {
+			t.Fatal("changed notice identity")
+		}
+	}
+	rows = append(rows, executor.Entry{ID: "d", Role: "user"})
+	check("", "assistant", "user")
+	check("older", "system", "assistant", "system", "system", "user")
+	issue("/clear")
+	check("older", "assistant", "user")
+}

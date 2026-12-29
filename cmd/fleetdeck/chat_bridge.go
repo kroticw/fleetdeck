@@ -49,7 +49,7 @@ type chatBridge struct {
 	mu            sync.Mutex
 	knownUnblocks map[string]bool
 	lastActivity  map[string]string
-	localNotices  map[string][]executor.Entry
+	localNotices  map[string][]localNotice
 }
 
 func newChatBridge(ctx context.Context, o runOpts, current func() config.Config) *chatBridge {
@@ -60,7 +60,7 @@ func newChatBridge(ctx context.Context, o runOpts, current func() config.Config)
 		files:         chathub.NewFileIndex(),
 		knownUnblocks: make(map[string]bool),
 		lastActivity:  make(map[string]string),
-		localNotices:  make(map[string][]executor.Entry),
+		localNotices:  make(map[string][]localNotice),
 	}
 	if o.standSocket == "" && !o.shareSessions {
 		b.clauderaw = clauderaw.New(ctx, chatCommand(current))
@@ -399,6 +399,7 @@ func wireChatDeps(ctx context.Context, o runOpts, dc *daemon.Client, collector *
 				if cursor == "" {
 					b.enrichPage(session, o, collector, d.Snapshot(), &page)
 				}
+				b.mergeNotices(session, &page)
 				return page, nil
 			}
 		}
@@ -458,6 +459,7 @@ func wireChatDeps(ctx context.Context, o runOpts, dc *daemon.Client, collector *
 		if cursor == "" {
 			b.enrichPage(session, o, collector, d.Snapshot(), &page)
 		}
+		b.mergeNotices(session, &page)
 		return page, nil
 	}
 
@@ -1346,10 +1348,12 @@ func (b *chatBridge) handleMCPTool(ctx context.Context, o runOpts, collector *Co
 	return nil, executor.ErrUnsupported
 }
 
-// suppress unused import if codexruntime is only used in sibling files
-var _ = codexruntime.ProtocolVersion
+type localNotice struct {
+	after string
+	entry executor.Entry
+}
 
-func (b *chatBridge) appendNotice(session, text string) {
+func (b *chatBridge) appendNotice(session, text string, page executor.HistoryPage) {
 	if b == nil || strings.TrimSpace(text) == "" {
 		return
 	}
@@ -1360,8 +1364,17 @@ func (b *chatBridge) appendNotice(session, text string) {
 		Text: text,
 		At:   &now,
 	}
+	// A provider snapshot excludes local commands. Anchor to a provider
+	// row instead of the previous notice, which can age out of the cache.
+	n := localNotice{entry: entry}
+	for _, row := range slices.Backward(page.Entries) {
+		if row.ID != "" && !strings.HasPrefix(row.ID, "sys:") {
+			n.after = row.ID
+			break
+		}
+	}
 	b.mu.Lock()
-	list := append(b.localNotices[session], entry)
+	list := append(b.localNotices[session], n)
 	if len(list) > 20 {
 		list = slices.Clone(list[len(list)-20:])
 	}
@@ -1385,16 +1398,35 @@ func (b *chatBridge) clearNotices(session string) {
 	b.mu.Lock()
 	delete(b.localNotices, session)
 	b.mu.Unlock()
-	b.notifySessionChanged(executor.Key(session))
+	if b.broker != nil {
+		b.broker.Publish(chathub.SessionTopic(session), chathub.Event{Kind: "refresh", Session: session})
+	}
 }
 
-func (b *chatBridge) getNotices(session string) []executor.Entry {
-	if b == nil {
-		return nil
-	}
+// Merge on history reads only. Live subscribers already received the upsert.
+// A notice preceding all provider activity belongs on the oldest page.
+func (b *chatBridge) mergeNotices(session string, page *executor.HistoryPage) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	return slices.Clone(b.localNotices[session])
+	notices := slices.Clone(b.localNotices[session])
+	b.mu.Unlock()
+	if len(notices) == 0 {
+		return
+	}
+	byAnchor := make(map[string][]executor.Entry)
+	for _, n := range notices {
+		byAnchor[n.after] = append(byAnchor[n.after], n.entry)
+	}
+	rows := make([]executor.Entry, 0, len(page.Entries)+len(notices))
+	if page.Next == "" {
+		rows = append(rows, byAnchor[""]...)
+	}
+	for _, row := range page.Entries {
+		rows = append(rows, row)
+		if row.ID != "" {
+			rows = append(rows, byAnchor[row.ID]...)
+		}
+	}
+	page.Entries = rows
 }
 
 func (b *chatBridge) enrichPage(session string, o runOpts, collector *Collector, snap state.Snapshot, page *executor.HistoryPage) {
@@ -1521,10 +1553,6 @@ func (b *chatBridge) enrichPage(session string, o runOpts, collector *Collector,
 	canCompact := provider == executor.Codex || provider == executor.Claude
 	builtins := executor.BuiltinChatCommands(len(ctrl.Models) > 0 || provider == executor.Claude, len(ctrl.Efforts) > 0, hasPerm, canCompact)
 	ctrl.Commands = executor.MergeCommands(builtins, ctrl.Commands)
-
-	if notices := b.getNotices(session); len(notices) > 0 {
-		page.Entries = append(slices.Clone(page.Entries), notices...)
-	}
 }
 
 func readConfiguredClaudeMCPNames() []executor.MCPServerInfo {
@@ -1591,7 +1619,7 @@ func (b *chatBridge) tryHandleSlashCommand(ctx context.Context, session string, 
 		if d.Conversation != nil {
 			page, _ = d.Conversation(ctx, session, "")
 		}
-		b.appendNotice(session, formatMCPNotice(session, page.Controls, ru))
+		b.appendNotice(session, formatMCPNotice(session, page.Controls, ru), page)
 		return true, nil
 
 	case "status":
@@ -1603,7 +1631,7 @@ func (b *chatBridge) tryHandleSlashCommand(ctx context.Context, session string, 
 		if d.Snapshot != nil {
 			snap = d.Snapshot()
 		}
-		b.appendNotice(session, formatStatusNotice(session, page.Controls, snap, ru))
+		b.appendNotice(session, formatStatusNotice(session, page.Controls, snap, ru), page)
 		return true, nil
 
 	case "model":
@@ -1639,7 +1667,11 @@ func (b *chatBridge) tryHandleSlashCommand(ctx context.Context, session string, 
 			if ru {
 				msg = "Запущено нативное сжатие контекста сессии Codex (`/compact`)."
 			}
-			b.appendNotice(session, msg)
+			var page executor.HistoryPage
+			if d.Conversation != nil {
+				page, _ = d.Conversation(ctx, session, "")
+			}
+			b.appendNotice(session, msg, page)
 			return true, nil
 		}
 	}
