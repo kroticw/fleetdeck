@@ -79,7 +79,7 @@ func planStart(in startInput) (startPlan, error) {
 			return plan, err
 		}
 		panelConfig = devConfigPath(in.home, port)
-		notes, err := copyDevConfig(in.operatorConfig, panelConfig, legacyDevConfigPath(in.home), port)
+		notes, err := copyDevConfig(in.operatorConfig, panelConfig, legacyDevConfigPath(in.home), port, in.shareSessions)
 		if err != nil {
 			return plan, err
 		}

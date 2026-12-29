@@ -158,7 +158,7 @@ func TestADevAppsConfigIsACopyOfTheOperatorsWithNoBannersOnItsOwnPort(t *testing
 	// What an earlier dev app left there is replaced, not kept.
 	writeFile(t, dev, "server:\n    port: 1\n")
 
-	if _, err := copyDevConfig(operatorPath, dev, "", 7778); err != nil {
+	if _, err := copyDevConfig(operatorPath, dev, "", 7778, false); err != nil {
 		t.Fatal(err)
 	}
 	want, err := appconfig.Load(operatorPath)
@@ -184,7 +184,7 @@ func TestADevAppsConfigIsACopyOfTheOperatorsWithNoBannersOnItsOwnPort(t *testing
 func TestADevAppWithNoOperatorConfigRefuses(t *testing.T) {
 	dir := t.TempDir()
 	dev := devConfigPath(dir, 7778)
-	if _, err := copyDevConfig(filepath.Join(dir, "none.yaml"), dev, "", 7778); err == nil {
+	if _, err := copyDevConfig(filepath.Join(dir, "none.yaml"), dev, "", 7778, false); err == nil {
 		t.Fatal("copyDevConfig with no operator's config: want a refusal")
 	}
 	if _, err := os.Stat(dev); err == nil {
@@ -202,10 +202,10 @@ func TestTwoDevAppsOnTwoPortsKeepTwoConfigCopies(t *testing.T) {
 	if first == second {
 		t.Fatalf("two dev ports share the config copy %s", first)
 	}
-	if _, err := copyDevConfig(operatorPath, first, "", 7778); err != nil {
+	if _, err := copyDevConfig(operatorPath, first, "", 7778, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := copyDevConfig(operatorPath, second, "", 7779); err != nil {
+	if _, err := copyDevConfig(operatorPath, second, "", 7779, false); err != nil {
 		t.Fatal(err)
 	}
 	for path, port := range map[string]int{first: 7778, second: 7779} {
@@ -242,7 +242,7 @@ func TestAFleetMadeInADevAppIsKeptAtItsNextStart(t *testing.T) {
 	operatorPath := filepath.Join(dir, "config.yaml")
 	writeFile(t, operatorPath, operatorConfig)
 	dev := devConfigPath(dir, 7778)
-	if _, err := copyDevConfig(operatorPath, dev, "", 7778); err != nil {
+	if _, err := copyDevConfig(operatorPath, dev, "", 7778, false); err != nil {
 		t.Fatal(err)
 	}
 	board := t.TempDir()
@@ -250,7 +250,7 @@ func TestAFleetMadeInADevAppIsKeptAtItsNextStart(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := copyDevConfig(operatorPath, dev, "", 7778); err != nil {
+	if _, err := copyDevConfig(operatorPath, dev, "", 7778, false); err != nil {
 		t.Fatal(err)
 	}
 	if kept := fleetsNamed(t, dev, "testdeck"); len(kept) != 1 || kept[0].BoardPath != board {
@@ -268,7 +268,7 @@ func TestTheOperatorsFleetWinsOverADevFleetOfTheSameName(t *testing.T) {
 	operatorPath := filepath.Join(dir, "config.yaml")
 	writeFile(t, operatorPath, operatorConfig)
 	dev := devConfigPath(dir, 7778)
-	if _, err := copyDevConfig(operatorPath, dev, "", 7778); err != nil {
+	if _, err := copyDevConfig(operatorPath, dev, "", 7778, false); err != nil {
 		t.Fatal(err)
 	}
 	devBoard, operatorBoard := t.TempDir(), t.TempDir()
@@ -279,7 +279,7 @@ func TestTheOperatorsFleetWinsOverADevFleetOfTheSameName(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := copyDevConfig(operatorPath, dev, "", 7778); err != nil {
+	if _, err := copyDevConfig(operatorPath, dev, "", 7778, false); err != nil {
 		t.Fatal(err)
 	}
 	if kept := fleetsNamed(t, dev, "work"); len(kept) != 1 || kept[0].BoardPath != operatorBoard {
@@ -295,7 +295,7 @@ func TestADevAppKeepsTheFleetsOfTheSharedCopyOnItsFirstStartOnAPort(t *testing.T
 	operatorPath := filepath.Join(dir, "config.yaml")
 	writeFile(t, operatorPath, operatorConfig)
 	legacy := legacyDevConfigPath(dir)
-	if _, err := copyDevConfig(operatorPath, legacy, "", 7778); err != nil {
+	if _, err := copyDevConfig(operatorPath, legacy, "", 7778, false); err != nil {
 		t.Fatal(err)
 	}
 	board := t.TempDir()
@@ -308,7 +308,7 @@ func TestADevAppKeepsTheFleetsOfTheSharedCopyOnItsFirstStartOnAPort(t *testing.T
 	}
 
 	dev := devConfigPath(dir, 7778)
-	if _, err := copyDevConfig(operatorPath, dev, legacy, 7778); err != nil {
+	if _, err := copyDevConfig(operatorPath, dev, legacy, 7778, false); err != nil {
 		t.Fatal(err)
 	}
 	if kept := fleetsNamed(t, dev, "testdeck"); len(kept) != 1 || kept[0].BoardPath != board {
@@ -329,7 +329,7 @@ func TestAFleetTheOperatorRemovedIsNotBroughtBackByTheDevCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	dev := devConfigPath(dir, 7778)
-	if _, err := copyDevConfig(operatorPath, dev, "", 7778); err != nil {
+	if _, err := copyDevConfig(operatorPath, dev, "", 7778, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(fleetsNamed(t, dev, "old")) != 1 {
@@ -337,7 +337,7 @@ func TestAFleetTheOperatorRemovedIsNotBroughtBackByTheDevCopy(t *testing.T) {
 	}
 
 	writeFile(t, operatorPath, operatorConfig) // the operator removed "old"
-	if _, err := copyDevConfig(operatorPath, dev, "", 7778); err != nil {
+	if _, err := copyDevConfig(operatorPath, dev, "", 7778, false); err != nil {
 		t.Fatal(err)
 	}
 	if brought := fleetsNamed(t, dev, "old"); len(brought) != 0 {
@@ -363,7 +363,7 @@ func TestTheSharedCopyGivesOnlyFleetsOnBoardsOfTheirOwn(t *testing.T) {
 		"    - name: testdeck\n      board:\n        path: "+devBoard+"\n")
 
 	dev := devConfigPath(dir, 7778)
-	notes, err := copyDevConfig(operatorPath, dev, legacy, 7778)
+	notes, err := copyDevConfig(operatorPath, dev, legacy, 7778, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,7 +387,7 @@ func TestADevFleetThatWouldNotLoadIsLeftOutAndSaid(t *testing.T) {
 	operatorPath := filepath.Join(dir, "config.yaml")
 	writeFile(t, operatorPath, operatorConfig)
 	dev := devConfigPath(dir, 7778)
-	if _, err := copyDevConfig(operatorPath, dev, "", 7778); err != nil {
+	if _, err := copyDevConfig(operatorPath, dev, "", 7778, false); err != nil {
 		t.Fatal(err)
 	}
 	board := t.TempDir()
@@ -398,7 +398,7 @@ func TestADevFleetThatWouldNotLoadIsLeftOutAndSaid(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	notes, err := copyDevConfig(operatorPath, dev, "", 7778)
+	notes, err := copyDevConfig(operatorPath, dev, "", 7778, false)
 	if err != nil {
 		t.Fatalf("a dev fleet on the operator's board kept the copy from being written: %v", err)
 	}

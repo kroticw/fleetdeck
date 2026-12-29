@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"maps"
 	"math"
 	"os"
@@ -126,6 +128,7 @@ type reported struct {
 // the others are unaffected. This is where spec section 7's degrade-in-parts rule
 // becomes code.
 type Collector struct {
+	devBriefDir string
 	views       *sessionViews
 	antigravity *antigravity.Manager
 	junie       *junie.Manager
@@ -540,6 +543,16 @@ func (c *Collector) pruneContextCache(live map[string]struct{}) {
 	}
 }
 
+// Fleet names may contain path separators. Include the board so a renamed
+// or repurposed fleet cannot inherit another board's instructions.
+func (c *Collector) devBrief(f fleet.Fleet) string {
+	if c.devBriefDir == "" {
+		return ""
+	}
+	id := sha256.Sum256([]byte(f.Name + "\x00" + filepath.Clean(f.BoardPath)))
+	return filepath.Join(c.devBriefDir, fmt.Sprintf("orchestrator-%x.md", id[:16]))
+}
+
 // briefState says where f's orchestrator brief belongs and whether f is
 // pinned to a session that has none, or has one fleetdeck did not write. It is
 // asked on every collect cycle, and deliberately not once at appointment time:
@@ -562,13 +575,13 @@ func (c *Collector) pruneContextCache(live map[string]struct{}) {
 //
 // Nothing is reported when no session is pinned: a brief claims nothing when
 // no session is claimed to have been given one.
-func briefState(f fleet.Fleet) (path string, missing, foreign bool) {
+func (c *Collector) briefState(f fleet.Fleet) (path string, missing, foreign bool) {
 	if f.BoardPath == "" && len(f.DocsPaths) == 0 {
 		// Nowhere to put one, and an appointment is refused outright
 		// (orchestrator.ErrNoBoard), so there is no claim to contradict.
 		return "", false, false
 	}
-	path = orchestrator.BriefPath(orchestrator.Paths{Board: f.BoardPath, Docs: f.DocsPaths})
+	path = orchestrator.BriefPath(orchestrator.Paths{Board: f.BoardPath, Docs: f.DocsPaths, BriefFile: c.devBrief(f)})
 	if f.Orchestrator == "" {
 		return path, false, false
 	}
@@ -624,7 +637,7 @@ func (c *Collector) Collect(ctx context.Context) state.Snapshot {
 				fb.Cards = scanned
 			}
 		}
-		fb.BriefPath, fb.BriefMissing, fb.BriefForeign = briefState(f)
+		fb.BriefPath, fb.BriefMissing, fb.BriefForeign = c.briefState(f)
 		fb.DocsRevision = server.DocsRevision(f.DocsPaths)
 		snap.Boards = append(snap.Boards, fb)
 		cards = append(cards, fb.Cards...)

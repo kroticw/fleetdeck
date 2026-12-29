@@ -693,6 +693,11 @@ func serve(parent context.Context, o runOpts) error {
 	uf := usage.NewFetcher(usage.KeychainToken, usage.Endpoint, usageTTL)
 	collector := NewCollector(cfg, dc, uf, projectsDir(claudeDir))
 	collector.codexState = o.runtimeDir()
+	binary, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("locate panel for orchestrator brief: %w", err)
+	}
+	collector.devBriefDir = o.devBriefDir(binary)
 	o.views = loadSessionViews(filepath.Dir(codexStateDir(o.configPath)))
 	collector.views = o.views
 	o.bridge = newChatBridge(ctx, o, collector.Config)
@@ -734,10 +739,7 @@ func serve(parent context.Context, o runOpts) error {
 		}
 		collector.antigravity = o.antigravity
 		o.teamPort = ln.Addr().(*net.TCPAddr).Port
-		o.teamExe, err = os.Executable()
-		if err != nil {
-			return err
-		}
+		o.teamExe = binary
 		o.teams, err = team.Open(filepath.Join(filepath.Dir(codexStateDir(o.configPath)), "participants"))
 		if err != nil {
 			return err

@@ -15,6 +15,12 @@ make dev-app DEV_OPEN=0         # build only, and print the command that opens i
 - **Who opens it.** Opening a window happens on the screen of whoever is at the machine. A session builds with `DEV_OPEN=0` and hands the printed `open` command to the person watching the screen; it does not open the window itself. A session does not build over a dev app that is running either: `make dev-app` removes the bundle first.
 - **The SDK.** The first line of the output names the macOS SDK the build links against (see "The SDK" below).
 
+## Appointing an orchestrator in an isolated dev window
+
+Each port has its own Codex runtime records. A copied Codex pin without a matching local orchestrator record for the board leaves the dev fleet unpinned. Use the orchestrator wizard to start a new session. A restart on the same port keeps a local Codex pin for the same fleet name and board, including a stopped session. The installed panel keeps its own pin. Claude Code sessions still belong to the shared daemon.
+
+The isolated wizard writes its working order beside the dev configuration as `orchestrator-<digest>.md`. The digest identifies the fleet name and board path. The preview, initial message and status checks use that file. The board and its documentation remain shared, so changes to cards still affect the operator's board.
+
 ## Sharing Codex sessions
 
 A regular dev panel keeps its Codex runtimes next to its port-specific configuration. To work with the installed panel's sessions, quit the existing dev window and add `--share-sessions` to the printed open command. For example, after building with `make dev-app DEV_PORT=7779 DEV_OPEN=0`, run the following command from the checkout.
@@ -74,7 +80,7 @@ What a dev panel may write to it, each only when asked from its page:
 - `fleets`, a fleet added;
 - a fleet's orchestrator, appointed from the wizard outside shared mode.
 
-At the next start all of that is replaced from the operator's config, with one exception: **a fleet made from a dev panel is kept**, since it was made there and the operator's config does not have it. Beside each copy, `copied-fleets.json` records the names of the operator's fleets it was made with. A fleet of the previous copy that is not among them was made in a dev app, and is carried into the new copy whole, unless a fleet of the operator's config has its name now — that one stays — or its board or orchestrator, when the copy would not load with both, and the window's log says the fleet was left out. A fleet the operator removed or renamed since the previous copy is not brought back.
+At the next start the operator's configuration replaces the copy except for the local Codex pins described above and fleets created in dev. Beside each copy, `copied-fleets.json` records the names of the operator's fleets it was made with. A fleet of the previous copy that is not among them was made in a dev app, and is carried into the new copy whole, unless a fleet of the operator's config has its name now — that one stays — or its board or orchestrator, when the copy would not load with both, and the window's log says the fleet was left out. A fleet the operator removed or renamed since the previous copy is not brought back.
 
 On a port with no copy yet, the fleets are taken from `~/.config/fleetdeck/dev/config.yaml`, the one copy all dev apps shared before copies were kept per port. It has no record of which fleets were the operator's, so only its fleets on a board no fleet of the operator's config is on are carried. That file is read and left as it is.
 

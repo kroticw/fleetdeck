@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -13,8 +14,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 
+	"github.com/kroticw/fleetdeck/internal/codexruntime"
 	appconfig "github.com/kroticw/fleetdeck/internal/config"
+	"github.com/kroticw/fleetdeck/internal/executor"
 	"github.com/kroticw/fleetdeck/internal/fleet"
 )
 
@@ -126,7 +130,7 @@ func legacyDevConfigPath(home string) string {
 // --port anyway, and a dev panel ever started without it still keeps off the
 // installed panel's port.
 //
-// One thing of the previous copy is kept: the fleets made from a dev panel,
+// Keep the fleets made from a dev panel,
 // which asks to be restarted to work in a new fleet. The previous copy is
 // dev's own, or legacy's when dev has none yet. Of its listed fleets, one is
 // carried into the new copy when:
@@ -143,9 +147,9 @@ func legacyDevConfigPath(home string) string {
 //     orchestrator the operator's config has taken since is left out, and a
 //     note says so.
 //
-// Nothing else of the previous copy is kept. The notes are for the window's
+// Isolated windows also keep local Codex pins. Notes are for the window's
 // log.
-func copyDevConfig(operatorConfig, dev, legacy string, port int) ([]string, error) {
+func copyDevConfig(operatorConfig, dev, legacy string, port int, shared bool) ([]string, error) {
 	if _, err := os.Stat(operatorConfig); err != nil {
 		return nil, fmt.Errorf("a dev app runs its panel on a copy of the operator's config, and there is none to copy: %w", err)
 	}
@@ -166,7 +170,11 @@ func copyDevConfig(operatorConfig, dev, legacy string, port int) ([]string, erro
 		}
 	}
 	var notes []string
-	for _, f := range previous.fleets {
+	// Only listed fleets can have been added in dev.
+	for i, f := range previous.all {
+		if i == 0 {
+			continue
+		}
 		switch {
 		case named[f.Name]:
 			continue
@@ -183,6 +191,11 @@ func copyDevConfig(operatorConfig, dev, legacy string, port int) ([]string, erro
 		}
 		cfg = next
 		named[f.Name] = true
+	}
+	if !shared {
+		if err := localDevPins(&cfg, dev, previous); err != nil {
+			return notes, fmt.Errorf("check dev orchestrators: %w", err)
+		}
 	}
 	cfg.Notify.Waiting, cfg.Notify.Failed, cfg.Notify.Silent, cfg.Notify.CardBlocked = false, false, false, false
 	cfg.ServerPort = port
@@ -203,6 +216,57 @@ func copyDevConfig(operatorConfig, dev, legacy string, port int) ([]string, erro
 	return notes, nil
 }
 
+// Codex keys belong to a port's private runtime store. Never pass a pin
+// from another panel to the transfer wizard as a session it could replace.
+// A stopped local lead remains a valid pin, independently of its process.
+func localDevPins(cfg *appconfig.Config, dev string, previous previousCopy) error {
+	store, err := codexruntime.OpenStore(filepath.Join(filepath.Dir(dev), "runtime"))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = store.Close() }()
+	old := make(map[string]fleet.Fleet)
+	if previous.path == dev {
+		for _, f := range previous.all {
+			old[f.Name] = f
+		}
+	}
+	for i, f := range cfg.FleetList() {
+		prior := old[f.Name]
+		pin := f.Orchestrator
+		if filepath.Clean(prior.BoardPath) == filepath.Clean(f.BoardPath) && strings.HasPrefix(prior.Orchestrator, "codex:") {
+			pin = prior.Orchestrator
+		}
+		if !strings.HasPrefix(pin, "codex:") {
+			continue
+		}
+		record, err := store.Read(pin)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err != nil || record.Role != executor.Orchestrator || !sameDevBoard(record.Board, f.BoardPath) {
+			pin = f.Orchestrator
+			if strings.HasPrefix(pin, "codex:") {
+				pin = ""
+			}
+		}
+		if i == 0 {
+			cfg.OrchestratorSession = pin
+		} else {
+			cfg.Fleets[i-1].Orchestrator = pin
+		}
+	}
+	return nil
+}
+
+func sameDevBoard(recorded, board string) bool {
+	if filepath.Clean(recorded) == filepath.Clean(board) {
+		return true
+	}
+	resolved, err := filepath.EvalSymlinks(board)
+	return err == nil && resolved == recorded
+}
+
 // copiedFleetsPath is where a config copy's record of the operator's fleets it
 // was made with is kept: beside the copy, since config.yaml takes no key it
 // does not know.
@@ -210,19 +274,15 @@ func copiedFleetsPath(copyPath string) string {
 	return filepath.Join(filepath.Dir(copyPath), "copied-fleets.json")
 }
 
-// previousCopy is the previous config copy's listed fleets, where it is, and
-// the names of the operator's fleets it was made with -- nil when it keeps no
-// record of them.
+// previousCopy includes the top-level fleet so its local pin can survive
+// even though only listed fleets can be carried over as new fleets.
 type previousCopy struct {
 	path   string
-	fleets []fleet.Fleet
+	all    []fleet.Fleet
 	copied map[string]bool
 }
 
-// previousDevCopy is dev when it is there, and otherwise legacy when that is;
-// nothing when neither is. Listed fleets only: a fleet a panel adds goes to
-// the fleets list, and a copy's top-level fleet is the operator's as it was
-// when that copy was made.
+// previousDevCopy prefers this port's copy over the legacy one.
 func previousDevCopy(dev, legacy string) (previousCopy, error) {
 	for _, path := range []string{dev, legacy} {
 		if path == "" {
@@ -235,7 +295,7 @@ func previousDevCopy(dev, legacy string) (previousCopy, error) {
 		if err != nil {
 			return previousCopy{}, fmt.Errorf("the dev app's previous config copy %s does not load, so the fleets made in it cannot be kept; remove it to start from the operator's config: %w", path, err)
 		}
-		previous := previousCopy{path: path, fleets: cfg.Fleets}
+		previous := previousCopy{path: path, all: cfg.FleetList()}
 		if data, err := os.ReadFile(copiedFleetsPath(path)); err == nil {
 			var names []string
 			if err := json.Unmarshal(data, &names); err != nil {
