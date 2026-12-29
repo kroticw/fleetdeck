@@ -1110,7 +1110,10 @@ private final class NativeReviewSheet {
     func key(_ event: NSEvent) -> Bool {
         guard let responder = ours(event) else { return false }
         if event.keyCode == 53 {
-            if let input = responder as? ChatTextView, input.hasMarkedText() { return false }
+            if let input = responder as? ChatTextView {
+                if input.hasMarkedText() { return false }
+                if input.keyAction?(event) == true { return true }
+            }
             if model.dockRequests.chatDraft?.dismissMenu() == true { return true }
         }
         if let terminal = model.terminal, (responder as? NSView)?.isDescendant(of: terminal) == true { return false }

@@ -457,7 +457,10 @@ private final class NativeSessionSheet {
         guard event.keyCode == 53, !event.isARepeat,
               event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
               let window = host.window, event.window === window, !host.isHiddenOrHasHiddenAncestor else { return false }
-        if let input = window.firstResponder as? ChatTextView, input.hasMarkedText() { return false }
+        if let input = window.firstResponder as? ChatTextView {
+            if input.hasMarkedText() { return false }
+            if input.keyAction?(event) == true { return true }
+        }
         if model.pending.chatDraft?.dismissMenu() == true { return true }
         guard model.participation != nil else { return false }
         model.close()

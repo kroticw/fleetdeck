@@ -369,3 +369,26 @@ import Testing
     #expect(history.entries.first?.streaming != true)
     #expect(history.entries.first?.text == "Незаконченный ответ")
 }
+
+@Test func composerShowsExactlyOnePrimaryActionAndOnlyQueuesDrafts() {
+    let idle = ChatComposerActions(busy: false, hasDraft: false, canSteer: true)
+    #expect(idle.primary == .send && !idle.queue)
+    let waiting = ChatComposerActions(busy: true, hasDraft: false, canSteer: true)
+    #expect(waiting.primary == .stop && !waiting.queue)
+    let typing = ChatComposerActions(busy: true, hasDraft: true, canSteer: true)
+    #expect(typing.primary == .steer && typing.queue)
+    let queueOnly = ChatComposerActions(busy: true, hasDraft: true, canSteer: false)
+    #expect(queueOnly.primary == .stop && queueOnly.queue)
+    #expect(ChatComposerActions(busy: false, hasDraft: true, canSteer: true).primary == .send)
+}
+
+@Test func toolRowsOfferOnlyRealDetailsAndNeverRepeatTheName() {
+    let empty = ChatToolDetail(category: "tool", name: "notes/list", target: "notes/list", status: "completed")
+    #expect(!empty.expandable && empty.displayTarget == nil)
+    let command = ChatToolDetail(category: "execute", name: "Command", target: "echo hello", status: "completed")
+    #expect(command.expandable && command.displayTarget == "echo hello")
+    #expect(ChatToolDetail(category: "tool", status: "completed", hasFullOutput: true).expandable)
+    #expect(ChatToolDetail(category: "edit", status: "completed", diff: "+new").expandable)
+    #expect(ChatToolDetail(category: "tool", status: "failed", errorTail: "failed").expandable)
+    #expect(!ChatToolDetail(category: "tool", status: "pending", diff: "", errorTail: "").expandable)
+}

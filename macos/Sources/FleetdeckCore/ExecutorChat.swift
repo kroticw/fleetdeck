@@ -14,6 +14,15 @@ public struct ChatToolDetail: Decodable, Equatable, Sendable {
     public let errorTail: String?
     public let hasFullOutput: Bool?
 
+    public var displayTarget: String? {
+        guard let target, !target.isEmpty, target != name else { return nil }
+        return target
+    }
+
+    public var expandable: Bool {
+        displayTarget != nil || hasFullOutput == true || diff?.isEmpty == false || errorTail?.isEmpty == false
+    }
+
     public init(category: String, name: String? = nil, target: String? = nil, status: String,
                 durationMs: Int64? = nil, additions: Int? = nil, deletions: Int? = nil,
                 diff: String? = nil, diffTruncated: Bool? = nil, errorTail: String? = nil,
@@ -568,6 +577,17 @@ public enum ChatLinks {
             }
         }
         return nil
+    }
+}
+
+public struct ChatComposerActions: Sendable {
+    public enum Primary: Sendable { case send, stop, steer }
+    public let primary: Primary
+    public let queue: Bool
+
+    public init(busy: Bool, hasDraft: Bool, canSteer: Bool) {
+        queue = busy && hasDraft
+        primary = busy ? (hasDraft && canSteer ? .steer : .stop) : .send
     }
 }
 

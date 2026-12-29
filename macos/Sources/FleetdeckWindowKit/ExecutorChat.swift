@@ -104,6 +104,9 @@ struct ExecutorChat: View {
     private var canSendImmediate: Bool {
         busy ? canSteer : canSend
     }
+    private var canInterrupt: Bool {
+        busy && session != nil && !posting && !stopping && controls?.canInterrupt != false
+    }
     private var canEnqueue: Bool {
         !posting && busy && hasDraftContent && sessionUsable
     }
@@ -156,7 +159,7 @@ struct ExecutorChat: View {
             interrupt: interrupt,
             mode: mode,
             target: explicitTarget,
-            mentions: draft.mentions.isEmpty ? nil : draft.mentions,
+            mentions: interrupt || draft.mentions.isEmpty ? nil : draft.mentions,
             images: pictures.isEmpty ? nil : pictures.map(\.payload),
             clientId: clientID
         )
@@ -758,6 +761,7 @@ struct ExecutorChat: View {
                                   send(interrupt: false)
                               }
                           },
+                          interrupt: busy ? { if canInterrupt { send(interrupt: true) } } : nil,
                           paste: { draft.add($0, clipboard: true, strings: strings) })
                     .disabled(pending.resumingChat || pending.resumingTerminal)
                     .onAppear { pending.chatDraft = draft }
@@ -845,18 +849,22 @@ struct ExecutorChat: View {
                     }
                 }
                 Spacer(minLength: 0)
-                if busy {
+                let actions = ChatComposerActions(busy: busy, hasDraft: hasDraftContent, canSteer: controls?.canSteer != false)
+                if actions.queue {
                     Button(strings["chat_queue_add"]) { send(interrupt: false, mode: "queue") }
                         .buttonStyle(CapsuleButtonStyle(height: 36))
                         .help(strings["chat_queue_hint"])
                         .disabled(!canEnqueue)
                 }
-                icon("stop.fill", strings["agy_interrupt"]) { send(interrupt: true) }
-                    .disabled(posting || stopping || session == nil || !busy)
-                icon("arrow.up", strings[busy ? "chat_send_now_hint" : "request_send"], primary: true) {
-                    send(interrupt: false, mode: busy ? "steer" : nil)
+                if actions.primary == .stop {
+                    icon("stop.fill", strings["agy_interrupt"], primary: true) { send(interrupt: true) }
+                        .disabled(!canInterrupt)
+                } else {
+                    icon("arrow.up", strings[busy ? "chat_send_now_hint" : "request_send"], primary: true) {
+                        send(interrupt: false, mode: busy ? "steer" : nil)
+                    }
+                    .disabled(!canSendImmediate)
                 }
-                .disabled(!canSendImmediate)
             }
             .font(Design.ui(13.5, .medium))
         }
@@ -1199,7 +1207,7 @@ private struct ToolDetailCard: View {
     let short: String
     let endpoints: PanelEndpoints
     let t: Strings
-    @State private var showDiff = false
+    @State private var expanded = false
     @State private var fullOutput: String?
     @State private var loadingOutput = false
 
@@ -1207,66 +1215,79 @@ private struct ToolDetailCard: View {
         let tool = ChatTool(entry.text, detail: entry.tool)
         let detail = entry.tool
         VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: tool.failed ? "exclamationmark.circle.fill" : "chevron.right")
-                    .foregroundStyle(tool.failed ? Design.danger : Design.textMuted)
-                Text(detail?.name ?? t["chat_\(tool.action)"]).fontWeight(.semibold)
-                if let target = detail?.target, !target.isEmpty {
-                    Text(target).font(Design.mono(Design.fs2xs)).foregroundStyle(Design.text).lineLimit(1).truncationMode(.middle)
+            if let detail, detail.expandable {
+                Button { expanded.toggle() } label: {
+                    header(tool, detail)
                 }
-                if let add = detail?.additions, let del = detail?.deletions, (add > 0 || del > 0) {
-                    Text("+\(add)").foregroundStyle(Design.ok).monospacedDigit()
-                    Text("-\(del)").foregroundStyle(Design.danger).monospacedDigit()
+                .buttonStyle(.plain)
+                .accessibilityValue(Text(expanded ? t["chat_collapse"] : t["chat_expand"]))
+                if expanded {
+                    details(detail)
+                        .task(id: detail) { await loadOutput(detail) }
+                        .onDisappear { fullOutput = nil }
                 }
-                if let dur = detail?.durationMs, dur > 0 {
-                    Text("\(dur)ms").font(Design.mono(Design.fs2xs)).foregroundStyle(Design.textFaint)
-                }
-                Spacer(minLength: 4)
-                if let diff = detail?.diff, !diff.isEmpty {
-                    Button(t["chat_tool_diff"]) { showDiff.toggle() }.buttonStyle(ChipButtonStyle())
-                }
-                if detail?.hasFullOutput == true {
-                    Button(t["chat_tool_output"]) { loadOutput() }
-                        .buttonStyle(ChipButtonStyle())
-                        .disabled(loadingOutput)
-                }
-            }
-            if let errTail = detail?.errorTail, !errTail.isEmpty {
-                Text(verbatim: errTail)
-                    .font(Design.mono(Design.fs2xs))
-                    .foregroundStyle(Design.danger)
-                    .textSelection(.enabled)
-                    .padding(6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Design.neutralSoft, in: RoundedRectangle(cornerRadius: 6))
-            }
-            if showDiff, let diff = detail?.diff, !diff.isEmpty {
-                ScrollView(.horizontal) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        ForEach(Array(diff.components(separatedBy: "\n").enumerated()), id: \.offset) { _, line in
-                            Text(verbatim: line)
-                                .font(Design.mono(Design.fs2xs))
-                                .foregroundStyle(diffColor(line))
-                        }
-                    }
-                    .padding(6)
-                }
-                .frame(maxHeight: 220)
-                .background(Design.surface, in: RoundedRectangle(cornerRadius: 6))
-            }
-            if let fullOutput {
-                ScrollView {
-                    Text(verbatim: fullOutput)
-                        .font(Design.mono(Design.fs2xs))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(6)
-                }
-                .frame(maxHeight: 220)
-                .background(Design.surface, in: RoundedRectangle(cornerRadius: 6))
+            } else {
+                header(tool, detail)
             }
         }
         .padding(.vertical, 3)
+    }
+
+    private func header(_ tool: ChatTool, _ detail: ChatToolDetail?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if detail?.expandable == true {
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .foregroundStyle(Design.textMuted)
+            }
+            if tool.failed {
+                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Design.danger)
+            }
+            Text(detail?.name ?? t["chat_\(tool.action)"]).fontWeight(.semibold).lineLimit(expanded ? nil : 1)
+            if !expanded, let target = detail?.displayTarget {
+                Text(verbatim: target).font(Design.mono(Design.fs2xs)).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer(minLength: 4)
+            if let add = detail?.additions, let del = detail?.deletions, add > 0 || del > 0 {
+                Text("+\(add)").foregroundStyle(Design.ok).monospacedDigit()
+                Text("-\(del)").foregroundStyle(Design.danger).monospacedDigit()
+            }
+            if let dur = detail?.durationMs, dur > 0 {
+                Text("\(dur)ms").font(Design.mono(Design.fs2xs)).foregroundStyle(Design.textFaint)
+            }
+            Text(t["chat_\(tool.status)"]).font(Design.ui(Design.fsXs)).foregroundStyle(Design.textMuted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    private func details(_ detail: ChatToolDetail) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if let target = detail.displayTarget { Text(verbatim: target) }
+            if let tail = detail.errorTail, !tail.isEmpty {
+                Text(verbatim: tail).foregroundStyle(Design.danger)
+            }
+            if let diff = detail.diff, !diff.isEmpty {
+                ScrollView([.horizontal, .vertical]) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(diff.components(separatedBy: "\n").enumerated()), id: \.offset) { _, line in
+                            Text(verbatim: line).foregroundStyle(diffColor(line))
+                        }
+                    }
+                }.frame(maxHeight: 220)
+            }
+            if loadingOutput {
+                ProgressView().controlSize(.small)
+            } else if let fullOutput {
+                ScrollView {
+                    Text(verbatim: fullOutput).frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(maxHeight: 220)
+            }
+        }
+        .font(Design.mono(Design.fs2xs))
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8)
+        .background(Design.surface, in: RoundedRectangle(cornerRadius: 6))
     }
 
     private func diffColor(_ line: String) -> Color {
@@ -1276,19 +1297,19 @@ private struct ToolDetailCard: View {
         return Design.textMuted
     }
 
-    private func loadOutput() {
-        if fullOutput != nil {
-            fullOutput = nil
-            return
-        }
-        loadingOutput = true
+    private func loadOutput(_ detail: ChatToolDetail) async {
+        fullOutput = nil
+        loadingOutput = detail.hasFullOutput == true
+        guard loadingOutput else { return }
+        struct Resp: Decodable, Sendable { let output: String? }
         let url = endpoints.toolOutput(id: short, itemID: entry.id)
-        Task {
-            struct Resp: Decodable, Sendable { let output: String? }
-            if case .success(let r) = await SessionSheetModel.get(url) as Result<Resp, Refusal> {
-                fullOutput = r.output ?? ""
-            }
-            loadingOutput = false
+        let response: Result<Resp, Refusal> = await SessionSheetModel.get(url)
+        guard !Task.isCancelled else { return }
+        loadingOutput = false
+        if case .success(let result) = response, let text = result.output, !text.isEmpty {
+            fullOutput = text
+        } else {
+            fullOutput = t["chat_output_unavailable"]
         }
     }
 }

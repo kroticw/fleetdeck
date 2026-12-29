@@ -1890,7 +1890,10 @@ private final class NativeCardSheet {
     func key(_ event: NSEvent) -> Bool {
         guard let responder = ours(event) else { return false }
         if event.keyCode == 53 {
-            if let input = responder as? ChatTextView, input.hasMarkedText() { return false }
+            if let input = responder as? ChatTextView {
+                if input.hasMarkedText() { return false }
+                if input.keyAction?(event) == true { return true }
+            }
             if model.dockRequests.chatDraft?.dismissMenu() == true { return true }
         }
         let inTerminal = (model.terminal.map { (responder as? NSView)?.isDescendant(of: $0) ?? false }) ?? false

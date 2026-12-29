@@ -162,6 +162,13 @@ final class ChatDraft {
         } else { index = 0 }
     }
 
+    func escape(_ event: NSEvent, interrupt: (() -> Void)?) -> Bool {
+        if dismissMenu() { return true }
+        guard let interrupt, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return false }
+        if !event.isARepeat { interrupt() }
+        return true
+    }
+
     func dismissMenu() -> Bool {
         guard showModels || showEfforts || showPermissions || !unifiedSuggestions.isEmpty else { return false }
         dismissed = text
@@ -316,6 +323,7 @@ struct ChatInput: NSViewRepresentable {
     let blocked: Bool
     let send: () -> Void
     var enqueue: (() -> Void)? = nil
+    var interrupt: (() -> Void)? = nil
     let paste: (([Data]) -> Void)?
 
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
@@ -382,7 +390,7 @@ struct ChatInput: NSViewRepresentable {
                 if draft.index < 0 { draft.index = event.keyCode == 125 ? 0 : menu.count - 1 }
                 else { draft.index = (draft.index + (event.keyCode == 125 ? 1 : -1) + menu.count) % menu.count }
             case 53:
-                return draft.dismissMenu()
+                return draft.escape(event, interrupt: interrupt)
             case 48:
                 // Tab completes the highlighted suggestion without running it, like a console.
                 guard !menu.isEmpty, menu.indices.contains(draft.index), draft.unifiedSuggestions == menu else { return false }
@@ -452,5 +460,14 @@ func probeChatEscape(_ host: NSView, _ model: RequestModel, _ route: (NSEvent) -
     guard !draft.suggestions.isEmpty, route(event), draft.suggestions.isEmpty, draft.text == "/us" else { return "command menu" }
     draft.showModels = true
     guard route(event), !draft.showModels, draft.text == "/us", !draft.dismissMenu() else { return "model menu" }
-    return "menus dismissed, draft retained"
+    let editor = ChatTextView(frame: .zero)
+    host.addSubview(editor)
+    defer { editor.removeFromSuperview() }
+    var stops = 0
+    editor.keyAction = { event in draft.escape(event) { stops += 1 } }
+    draft.text = "pending clarification"
+    draft.showEfforts = true
+    guard window.makeFirstResponder(editor), route(event), stops == 0, !draft.showEfforts,
+          route(event), stops == 1, draft.text == "pending clarification" else { return "escape routing failed" }
+    return "menus dismissed, turn interrupted, draft retained"
 }
