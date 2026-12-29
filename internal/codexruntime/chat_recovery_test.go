@@ -455,3 +455,33 @@ func TestHistoryDuringTurnPrefersReceivedTextOverStaleProviderRow(t *testing.T) 
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+func TestMCPDetailsRequireExplicitLookupForTheMatchingItem(t *testing.T) {
+	f := newServiceFixture(t, nativeThread)
+	f.native.historyPage = func(_ int, _ string) map[string]any {
+		return map[string]any{"data": []any{map[string]any{"id": "t", "status": "completed", "items": []any{map[string]any{
+			"type": "mcpToolCall", "id": "call", "tool": "lookup", "server": "notes", "status": "completed",
+			"arguments": map[string]any{"query": "look for me", "password": "forbidden"},
+			"result":    map[string]any{"content": []any{map[string]any{"type": "text", "text": "located"}}},
+		}}}}}
+	}
+	c := f.awaitLive(t, f.run(t))
+	var h History
+	if err := c.Call(t.Context(), "history", map[string]any{"limit": 1}, &h); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.Entries) != 1 || h.Entries[0].Tool == nil || !h.Entries[0].Tool.HasFullOutput {
+		t.Fatal("tool cannot be inspected")
+	}
+	frame, err := json.Marshal(h)
+	if err != nil || bytes.Contains(frame, []byte("look for me")) || bytes.Contains(frame, []byte("located")) {
+		t.Fatal("payload in replayable chat frame")
+	}
+	var text string
+	if err := c.Call(t.Context(), "tool.output", "unrelated", &text); err == nil || text != "" {
+		t.Fatal("cross-item lookup")
+	}
+	if err := c.Call(t.Context(), "tool.output", "call", &text); err != nil || !strings.Contains(text, "look for me") || !strings.Contains(text, "located") || strings.Contains(text, "forbidden") {
+		t.Fatal("bad inspection response", err)
+	}
+}

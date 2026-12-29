@@ -66,6 +66,11 @@ func listTurns(ctx context.Context, native *nativeControl, thread, cursor string
 }
 
 type historyItem struct {
+	Arguments        json.RawMessage
+	Result           json.RawMessage
+	ContentItems     json.RawMessage
+	Error            json.RawMessage
+	Namespace        string
 	Type             string          `json:"type"`
 	ID               string          `json:"id"`
 	ClientID         string          `json:"clientId"`
@@ -216,21 +221,27 @@ func entry(cwd string, raw json.RawMessage) (executor.Entry, string, bool) {
 	case "mcpToolCall", "dynamicToolCall":
 		st := mapCodexToolStatus(item.Status, nil)
 		name := item.Tool
-		if item.Server != "" && name != "" {
-			name = item.Server + "/" + name
+		server := item.Server
+		if server == "" {
+			server = item.Namespace
 		}
-		return executor.Entry{
-			ID:        item.ID,
-			Role:      "tool",
-			Text:      "tool " + st,
-			ToolSteps: []string{st},
-			Tool: &executor.ToolDetail{
-				Category: "tool",
-				Name:     name,
-				Target:   name,
-				Status:   st,
-			},
-		}, "", true
+		if server != "" && name != "" {
+			name = server + "/" + name
+		}
+		result := executor.InspectionValue(item.Result)
+		if result == "" {
+			result = executor.InspectionValue(item.ContentItems)
+		}
+		if msg := executor.InspectionValue(item.Error); msg != "" {
+			result = msg
+			st = "failed"
+		}
+		out := executor.ToolInspection(executor.InspectionValue(item.Arguments), result)
+		detail := &executor.ToolDetail{Category: "tool", Name: executor.CleanTarget(cwd, name, false), Status: st, HasFullOutput: out != "" && item.ID != ""}
+		if item.DurationMs != nil {
+			detail.DurationMs = max(0, *item.DurationMs)
+		}
+		return executor.Entry{ID: item.ID, Role: "tool", Text: "tool " + st, ToolSteps: []string{st}, Tool: detail}, out, true
 	}
 	return executor.Entry{}, "", false
 }

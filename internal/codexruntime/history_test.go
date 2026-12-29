@@ -206,3 +206,49 @@ func TestStructuredToolHistoryAndOutputs(t *testing.T) {
 		t.Fatalf("mcp row: %+v", mcpRow.Tool)
 	}
 }
+
+func TestToolInspectionExcludesPayloadFromHistory(t *testing.T) {
+	for _, kind := range []string{"mcpToolCall", "dynamicToolCall"} {
+		item := map[string]any{"type": kind, "tool": "lookup", "server": "notes", "id": "call", "status": "completed", "durationMs": 55,
+			"arguments": map[string]any{"query": "find this", "headers": map[string]string{"Authorization": "Bearer abcdef", "X-API-Key": "hide123"}},
+			"result":    map[string]any{"content": []any{map[string]any{"type": "text", "text": "found this"}, map[string]any{"type": "image", "data": "hidden_binary"}}, "structuredContent": map[string]any{"access_token": "bad_secret"}},
+		}
+		if kind == "dynamicToolCall" {
+			delete(item, "result")
+			delete(item, "server")
+			item["namespace"] = "notes"
+			item["contentItems"] = []any{map[string]any{"type": "inputText", "text": "found this"}}
+		}
+		raw, err := json.Marshal(item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e, out, ok := entry("", raw)
+		if !ok || e.Tool == nil || !e.Tool.HasFullOutput || e.Tool.DurationMs != 55 || e.Tool.Target != "" || e.Tool.Name != "notes/lookup" {
+			t.Fatalf("missing metadata: %+v", e.Tool)
+		}
+		if !strings.Contains(out, "find this") || !strings.Contains(out, "found this") {
+			t.Fatal("missing arguments or result")
+		}
+		page, _ := json.Marshal(e)
+		for _, secret := range []string{"abcdef", "hide123", "bad_secret", "hidden_binary"} {
+			if strings.Contains(out, secret) {
+				t.Fatal("sensitive content in output")
+			}
+		}
+		if strings.Contains(string(page), "find this") || strings.Contains(string(page), "found this") {
+			t.Fatal("private payload in snapshot")
+		}
+	}
+}
+
+func TestToolInspectionErrorAndEmptyRows(t *testing.T) {
+	e, out, ok := entry("", []byte(`{"type":"mcpToolCall","id":"m","tool":"lookup","error":{"message":"request failed","token":"hidden_value"}}`))
+	if !ok || e.Tool.Status != "failed" || !e.Tool.HasFullOutput || !strings.Contains(out, "request failed") || strings.Contains(out, "hidden_value") {
+		t.Fatal("missing or unsafe tool failure")
+	}
+	e, out, ok = entry("", []byte(`{"type":"dynamicToolCall","tool":"lookup","arguments":{},"contentItems":[]}`))
+	if !ok || e.Tool.HasFullOutput || out != "" {
+		t.Fatal("empty tool exposed as expandable")
+	}
+}

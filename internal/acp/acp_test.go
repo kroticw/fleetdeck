@@ -103,3 +103,33 @@ func TestIsMutatingPermission(t *testing.T) {
 		t.Fatal("expected read and search to be non-mutating")
 	}
 }
+
+func TestGenericToolInspectionMergesPartialUpdatesWithoutPersistingInput(t *testing.T) {
+	var rows []executor.Entry
+	calls := map[string]*TrackedTool{}
+	now := time.Now()
+	_, _ = ApplyToolUpdate("", &rows, calls, ToolUpdate{ToolCallID: "m", Kind: "tool", Title: "mcp__docs__list", Status: "in_progress", RawInput: json.RawMessage(`{"query":"needle","password":"sensitive1"}`)}, now)
+	_, out := ApplyToolUpdate("", &rows, calls, ToolUpdate{ToolCallID: "m", Status: "completed", RawOutput: json.RawMessage(`{"rows":["result123"],"nested":{"apiKey":"sensitive2"}}`)}, now.Add(time.Second))
+	raw, _ := json.Marshal(rows)
+	if len(rows) != 1 || !rows[0].Tool.HasFullOutput || !strings.Contains(out, "needle") || !strings.Contains(out, "result123") || strings.Contains(out, "sensitive") {
+		t.Fatal("unsafe or incomplete detail")
+	}
+	if strings.Contains(string(raw), "needle") || strings.Contains(string(raw), "result123") {
+		t.Fatal("raw payload in history")
+	}
+}
+
+func TestToolUpdateWithoutKindKeepsCommandAndDiff(t *testing.T) {
+	var rows []executor.Entry
+	calls := map[string]*TrackedTool{}
+	now := time.Now()
+	ApplyToolUpdate("", &rows, calls, ToolUpdate{ToolCallID: "run", Kind: "execute", RawInput: json.RawMessage(`{"cmd":"echo ok"}`)}, now)
+	_, out := ApplyToolUpdate("", &rows, calls, ToolUpdate{ToolCallID: "run", Status: "completed", RawOutput: json.RawMessage(`"ok"`)}, now)
+	if rows[0].Tool.Target != "echo ok" || out != "ok" {
+		t.Fatal("missing command detail")
+	}
+	ApplyToolUpdate("", &rows, calls, ToolUpdate{ToolCallID: "d", Content: []json.RawMessage{json.RawMessage(`{"type":"diff","path":"example","oldText":"a","newText":"b"}`)}}, now)
+	if rows[1].Tool.Diff == "" {
+		t.Fatal("lost explicit diff when kind was omitted")
+	}
+}
