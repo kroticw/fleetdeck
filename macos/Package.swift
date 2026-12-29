@@ -10,10 +10,11 @@ let package = Package(
         .executable(name: "fleetdeck-spike", targets: ["FleetdeckSpike"]),
     ],
     dependencies: [
+        .package(url: "https://github.com/zaidmukaddam/swift-ai-sdk.git", exact: "0.3.0"),
         .package(url: "https://github.com/migueldeicaza/SwiftTerm", from: "1.15.0"),
     ],
     targets: [
-        .target(name: "FleetdeckCore"),
+        .target(name: "FleetdeckCore", dependencies: [.product(name: "AI", package: "swift-ai-sdk")]),
         .target(name: "FleetdeckGoExports"),
         .target(name: "FleetdeckWindowKit", dependencies: ["FleetdeckCore", "FleetdeckGoExports", "SwiftTerm"]),
         .executableTarget(

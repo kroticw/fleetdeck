@@ -94,15 +94,18 @@ func Discover(ctx context.Context, socket string, managed map[string]bool) ([]Ex
 }
 
 func ExternalHistory(ctx context.Context, socket, id, cursor string) (History, error) {
+	return ReadThreadPage(ctx, socket, Record{ThreadID: id}, cursor, 25)
+}
+
+// ReadThreadPage reads a saved thread without resuming it or claiming any
+// server requests. Each size retry gets a fresh, disposable connection.
+func ReadThreadPage(ctx context.Context, socket string, r Record, cursor string, limit int) (History, error) {
+	id := r.ThreadID
 	if _, _, err := executor.ParseKey("codex:" + id); err != nil {
 		return History{}, err
 	}
-	c, err := openNativeControl(ctx, socket, func(nativeMessage) {})
-	if err != nil {
-		return History{}, err
-	}
-	defer c.Close()
-	h, err := readHistory(ctx, c, id, cursor, 25)
+	c := &nativeControl{historySocket: socket}
+	h, err := readHistoryForRecord(ctx, c, r, cursor, limit, nil)
 	var rpc *nativeRPCError
 	if cursor == "" && errors.As(err, &rpc) && rpc.Code == -32600 && rpc.Message == "thread "+id+" is not materialized yet; thread/turns/list is unavailable before first user message" {
 		return History{Entries: []executor.Entry{}}, nil

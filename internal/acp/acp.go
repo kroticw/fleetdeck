@@ -155,6 +155,8 @@ type TrackedTool struct {
 	Index     int
 	StartedAt time.Time
 	Output    string
+	arguments string
+	result    string
 }
 
 const maxRetainedToolOutput = 256 << 10
@@ -170,8 +172,39 @@ func ApplyToolUpdate(cwd string, entries *[]executor.Entry, tracked map[string]*
 	if contentDiff != "" {
 		diff, add, del, trunc = contentDiff, cAdd, cDel, cTrunc
 	}
+	// The start event carries arguments, the completion often only a
+	// result. Neither payload may enter the serialized conversation.
+	var arguments, result string
+	tr := tracked[u.ToolCallID]
+	generic := category == "tool"
+	if tr != nil && tr.Index >= 0 && tr.Index < len(*entries) {
+		prior := (*entries)[tr.Index]
+		generic = generic && strings.HasPrefix(prior.Text, "tool ")
+	}
+	if generic {
+		if tr != nil {
+			arguments, result = tr.arguments, tr.result
+		}
+		if input := executor.InspectionValue(u.RawInput); input != "" {
+			arguments = input
+		}
+		if value := executor.InspectionValue(u.RawOutput); value != "" {
+			result = value
+		} else if outText != "" {
+			raw, _ := json.Marshal(outText)
+			result = executor.InspectionValue(raw)
+		}
+		if tr != nil {
+			tr.arguments, tr.result = arguments, result
+		}
+		// Keep explicit ACP locations and diffs even if the kind is
+		// omitted, but never copy generic input fields to a persisted row.
+		target, _, _, _, _ = inspectToolInput(cwd, category, u.Title, nil, u.Locations)
+		diff, add, del, trunc = contentDiff, cAdd, cDel, cTrunc
+		outText = executor.ToolInspection(arguments, result)
+	}
 	var errTail string
-	if status == "failed" && outText != "" {
+	if !generic && status == "failed" && outText != "" {
 		errTail = executor.ExtractErrorTail(outText)
 	}
 	if len(outText) > maxRetainedToolOutput {
@@ -187,6 +220,10 @@ func ApplyToolUpdate(cwd string, entries *[]executor.Entry, tracked map[string]*
 			}
 			if e.Tool == nil {
 				e.Tool = &executor.ToolDetail{Category: oldCat, Status: oldState}
+			} else {
+				// A live page may still reference the previous tool state.
+				detail := *e.Tool
+				e.Tool = &detail
 			}
 			if category != "tool" {
 				e.Tool.Category = category
@@ -258,7 +295,7 @@ func ApplyToolUpdate(cwd string, entries *[]executor.Entry, tracked map[string]*
 	})
 	idx := len(*entries) - 1
 	if u.ToolCallID != "" && tracked != nil {
-		tracked[u.ToolCallID] = &TrackedTool{Index: idx, StartedAt: now, Output: redactedOut}
+		tracked[u.ToolCallID] = &TrackedTool{Index: idx, StartedAt: now, Output: redactedOut, arguments: arguments, result: result}
 	}
 	return idx, redactedOut
 }

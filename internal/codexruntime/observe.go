@@ -3,6 +3,7 @@ package codexruntime
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -14,13 +15,15 @@ import (
 // observer keeps the latest thread status Codex reported and when. Without a
 // live connection nothing is known: activity and NeedsHuman become unknown.
 type observer struct {
-	mu        sync.Mutex
-	cwd       string
-	connected bool
-	status    string
-	flags     []string
-	at        time.Time
-	context   *ContextUse
+	savePartial  func(string, string, executor.Entry) error
+	chatWatchers map[*chatWatch]struct{}
+	mu           sync.Mutex
+	cwd          string
+	connected    bool
+	status       string
+	flags        []string
+	at           time.Time
+	context      *ContextUse
 	// primary and secondary are the account's limit windows; limitsAt is
 	// when either was last reported.
 	primary, secondary *LimitWindow
@@ -135,6 +138,10 @@ type threadStatus struct {
 // threads' events, including a subagent's.
 func (o *observer) handle(m nativeMessage) {
 	switch m.Method {
+	case "turn/started", "turn/completed", "thread/status/changed", "item/started", "item/completed", "item/agentMessage/delta", "item/reasoning/summaryTextDelta":
+		defer o.signalChat()
+	}
+	switch m.Method {
 	case "thread/tokenUsage/updated":
 		var p struct {
 			TokenUsage struct {
@@ -182,13 +189,31 @@ func (o *observer) handle(m nativeMessage) {
 		}
 		return
 	case "turn/completed":
+		var p struct{ Turn struct{ ID, Status string } }
+		if json.Unmarshal(m.Params, &p) != nil {
+			return
+		}
 		o.mu.Lock()
+		if p.Turn.ID != "" && p.Turn.ID != o.activeTurn {
+			o.mu.Unlock()
+			return
+		}
+		if (p.Turn.Status == "interrupted" || p.Turn.Status == "failed") && o.savePartial != nil {
+			for _, e := range slices.Backward(o.liveItems) {
+				if e.Role == "assistant" && e.Streaming && e.Text != "" {
+					if err := o.savePartial(o.threadID, o.activeTurn, e); err != nil {
+						slog.Warn("cannot save interrupted assistant reply", "error", err)
+					}
+					break
+				}
+			}
+		}
 		o.activeTurn = ""
 		o.turnStarted = 0
 		o.liveItems = nil
 		o.mu.Unlock()
 		return
-	case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
+	case "item/reasoning/summaryTextDelta":
 		var p struct {
 			ItemID string `json:"itemId"`
 			Delta  string `json:"delta"`
@@ -264,6 +289,10 @@ func (o *observer) handle(m nativeMessage) {
 					return old.ID == e.ID && e.ID != ""
 				})
 				if idx >= 0 {
+					old := o.liveItems[idx]
+					if old.Role == "assistant" && old.Streaming && e.Text == "" {
+						e = old
+					}
 					o.liveItems[idx] = e
 				} else {
 					o.liveItems = append(o.liveItems, e)
@@ -293,8 +322,15 @@ func (o *observer) handle(m nativeMessage) {
 func (o *observer) set(s threadStatus) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	// A fresh read after a disconnect can be the only evidence that the
+	// old turn ended while notifications were unavailable.
+	if !o.connected && s.Type != "active" {
+		o.activeTurn = ""
+		o.turnStarted = 0
+	}
 	o.connected, o.status, o.flags, o.at = true, s.Type, s.ActiveFlags, time.Now().UTC()
-	if s.Type != "active" {
+	// Idle can arrive before turn/completed, which still needs the text.
+	if s.Type != "active" && o.activeTurn == "" {
 		o.liveItems = nil
 	}
 }
@@ -547,7 +583,7 @@ func (o *observer) setSessionConfig(threadID, sandbox, approvalPolicy string) {
 func (o *observer) chatState() (controls executor.ChatControls, live []executor.Entry, activeTurn string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	working := o.connected && o.status == "active"
+	working := o.connected && (o.status == "active" || o.activeTurn != "")
 	var efforts []string
 	for _, m := range o.models {
 		if m.ModelID == o.model && len(m.Efforts) > 0 {
@@ -656,6 +692,7 @@ func (l *nativeLink) connect(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	c.historySocket = l.socket
 	c.own(l.thread)
 	if err := c.call(ctx, "thread/resume", l.resume, nil); err != nil {
 		c.Close()

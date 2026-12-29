@@ -100,3 +100,12 @@ func TestClaudeUnchangedJournalReusesParsedRows(t *testing.T) {
 		t.Fatal(reads)
 	}
 }
+
+func TestMemoryReferenceIsHiddenOnlyInAssistantMetadata(t *testing.T) {
+	const meta = "<oai-mem-citation>\n<citation_entries>\nfile.md:1|note=[context]\n</citation_entries>\n</oai-mem-citation>"
+	rows := []executor.Entry{{Role: "user", Text: meta}, {Role: "assistant", Text: "answer\n\n" + meta}, {Role: "assistant", Text: "literal <oai-mem-citation> tag"}}
+	prepareConversation(rows)
+	if rows[0].Text != meta || rows[1].Text != "answer" || rows[2].Text != "literal <oai-mem-citation> tag" {
+		t.Fatal("citation visibility")
+	}
+}

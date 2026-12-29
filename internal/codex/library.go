@@ -99,6 +99,10 @@ func localThread(root *os.Root, path string) (codexruntime.ExternalThread, *os.F
 }
 
 func LocalHistory(ctx context.Context, home, id, cursor string) (codexruntime.History, error) {
+	return LocalHistoryWithPartials(ctx, home, id, cursor, nil)
+}
+
+func LocalHistoryWithPartials(ctx context.Context, home, id, cursor string, partial func(string) (executor.Entry, bool)) (codexruntime.History, error) {
 	var h codexruntime.History
 	if _, _, err := executor.ParseKey("codex:" + id); err != nil {
 		return h, err
@@ -128,7 +132,7 @@ func LocalHistory(ctx context.Context, home, id, cursor string) (codexruntime.Hi
 			return h, executor.ErrConflict
 		}
 	}
-	entries, next, err := transcript.CodexPage(ctx, f, end)
+	entries, next, err := transcript.CodexPageWithPartials(ctx, f, end, partial)
 	h.Entries = entries
 	if next > 0 {
 		h.Next = strconv.FormatInt(next, 10)

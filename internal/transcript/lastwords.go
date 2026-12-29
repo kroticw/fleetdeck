@@ -182,9 +182,40 @@ func CodexPreview(f *os.File) string {
 	return ""
 }
 
-// CodexPage reads only visible text from the part of a rollout before end.
+// Journal tools are summaries only. Do not copy command input, environment,
+// raw tool output or hidden model content into the conversation.
+func journalTool(line []byte) *executor.ToolDetail {
+	var r struct {
+		Payload struct{ Type, Name, Status string }
+	}
+	if json.Unmarshal(line, &r) != nil || (r.Payload.Type != "function_call" && r.Payload.Type != "custom_tool_call") {
+		return nil
+	}
+	category, name := "tool", "Tool"
+	switch r.Payload.Name {
+	case "exec", "exec_command", "shell_command", "shell":
+		category, name = "execute", "Command"
+	case "apply_patch":
+		category, name = "edit", "Patch"
+	case "read_file":
+		category, name = "read", "Read"
+	}
+	status := "unknown"
+	if r.Payload.Status == "completed" || r.Payload.Status == "failed" {
+		status = r.Payload.Status
+	}
+	return &executor.ToolDetail{Category: category, Name: name, Status: status}
+}
+
+// CodexPage reads visible messages and safe action summaries before end.
 // The byte cursor remains stable when Desktop appends to the conversation.
 func CodexPage(ctx context.Context, f *os.File, end int64) ([]executor.Entry, int64, error) {
+	return CodexPageWithPartials(ctx, f, end, nil)
+}
+
+// CodexPageWithPartials anchors saved fragments to the exact abort marker,
+// keeping the ordinary byte cursor even when more turns have followed.
+func CodexPageWithPartials(ctx context.Context, f *os.File, end int64, partial func(string) (executor.Entry, bool)) ([]executor.Entry, int64, error) {
 	var entries []executor.Entry
 	var next int64
 	pos := end
@@ -200,18 +231,42 @@ func CodexPage(ctx context.Context, f *os.File, end int64) ([]executor.Entry, in
 			return true
 		}
 		pos -= int64(len(line) + 1)
+		if partial != nil && bytes.Contains(line, []byte("turn_aborted")) {
+			var event struct {
+				Type    string
+				Payload struct {
+					Type string
+					Turn string `json:"turn_id"`
+				}
+			}
+			if json.Unmarshal(line, &event) == nil && event.Type == "event_msg" && event.Payload.Type == "turn_aborted" && event.Payload.Turn != "" {
+				if entry, ok := partial(event.Payload.Turn); ok {
+					if len(entries) == 25 {
+						next = pos + int64(len(line)+1)
+						return true
+					}
+					entries = append(entries, entry)
+				}
+				return false
+			}
+		}
 		if !bytes.Contains(line, []byte(`"response_item"`)) {
 			return false
 		}
 		role, text := dialogueMessage(line)
+		var tool *executor.ToolDetail
 		if role == "" {
-			return false
+			tool = journalTool(line)
+			if tool == nil {
+				return false
+			}
+			role, text = "tool", tool.Category+" "+tool.Status
 		}
 		if len(entries) == 25 {
 			next = pos + int64(len(line)+1)
 			return true
 		}
-		entries = append(entries, executor.Entry{Role: role, Text: cut(text, 16000)})
+		entries = append(entries, executor.Entry{ID: fmt.Sprintf("row-codex-%d", pos), Role: role, Text: cut(text, 16000), Tool: tool})
 		return false
 	})
 	slices.Reverse(entries)

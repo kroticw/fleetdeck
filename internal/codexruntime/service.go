@@ -149,7 +149,7 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 			return fmt.Errorf("start Codex app-server: %w", err)
 		}
 	}
-	obs := &observer{cwd: record.CWD}
+	obs := &observer{cwd: record.CWD, savePartial: owner.savePartial}
 	if m, ok := spec.Thread["model"].(string); ok {
 		obs.model = m
 	}
@@ -165,6 +165,7 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 	if err != nil {
 		return fmt.Errorf("connect to Codex app-server: %w", err)
 	}
+	native.historySocket = spec.NativeSocket
 	link := &nativeLink{current: native, socket: spec.NativeSocket, obs: obs}
 	defer link.Close()
 	if err := registerThread(ctx, native, state, spec.Thread); err != nil {
@@ -218,6 +219,8 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 			}
 			context, limits := obs.usage()
 			return Status{Lifecycle: current.Lifecycle, ThreadID: current.ThreadID, Native: nerr == nil, Terminal: !isDone(term.done), Activity: activity, NeedsHuman: needs, ObservedAt: at, Context: context, Limits: limits}, nil
+		case "chat.watch":
+			return obs.watchChat(), nil
 		case "terminal.attach":
 			var req struct {
 				Offset *uint64 `json:"offset"`
@@ -263,8 +266,11 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 				return nil, ErrInvalidFrame
 			}
 			ctrl, _, _ := obs.chatState()
-			obs.recordUserTurn(req.OperationID, req.Text, 0)
-			return deliverRich(ctx, native, state, req.OperationID, req.Text, nil, ctrl.Model, ctrl.Effort)
+			rec, err := deliverRich(ctx, native, state, req.OperationID, req.Text, nil, ctrl.Model, ctrl.Effort)
+			if err == nil && rec.State == executor.Accepted {
+				obs.recordUserTurn(req.OperationID, req.Text, 0)
+			}
+			return rec, err
 		case "steer":
 			var req struct {
 				OperationID string               `json:"operationId"`
@@ -275,12 +281,21 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 				return nil, ErrInvalidFrame
 			}
 			_, _, activeTurn := obs.chatState()
-			obs.recordUserTurn(req.OperationID, req.Text, len(req.Images))
-			return steer(ctx, native, record.ThreadID, activeTurn, req.OperationID, req.Text, req.Images)
+			if err := executor.ValidateChatImages(req.Images); err != nil {
+				return nil, err
+			}
+			rec, err := steer(ctx, native, record.ThreadID, activeTurn, req.OperationID, req.Text, req.Images)
+			if err == nil {
+				obs.recordUserTurn(req.OperationID, req.Text, len(req.Images))
+			}
+			return rec, err
 		case "chat.action":
 			var q executor.ChatAction
 			if json.Unmarshal(params, &q) != nil {
 				return nil, ErrInvalidFrame
+			}
+			if err := executor.ValidateChatImages(q.Images); err != nil {
+				return nil, err
 			}
 			if q.Interrupt {
 				active, err := activeTurns(ctx, native, record.ThreadID)
@@ -327,13 +342,28 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 				op = rand.Text()
 			}
 			ctrl, _, activeTurn := obs.chatState()
-			obs.recordUserTurn(op, q.Text, len(q.Images))
-			if q.Mode == "steer" && ctrl.Working && activeTurn != "" {
+			if q.Mode == "steer" {
+				if !ctrl.Working || activeTurn == "" {
+					return nil, executor.ErrConflict
+				}
 				_, err := steer(ctx, native, record.ThreadID, activeTurn, op, q.Text, q.Images)
+				if err == nil {
+					obs.recordUserTurn(op, q.Text, len(q.Images))
+				}
 				return struct{}{}, err
 			}
-			_, err := deliverRich(ctx, native, state, op, q.Text, q.Images, ctrl.Model, ctrl.Effort)
-			return struct{}{}, err
+			receipt, err := deliverRich(ctx, native, state, op, q.Text, q.Images, ctrl.Model, ctrl.Effort)
+			if err != nil {
+				return nil, err
+			}
+			if receipt.State == executor.Failed {
+				return nil, executor.ErrConflict
+			}
+			if receipt.State != executor.Accepted {
+				return nil, executor.ErrDeliveryUnknown
+			}
+			obs.recordUserTurn(op, q.Text, len(q.Images))
+			return struct{}{}, nil
 		case "tool.output":
 			var itemID string
 			if json.Unmarshal(params, &itemID) != nil || itemID == "" {
@@ -344,6 +374,9 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 				return nil, executor.ErrUnsupported
 			}
 			return out, nil
+		case "chat.live":
+			ctrl, entries, _ := obs.chatState()
+			return History{Controls: &ctrl, Entries: entries}, nil
 		case "history":
 			var req struct {
 				Cursor string `json:"cursor"`
@@ -353,7 +386,7 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 				return nil, ErrInvalidFrame
 			}
 			outs := map[string]string{}
-			h, herr := readHistoryWithCWD(ctx, native, record.ThreadID, record.CWD, req.Cursor, req.Limit, outs)
+			h, herr := readStoredHistory(ctx, native, store, state.snapshot(), req.Cursor, min(req.Limit, 10), outs)
 			if herr != nil {
 				return h, herr
 			}
@@ -363,14 +396,19 @@ func Serve(ctx context.Context, spec ServiceSpec) (err error) {
 			if req.Cursor == "" {
 				ctrl, live, _ := obs.chatState()
 				if ctrl.Working {
-					seen := map[string]bool{}
-					for _, e := range h.Entries {
+					seen := make(map[string]int, len(h.Entries))
+					for i, e := range h.Entries {
 						if e.ID != "" {
-							seen[e.ID] = true
+							seen[e.ID] = i
 						}
 					}
 					for _, le := range live {
-						if le.ID != "" && seen[le.ID] {
+						if i, ok := seen[le.ID]; ok {
+							// Reopening mid-turn may read a shorter snapshot
+							// than the fragments already received on the watch.
+							if le.Role == "assistant" && le.Streaming && strings.HasPrefix(le.Text, h.Entries[i].Text) {
+								h.Entries[i] = le
+							}
 							continue
 						}
 						h.Entries = append(h.Entries, le)

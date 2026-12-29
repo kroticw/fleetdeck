@@ -425,12 +425,19 @@ private struct Screen: View {
         let t = model.strings
         switch model.screen {
         case .terminal(let short):
-            if !model.pending.terminalMode, let api = model.endpoints {
+            // ExecutorChat owns both views. Replacing it with a terminal
+            // here would discard the live reply, draft and start time.
+            if let api = model.endpoints {
+                let showingTerminal = model.pending.terminalMode
                 ExecutorChat(short: short, endpoints: api, strings: t, snapshot: model.snapshot,
                              pending: model.pending, terminal: model.terminal,
                              placed: { model.placed($0) },
                              onOpenCard: { model.call("fleetdeckOpen", ["kind": "card", "path": $0]) })
                     .id("chat:\(short)")
+                    .onGeometryChange(for: CGRect?.self) { proxy in
+                        showingTerminal ? proxy.frame(in: .named(space)) : nil
+                    } action: { model.terminalBox = $0 }
+                    .onDisappear { model.terminalBox = nil }
             } else if let terminal = model.terminal {
                 TerminalHost(terminal: terminal) { model.placed($0) }
                     .id(ObjectIdentifier(terminal))

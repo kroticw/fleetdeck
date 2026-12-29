@@ -66,7 +66,7 @@ final class CardSheetModel {
     let dockRequests = RequestModel()
     private(set) var terminal: LiveTerminal?
     private(set) var attached = false
-    private(set) var resuming = false
+    var resuming: Bool { dockRequests.resumingTerminal }
     private(set) var resumeError = ""
     var selectedDockSession = ""
     private(set) var teamDiffPreview: TeamDiffSummary?
@@ -481,7 +481,8 @@ final class CardSheetModel {
             items.flatMap { item -> [String] in
                 switch item {
                 case .image(let url, _): [url]
-                case .bold(let inner), .cardLink(_, let inner), .docLink(_, let inner), .missingLink(let inner, _): walk(inner)
+                case .children(let blocks): imageURLs(blocks)
+                case .italic(let inner), .strike(let inner), .bold(let inner), .cardLink(_, let inner), .docLink(_, let inner), .missingLink(let inner, _): walk(inner)
                 default: []
                 }
             }
@@ -489,6 +490,7 @@ final class CardSheetModel {
         return blocks.flatMap { block -> [String] in
             switch block {
             case .heading(_, let items), .paragraph(let items): walk(items)
+            case .quote(let body): imageURLs(body)
             case .list(_, _, let items): items.flatMap(walk)
             case .table(let header, _, let rows): header.flatMap(walk) + rows.flatMap { $0.flatMap(walk) }
             case .code: []
@@ -541,20 +543,33 @@ final class CardSheetModel {
     /// Attaches a terminal when the place is open and its author live, and
     /// again only when the author changes; lets it go otherwise.
     func refreshDock() {
-        guard let author, let state = authorState, dockOpen, CardDock.hasTerminal(state) else {
+        guard let author, let state = authorState, dockOpen, let endpoints,
+              state == .stopped || CardDock.hasTerminal(state) else {
             stopTerminal()
             return
         }
-        if attachedShort == author.short {
-            dockRequests.strings = strings
+        let sameSession = attachedShort == author.short
+        if !sameSession || (state == .stopped && terminal != nil) {
+            stopTerminal()
+            attachedShort = author.short
+            dockRequests.bind(author.short, endpoints, strings)
+        }
+        dockRequests.strings = strings
+        // Keep the chat and its draft bound while the terminal is absent.
+        guard state != .stopped else { return }
+        if terminal != nil {
             dockRequests.pollRequests(snapshot)
             return flipOnStand()
         }
-        stopTerminal()
-        guard let endpoints else { return }
-        attachedShort = author.short
-        dockRequests.bind(author.short, endpoints, strings)
-        dockRequests.configure(snapshot)
+        if sameSession {
+            if dockRequests.resumingTerminal {
+                dockRequests.switchView(to: "terminal")
+            }
+            dockRequests.resumingTerminal = false
+            resumeError = ""
+        } else {
+            dockRequests.configure(snapshot)
+        }
         // No reconnect, as the page's xterm: folding and opening attaches anew.
         let made = LiveTerminal(endpoints: endpoints, short: author.short, reconnect: false, fontKey: dockFontKey,
                                 strings: strings, palette: TerminalPalette(themeChoice: themeChoice, snapshot: snapshot))
@@ -588,6 +603,7 @@ final class CardSheetModel {
 
     private func stopTerminal() {
         dockRequests.reset()
+        resumeError = ""
         attachedShort = ""
         attached = false
         guard let terminal else { return }
@@ -600,15 +616,19 @@ final class CardSheetModel {
     }
 
     func resume() {
-        guard !resuming, let client, let short = author?.short else { return }
-        resuming = true
+        guard !resuming, !dockRequests.resumingChat, authorState == .stopped,
+              let client, let short = author?.short else { return }
+        dockRequests.resumingTerminal = true
         resumeError = ""
         tasks.run { [weak self] in
-            var failed = ""
-            do throws(Refusal) { try await client.resume(short: short) } catch { failed = error.text }
-            guard let self, !Task.isCancelled else { return }
-            resuming = false
-            resumeError = failed
+            do throws(Refusal) {
+                try await client.resume(short: short)
+                // refreshDock opens the terminal once the live snapshot arrives.
+            } catch {
+                guard let self, !Task.isCancelled, attachedShort == short, resuming else { return }
+                dockRequests.resumingTerminal = false
+                resumeError = error.text
+            }
         }
     }
 
@@ -1695,7 +1715,18 @@ private struct DockHandle: View {
     private func controls(_ t: Strings, _ room: Bool) -> some View {
         HStack(spacing: Design.gap) {
             if model.dockOpen, model.author != nil {
-                SessionViewToggle(model: model.dockRequests, strings: t)
+                if model.authorState == .stopped {
+                    Button {
+                        model.resume()
+                    } label: {
+                        Label(t[model.resuming ? "dock_resuming" : "resume"], systemImage: "terminal")
+                    }
+                    .buttonStyle(CapsuleButtonStyle(height: Design.button, primary: true))
+                    .disabled(model.resuming || model.dockRequests.resumingChat)
+                    .help(t["resume_hint"])
+                } else {
+                    SessionViewToggle(model: model.dockRequests, strings: t)
+                }
             }
             HStack(spacing: 2) {
                 Button("⬓") { model.choose(.bottom) }
@@ -1721,12 +1752,15 @@ private struct DockBody: View {
         let t = model.strings
         let state = model.authorState ?? .unknown
         Group {
-            if CardDock.hasTerminal(state) || (state == .stopped && !model.dockRequests.terminalMode) {
+            if CardDock.hasTerminal(state) || state == .stopped {
                 if let leadShort = model.author?.short, let api = model.endpoints {
                     let jobs = (model.card?.id).flatMap { model.snapshot?.teams[$0]?.jobs } ?? []
                     let activeShort = (!model.selectedDockSession.isEmpty && jobs.contains { $0.session == model.selectedDockSession })
                         ? model.selectedDockSession : leadShort
                     VStack(spacing: 0) {
+                        if !model.resumeError.isEmpty {
+                            Text(model.resumeError).font(Design.ui(Design.fsXs)).foregroundStyle(Design.danger)
+                        }
                         if !jobs.isEmpty {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 6) {
@@ -1757,13 +1791,6 @@ private struct DockBody: View {
             } else {
                 VStack(alignment: .leading, spacing: Design.gap) {
                     switch state {
-                    case .stopped:
-                        Text(t["dock_stopped_note"]).foregroundStyle(Design.textMuted).fixedSize(horizontal: false, vertical: true)
-                        Button(model.resuming ? t["dock_resuming"] : t["dock_resume"]) { model.resume() }
-                            .buttonStyle(CapsuleButtonStyle(height: Design.button, primary: true)).disabled(model.resuming)
-                        if !model.resumeError.isEmpty {
-                            Text(model.resumeError).font(Design.ui(Design.fsXs)).foregroundStyle(Design.danger)
-                        }
                     case .dead, .unknown:
                         Text(t["dock_gone"]).foregroundStyle(Design.textMuted)
                         Button(t["dock_write_orchestrator"]) { model.toOrchestrator() }
@@ -1863,7 +1890,10 @@ private final class NativeCardSheet {
     func key(_ event: NSEvent) -> Bool {
         guard let responder = ours(event) else { return false }
         if event.keyCode == 53 {
-            if let input = responder as? ChatTextView, input.hasMarkedText() { return false }
+            if let input = responder as? ChatTextView {
+                if input.hasMarkedText() { return false }
+                if input.keyAction?(event) == true { return true }
+            }
             if model.dockRequests.chatDraft?.dismissMenu() == true { return true }
         }
         let inTerminal = (model.terminal.map { (responder as? NSView)?.isDescendant(of: $0) ?? false }) ?? false
@@ -2057,6 +2087,58 @@ public func testNativeCardRun(_ pointer: UnsafeMutableRawPointer, _ command: Uns
     let text = autoreleasepool {
         MainActor.assumeIsolated {
             let made = cardSheet(pointer)
+            if command == "quote-layout" {
+                // TextKit can keep the paragraph attributes but omit the
+                // border and padding from the actual line fragments.
+                let blocks = Markdown.parse("before\n\n> quoted words with a long continuation ending\n\nafter")
+                for style in [MarkdownStyle.doc, .card] {
+                    let view = BodyTextView()
+                    view.textStorage?.setAttributedString(MarkdownRenderer.render(blocks, images: [:], style: style))
+                    guard let manager = view.layoutManager, let container = view.textContainer else { return "no layout" }
+                    let rendered = view.string as NSString
+                    func left(_ word: String) -> CGFloat {
+                        let range = rendered.range(of: word)
+                        guard range.location != NSNotFound else { return -1 }
+                        let glyphs = manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+                        return manager.boundingRect(forGlyphRange: glyphs, in: container).minX
+                    }
+                    for width: CGFloat in [180, 580] {
+                        view.frame = CGRect(x: 0, y: 0, width: width, height: 500)
+                        _ = view.height(for: width)
+                        guard left("quoted") >= 10, left("ending") >= 10, left("after") == left("before") else {
+                            return "missing or leaking quote indent at width \(width)"
+                        }
+                    }
+                }
+                return "ok"
+            }
+            if command == "resume-terminal" {
+                made.model.resume()
+                return "requested"
+            }
+            if command == "dock-mode" {
+                return made.model.dockRequests.terminalMode ? "terminal" : "chat"
+            }
+            if command == "write-draft" {
+                guard let draft = made.model.dockRequests.chatDraft else { return "no editor" }
+                draft.text = "hello"
+                return "written"
+            }
+            if command == "submit-draft" {
+                func input(_ view: NSView) -> ChatTextView? {
+                    if let text = view as? ChatTextView { return text }
+                    for child in view.subviews {
+                        if let text = input(child) { return text }
+                    }
+                    return nil
+                }
+                guard let field = input(made.host), field.string == "hello", field.isEditable,
+                      let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                   windowNumber: 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+                                                   isARepeat: false, keyCode: 36) else { return "editor unavailable" }
+                field.keyDown(with: event)
+                return "submitted"
+            }
             if command == "chat-escape" {
                 return probeChatEscape(made.host, made.model.dockRequests, made.key)
             }

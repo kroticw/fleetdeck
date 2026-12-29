@@ -12,6 +12,14 @@ Run `go test -count=1 -v ./scripts/codexprobe -run 'TestControlLive(SharedThread
 
 `TestControlLiveBoardRoot` used the separate root reported by the API in `command/exec` with implicit temp grants excluded. The command wrote a disposable card and review reply. It failed under read-only access and without the grant. Terminal launch adds `--add-dir` under the same explicit opt-in. These checks use no inference. Native tool calls and permission answers are exercised with protocol fixtures. A live model, an actual Desktop client and a write initiated by a model still require end-to-end checks.
 
+## Chat recovery after an update
+
+The v1 runtime handshake advertises an optional `chatVersion`. An absent field selects the old plain-text `send` method before any write. Never retry an ambiguous submission. The main window checks the saved process identity, thread, pending requests and native turns before requesting `shutdown`. It waits for the original owner to persist a stopped record and reuses its thread and operation journal. Shared development windows and test stands do not migrate processes.
+
+Read full turn pages on a separate connection. Halve a page that exceeds 8 MiB and preserve the cursor. The mapped page also needs space for controls in the 1 MiB runtime response. A single oversized turn falls back to available local messages and tool summaries with a separate `local:` byte cursor. While the chat is open, `chat.live` reads the observer instead of loading full turns on every tick. Only chat and steering requests can use a 9 MiB runtime frame to carry 6 MiB of base64-encoded image input plus metadata. For older runtimes, the panel reads the saved thread directly with `thread/turns/list` on a disposable connection and uses the accepted turn ID to correlate the initial user message. The compatibility reader never resumes the thread or claims approvals.
+
+The optional `chatWatch` capability enables `chat.watch` on the authenticated runtime socket. An open session feed shares one read-only subscription across its views. The runtime signals changes with empty frames, and the panel reads `chat.live` immediately. Signals may coalesce while a read is in progress. A watch carries no terminal data, takes no input lease and ends when the last view closes. Without the capability, polling remains available. The legacy active-turn check runs at a 200 ms interval plus read time and can miss short-lived intermediate states. Only provider-published reasoning summaries are shown.
+
 ## Local context fallback
 
 When a live runtime has no context reading, Fleetdeck looks for the newest valid token count in the last 4 MiB of the thread's local journal. It reads backwards in disjoint blocks starting at 64 KiB, joining split lines before parsing them. A partial final record does not hide an earlier valid one. Reads of different journals can proceed independently. A cached reading belongs to one file identity, size and modification time.

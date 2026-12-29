@@ -296,6 +296,7 @@ func (d Deps) handleResume(w http.ResponseWriter, r *http.Request) {
 	err := d.ResumeSession(key)
 	switch {
 	case err == nil:
+		d.changed()
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, ErrSessionNotResumable):
 		// Not a bad gateway: nothing upstream failed. This session cannot

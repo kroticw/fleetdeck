@@ -107,15 +107,20 @@ func Knowledge(lang string) ([]byte, error) {
 // Paths are the places the orchestrator is told about: the panel's board, its
 // documentation directories and its configuration file.
 type Paths struct {
-	Board  string
-	Docs   []string
-	Config string
+	// BriefFile isolates the dev wizard without changing the documentation it describes.
+	BriefFile string
+	Board     string
+	Docs      []string
+	Config    string
 }
 
 // BriefPath is where the brief is written: the first documentation directory,
 // which the panel's documentation section shows, or the board when the panel
 // has no documentation directory.
 func BriefPath(p Paths) string {
+	if p.BriefFile != "" {
+		return p.BriefFile
+	}
 	if len(p.Docs) > 0 {
 		return filepath.Join(p.Docs[0], briefName)
 	}

@@ -122,6 +122,10 @@ func (d Deps) handleConversation(w http.ResponseWriter, r *http.Request) {
 	if !decodeBodyLimit(w, r, &q, limit) {
 		return
 	}
+	if provider == executor.Codex && executor.ValidateChatImages(q.Images) != nil {
+		fail(w, http.StatusBadRequest, executor.ErrChatImages.Error())
+		return
+	}
 	rich := q.Model != "" || q.Effort != "" || q.Permission != "" || len(q.Images) > 0
 	if rich && q.Interrupt {
 		fail(w, http.StatusBadRequest, "invalid chat action")

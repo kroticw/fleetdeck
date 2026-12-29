@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/kroticw/fleetdeck/internal/board"
+	"github.com/kroticw/fleetdeck/internal/codexruntime"
+	"github.com/kroticw/fleetdeck/internal/config"
 	"github.com/kroticw/fleetdeck/internal/daemon"
 	"github.com/kroticw/fleetdeck/internal/executor"
 	"github.com/kroticw/fleetdeck/internal/mcpbridge"
@@ -80,7 +82,7 @@ func TestChatBridgeMCPToolsForOrchestratorAndCrossReviewer(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := runOpts{teams: teams}
-	b := newChatBridge(t.Context(), o)
+	b := newChatBridge(t.Context(), o, config.Default)
 
 	d := server.Deps{
 		Fleet: func(_ string) (server.FleetDeps, error) {
@@ -163,7 +165,7 @@ func TestChatBridgeSlashCommandsAndSessionMeta(t *testing.T) {
 	cfg, _ := settingsFixture(t)
 	collector := cfg.collector
 	o := runOpts{standSocket: "stand"}
-	b := newChatBridge(t.Context(), o)
+	b := newChatBridge(t.Context(), o, config.Default)
 	o.bridge = b
 
 	sessKey := "codex:01a1a6d4-90a4-70f3-9130-a59ec873d0ba"
@@ -252,4 +254,206 @@ func TestChatBridgeSlashCommandsAndSessionMeta(t *testing.T) {
 	if len(pageCleared.Entries) != 0 {
 		t.Fatalf("expected /clear to remove notices, got %+v", pageCleared.Entries)
 	}
+}
+
+func TestCodexJournalContinuationKeepsItsOwnCursor(t *testing.T) {
+	const thread = "01a1a6d4-90a4-70f3-9130-a59ec873d0ba"
+	const session = "codex:01a1a6d4-90a4-70f3-9130-a59ec873d0bb"
+	home := t.TempDir()
+	dir := filepath.Join(home, "sessions", "2026", "12", "13")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	data := `{"type":"session_meta","payload":{"id":"` + thread + `","cwd":"/repo","source":"vscode"}}` + "\n" +
+		strings.Repeat(`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}}`+"\n", 32)
+	if err := os.WriteFile(filepath.Join(dir, "rollout-date-"+thread+".jsonl"), []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	o := runOpts{configPath: filepath.Join(home, "config.yaml"), standSocket: "stand"}
+	o.bridge = newChatBridge(t.Context(), o, config.Default)
+	store, err := codexruntime.OpenStore(o.runtimeDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	owner, err := store.Acquire(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = owner.Close() }()
+	if err = owner.Save(codexruntime.Record{Key: session, Version: 1, PID: 1, Nonce: strings.Repeat("a", 40), CreatedAt: time.Now(), Role: executor.Standalone, CWD: home, ThreadID: thread, Lifecycle: "stopped"}); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := executor.NewRegistry(executor.Adapter{ID: executor.Codex})
+	if err != nil {
+		t.Fatal(err)
+	}
+	collector := &Collector{}
+	collector.cfg.Codex.Home = home
+	var native int
+	d := server.Deps{Snapshot: func() state.Snapshot { return state.Snapshot{} }, Conversation: func(context.Context, string, string) (executor.HistoryPage, error) {
+		native++
+		return executor.HistoryPage{}, executor.ErrUnavailable
+	}}
+	wireChatDeps(t.Context(), o, nil, collector, reg, &d)
+	h, err := d.Conversation(t.Context(), session, "")
+	if err != nil || len(h.Entries) != 25 || !strings.HasPrefix(h.Next, "local:") {
+		t.Fatal("page", err, h.Next, len(h.Entries))
+	}
+	older, err := d.Conversation(t.Context(), session, h.Next)
+	if err != nil || len(older.Entries) != 7 || native != 1 {
+		t.Fatal("continuation", err, len(older.Entries), native)
+	}
+	a, err := codexAdapter(o, collector.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := a.Requests(t.Context(), session); err != nil || len(pending) != 0 {
+		t.Errorf("stopped session has no live requests: %v", err)
+	}
+	if !h.Controls.Images {
+		t.Error("resumable session cannot attach images")
+	}
+	if _, err = d.Conversation(t.Context(), session, "native-offset"); err == nil {
+		t.Fatal("unrelated page substituted")
+	}
+}
+
+func TestStoppedChatResumesBeforeDelivery(t *testing.T) {
+	for _, provider := range []executor.ID{executor.Claude, executor.Codex, executor.Junie, executor.Antigravity} {
+		for _, state := range []string{"stopped", "live", "failed", "missing", "dead"} {
+			t.Run(string(provider)+"/"+state, func(t *testing.T) {
+				key := executor.Key(string(provider) + ":01a1a6d4-90a4-70f3-9130-a59ec873d0ba")
+				if provider == executor.Claude {
+					key = "ab12cd34"
+				}
+				var calls []string
+				lifecycle := state
+				if state == "failed" || state == "missing" {
+					lifecycle = "stopped"
+				}
+				reg, err := executor.NewRegistry(executor.Adapter{ID: provider,
+					List: func(context.Context) ([]executor.Session, error) {
+						return []executor.Session{{Key: key, Lifecycle: lifecycle}}, nil
+					},
+					SwitchView: func(_ context.Context, k executor.Key, mode string, interrupt bool) error {
+						if k != key || mode != "chat" || interrupt {
+							t.Fatal("incorrect view switch")
+						}
+						calls = append(calls, "chat")
+						return nil
+					},
+					Chat: func(_ context.Context, k executor.Key, q executor.ChatAction) error {
+						if k != key || q.Text != "hello" || q.ClientID != "one-message" {
+							t.Fatal("changed message")
+						}
+						calls = append(calls, "send")
+						return nil
+					},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				o := runOpts{standSocket: "stand"}
+				o.bridge = newChatBridge(t.Context(), o, config.Default)
+				d := server.Deps{}
+				if state != "missing" {
+					d.ResumeSession = func(id string) error {
+						if id != string(key) {
+							t.Fatal("wrong target")
+						}
+						calls = append(calls, "resume")
+						if state == "failed" {
+							return executor.ErrUnavailable
+						}
+						return nil
+					}
+				}
+				wireChatDeps(t.Context(), o, nil, &Collector{}, reg, &d)
+				err = d.SessionChat(t.Context(), "", key, executor.ChatAction{Text: "hello", ClientID: "one-message"})
+				want := map[string]string{"live": "send", "stopped": "resume,send", "failed": "resume"}[state]
+				if state == "stopped" && (provider == executor.Antigravity || provider == executor.Junie) {
+					want = "resume,chat,send"
+				}
+				if strings.Join(calls, ",") != want || (err == nil) != (state == "live" || state == "stopped") {
+					t.Fatalf("calls %v err %v", calls, err)
+				}
+			})
+		}
+	}
+}
+
+func TestChatCommandUsesLiveConfigBeforeFirstSession(t *testing.T) {
+	cfg := config.Default()
+	cfg.Agent.Command = []string{"/fixture/first", "--local"}
+	current := func() config.Config { return cfg }
+	resolve := chatCommand(current)
+	if got := resolve(); !slices.Equal(got, cfg.Agent.Command) {
+		t.Fatal("first command ignored")
+	}
+	cfg.Agent.Command = []string{"/fixture/second"}
+	if got := resolve(); !slices.Equal(got, cfg.Agent.Command) {
+		t.Fatal("changed command ignored")
+	}
+}
+
+func TestLocalNoticesKeepTheirTurnAcrossRefreshAndPaging(t *testing.T) {
+	const session = "codex:12345678-1234-4123-8123-123456789abc"
+	b := newChatBridge(t.Context(), runOpts{shareSessions: true}, func() config.Config { return config.Default() })
+	d := server.Deps{Snapshot: func() state.Snapshot { return state.Snapshot{} }}
+	var rows []executor.Entry
+	d.Conversation = func(_ context.Context, _ string, cursor string) (executor.HistoryPage, error) {
+		p := executor.HistoryPage{Entries: slices.Clone(rows)}
+		if len(rows) > 3 {
+			if cursor == "" {
+				p.Next = "older"
+				p.Entries = p.Entries[2:]
+			} else {
+				p.Entries = p.Entries[:2]
+			}
+		}
+		return p, nil
+	}
+	reg, err := executor.NewRegistry(executor.Adapter{ID: executor.Codex})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := NewCollector(config.Default(), nil, nil, t.TempDir())
+	wireChatDeps(t.Context(), runOpts{bridge: b}, nil, c, reg, &d)
+	issue := func(command string) {
+		t.Helper()
+		handled, err := b.tryHandleSlashCommand(t.Context(), session, executor.Key(session), executor.Adapter{ID: executor.Codex}, c, &d, &executor.ChatAction{Text: command})
+		if err != nil || !handled {
+			t.Fatalf("%s: %v", command, err)
+		}
+	}
+	check := func(cursor string, want ...string) []executor.Entry {
+		t.Helper()
+		page, err := d.Conversation(t.Context(), session, cursor)
+		var got []string
+		for _, row := range page.Entries {
+			got = append(got, row.Role)
+		}
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("got %v, want %v: %v", got, want, err)
+		}
+		return page.Entries
+	}
+	issue("/status")
+	rows = []executor.Entry{{ID: "a", Role: "assistant"}}
+	issue("/mcp")
+	issue("/status")
+	before := check("", "system", "assistant", "system", "system")
+	rows = append(rows, executor.Entry{ID: "b", Role: "user"}, executor.Entry{ID: "c", Role: "assistant"})
+	after := check("", "system", "assistant", "system", "system", "user", "assistant")
+	for i, row := range before {
+		if row.ID != after[i].ID {
+			t.Fatal("changed notice identity")
+		}
+	}
+	rows = append(rows, executor.Entry{ID: "d", Role: "user"})
+	check("", "assistant", "user")
+	check("older", "system", "assistant", "system", "system", "user")
+	issue("/clear")
+	check("older", "assistant", "user")
 }

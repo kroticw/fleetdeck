@@ -17,6 +17,17 @@ import (
 )
 
 const maxFrameSize = 1 << 20
+
+// Four images share a 6 MiB budget (8 MiB after base64 encoding).
+const chatFrameSize = 9 << 20
+
+func requestLimit(method string) int {
+	if method == "chat.action" || method == "steer" {
+		return chatFrameSize
+	}
+	return maxFrameSize
+}
+
 const handshakeTimeout = 5 * time.Second
 const rpcTimeout = 30 * time.Second
 
@@ -68,10 +79,15 @@ type response struct {
 func compatibleVersion(version int) bool { return version == ProtocolVersion }
 
 func readFrame(reader *bufio.Reader, target any) error {
+	limit := maxFrameSize
+	req, isRequest := target.(*request)
+	if isRequest {
+		limit = chatFrameSize
+	}
 	var body []byte
 	for {
 		part, err := reader.ReadSlice('\n')
-		if len(body)+len(part) > maxFrameSize {
+		if len(body)+len(part) > limit {
 			return ErrFrameTooLarge
 		}
 		body = append(body, part...)
@@ -80,6 +96,9 @@ func readFrame(reader *bufio.Reader, target any) error {
 		}
 		if err != nil || json.Unmarshal(body, target) != nil {
 			return ErrInvalidFrame
+		}
+		if isRequest && len(body) > requestLimit(req.Method) {
+			return ErrFrameTooLarge
 		}
 		return nil
 	}
@@ -90,7 +109,11 @@ func writeFrame(writer io.Writer, value any) error {
 	if err != nil {
 		return ErrInvalidFrame
 	}
-	if len(body)+1 > maxFrameSize {
+	limit := maxFrameSize
+	if r, ok := value.(request); ok {
+		limit = requestLimit(r.Method)
+	}
+	if len(body)+1 > limit {
 		return ErrFrameTooLarge
 	}
 	body = append(body, '\n')
@@ -146,9 +169,7 @@ func serveConn(ctx context.Context, conn net.Conn, record Record, handle handler
 		}
 		var err error
 		if req.Method == "hello" {
-			result = struct {
-				Version int `json:"version"`
-			}{ProtocolVersion}
+			result = helloReply{Version: ProtocolVersion, ChatVersion: chatVersion, ChatWatch: true}
 		} else if handle == nil {
 			err = executor.ErrUnsupported
 		} else {
@@ -176,6 +197,16 @@ func serveConn(ctx context.Context, conn net.Conn, record Record, handle handler
 		if !errors.Is(err, ErrFrameTooLarge) {
 			return err
 		}
+		// Never mistake an oversized streaming turn for a lost connection.
+		// The ordinary history path will read the journal on completion.
+		if live, ok := result.(History); ok && req.Method == "chat.live" && live.Controls != nil {
+			ctrl := *live.Controls
+			ctrl.HistoryWarning = "partial"
+			res.Result, err = json.Marshal(History{Controls: &ctrl})
+			if err == nil && len(res.Result) < maxFrameSize/2 {
+				return writeFrame(conn, res)
+			}
+		}
 		res.Result, res.Error = nil, &wireError{Code: "too_large"}
 		return writeFrame(conn, res)
 	}
@@ -193,8 +224,10 @@ func serveConn(ctx context.Context, conn net.Conn, record Record, handle handler
 // Client addresses one saved runtime identity. It never signals a PID or
 // starts a replacement merely because a socket cannot be reached.
 type Client struct {
-	Socket string
-	Record Record
+	ChatWatch   bool
+	ChatVersion int
+	Socket      string
+	Record      Record
 }
 
 func (c Client) Call(ctx context.Context, method string, params, result any) error {
@@ -235,7 +268,7 @@ func (c Client) open(ctx context.Context, method string, params, result any) (ne
 	}
 	req := request{Version: ProtocolVersion, ID: rand.Text(), Identity: identityOf(c.Record), Method: method, Params: encoded}
 	// Encode and bound the request before making any connection.
-	if raw, err := json.Marshal(req); err != nil || len(raw)+1 > maxFrameSize {
+	if raw, err := json.Marshal(req); err != nil || len(raw)+1 > requestLimit(req.Method) {
 		return nil, nil, ErrFrameTooLarge
 	}
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", c.Socket)
@@ -301,6 +334,7 @@ func errorFromCode(code string) error {
 
 var protocolErrors = map[string]error{
 	"identity": ErrIdentity, "incompatible": ErrIncompatible, "invalid": ErrInvalidFrame,
+	"images":    executor.ErrChatImages,
 	"too_large": ErrFrameTooLarge, "unavailable": executor.ErrUnavailable,
 	"unsupported": executor.ErrUnsupported, "conflict": executor.ErrConflict,
 	"starting": executor.ErrStarting, "delivery_unknown": executor.ErrDeliveryUnknown,

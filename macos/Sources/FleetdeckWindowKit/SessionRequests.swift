@@ -6,6 +6,8 @@ final class RequestModel {
     @ObservationIgnored weak var chatDraft: ChatDraft?
     private var short = ""
     var terminalMode = false
+    var resumingChat = false
+    var resumingTerminal = false
     var terminalError = ""
     var switchingView = false
     var confirmSwitchMode: String?
@@ -100,6 +102,8 @@ final class RequestModel {
         disclosure = RequestDisclosure()
         requestsAt = nil
         short = ""
+        resumingChat = false
+        resumingTerminal = false
         selections = [:]
         configured = false
         terminalError = ""

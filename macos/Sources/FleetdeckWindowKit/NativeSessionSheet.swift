@@ -196,13 +196,15 @@ final class SessionSheetModel {
         }
     }
 
-    nonisolated static func post<T: Encodable & Sendable>(_ url: URL, _ body: T) async -> Refusal? {
+    nonisolated static func post<T: Encodable & Sendable>(_ url: URL, _ body: T, timeout: TimeInterval = 30) async -> Refusal? {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 30
+        request.timeoutInterval = timeout
         // The server's guard answers 415 to anything else (internal/server/guard.go).
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONEncoder().encode(body)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        request.httpBody = try? encoder.encode(body)
         if case .failure(let why) = await exchange(request) { return why }
         return nil
     }
@@ -215,7 +217,7 @@ final class SessionSheetModel {
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             if (200..<300).contains(code) { return .success(data) }
             let said = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
-            return .failure(Refusal(said ?? "HTTP \(code)"))
+            return .failure(Refusal(said ?? "HTTP \(code)", status: code))
         } catch {
             return .failure(Refusal(error.localizedDescription))
         }
@@ -333,6 +335,7 @@ private struct StateChip: View {
     var body: some View {
         switch state {
         case .waiting: Badge(text: words, fill: Design.attnSoft, foreground: Design.attn, dot: true)
+        case .failed: Badge(text: words, foreground: Design.danger, dot: true)
         case .idle, .unreported, .stopped: Badge(text: words, dot: true)
         case .working: Badge(text: words, fill: accent.soft, foreground: accent.color, dot: true)
         }
@@ -454,7 +457,10 @@ private final class NativeSessionSheet {
         guard event.keyCode == 53, !event.isARepeat,
               event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
               let window = host.window, event.window === window, !host.isHiddenOrHasHiddenAncestor else { return false }
-        if let input = window.firstResponder as? ChatTextView, input.hasMarkedText() { return false }
+        if let input = window.firstResponder as? ChatTextView {
+            if input.hasMarkedText() { return false }
+            if input.keyAction?(event) == true { return true }
+        }
         if model.pending.chatDraft?.dismissMenu() == true { return true }
         guard model.participation != nil else { return false }
         model.close()

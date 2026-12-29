@@ -693,9 +693,14 @@ func serve(parent context.Context, o runOpts) error {
 	uf := usage.NewFetcher(usage.KeychainToken, usage.Endpoint, usageTTL)
 	collector := NewCollector(cfg, dc, uf, projectsDir(claudeDir))
 	collector.codexState = o.runtimeDir()
+	binary, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("locate panel for orchestrator brief: %w", err)
+	}
+	collector.devBriefDir = o.devBriefDir(binary)
 	o.views = loadSessionViews(filepath.Dir(codexStateDir(o.configPath)))
 	collector.views = o.views
-	o.bridge = newChatBridge(ctx, o)
+	o.bridge = newChatBridge(ctx, o, collector.Config)
 	if o.bridge.clauderaw != nil {
 		o.bridge.clauderaw.OnChange = o.bridge.notifySessionChanged
 		collector.clauderaw = o.bridge.clauderaw
@@ -734,10 +739,7 @@ func serve(parent context.Context, o runOpts) error {
 		}
 		collector.antigravity = o.antigravity
 		o.teamPort = ln.Addr().(*net.TCPAddr).Port
-		o.teamExe, err = os.Executable()
-		if err != nil {
-			return err
-		}
+		o.teamExe = binary
 		o.teams, err = team.Open(filepath.Join(filepath.Dir(codexStateDir(o.configPath)), "participants"))
 		if err != nil {
 			return err
@@ -770,8 +772,9 @@ func serve(parent context.Context, o runOpts) error {
 	if o.teams != nil {
 		d.TeamView = o.teams.View
 		d.HelperAssignment = o.teams.Assignment
-		d.TeamPID, d.OperatorPID = teamClientPID, o.owner
 	}
+	// Shared dev windows have an owner even with team automation disabled.
+	d.TeamPID, d.OperatorPID = teamClientPID, o.owner
 	d.External = externalCodex(o, collector, false)
 	d.CodexLibrary = externalCodex(o, collector, true)
 	d.BeginEdit = beginCardEdit(o)
@@ -827,6 +830,9 @@ func serve(parent context.Context, o runOpts) error {
 		wireChatDeps(ctx, o, dc, collector, regForChat, &d)
 	}
 	var wg sync.WaitGroup
+	if o.canUpgradeCodex(cfg) {
+		wg.Go(func() { o.upgradeCodex(ctx, collector.Config) })
+	}
 	d.HandOver = func() { handedOver.Store(true) }
 	if pollTools := wireFleetAutomation(ctx, o, collector, &d); pollTools != nil {
 		wg.Go(pollTools)

@@ -88,7 +88,7 @@ enum MarkdownRenderer {
 
     /// The body as one text, pictures drawn from images by their URL (one
     /// not loaded yet is its alt text until it is).
-    static func render(_ blocks: [MarkdownBlock], images: [String: NSImage], style: MarkdownStyle) -> NSAttributedString {
+    static func render(_ blocks: [MarkdownBlock], images: [String: NSImage], style: MarkdownStyle, depth: Int = 0) -> NSAttributedString {
         let out = NSMutableAttributedString()
         let font = NSFont.systemFont(ofSize: style.size)
         for block in blocks {
@@ -104,11 +104,27 @@ enum MarkdownRenderer {
                 let para = paragraphStyle(style)
                 para.paragraphSpacing = style.gap
                 out.append(line(items, font: font, images: images, style: para))
+            case .quote(let body):
+                let quote = NSMutableAttributedString(attributedString: render(body, images: images, style: style, depth: depth))
+                let rule = NSTextBlock()
+                // An auto-sized block loses its left edge on the last line.
+                rule.setValue(100, type: .percentageValueType, for: .width)
+                rule.setWidth(3, type: .absoluteValueType, for: .border, edge: .minX)
+                rule.setBorderColor(Design.Ink.textFaint, for: .minX)
+                rule.setWidth(12, type: .absoluteValueType, for: .padding, edge: .minX)
+                quote.append(NSAttributedString(string: "\n", attributes: [.font: font]))
+                quote.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: quote.length)) { value, range, _ in
+                    let para = (value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle ?? paragraphStyle(style)
+                    para.textBlocks = [rule] + para.textBlocks
+                    quote.addAttribute(.paragraphStyle, value: para, range: range)
+                }
+                out.append(quote)
             case .list(let ordered, let start, let items):
+                let offset = CGFloat(depth) * 18
                 for (i, item) in items.enumerated() {
                     let para = paragraphStyle(style)
-                    para.tabStops = [NSTextTab(textAlignment: .right, location: markerEnd), NSTextTab(textAlignment: .left, location: indent)]
-                    para.headIndent = indent
+                    para.tabStops = [NSTextTab(textAlignment: .right, location: offset + markerEnd), NSTextTab(textAlignment: .left, location: offset + indent)]
+                    para.headIndent = offset + indent
                     para.paragraphSpacing = i == items.count - 1 ? style.gap : 2
                     let marker = ordered ? "\((start ?? 1) + i)." : "•"
                     let row = NSMutableAttributedString(string: "\t\(marker)\t", attributes: [
@@ -118,6 +134,10 @@ enum MarkdownRenderer {
                     row.append(NSAttributedString(string: "\n", attributes: [.font: font]))
                     row.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: row.length))
                     out.append(row)
+                    for case .children(let blocks) in item {
+                        out.append(render(blocks, images: images, style: style, depth: depth + 1))
+                        out.append(NSAttributedString(string: "\n", attributes: [.font: font]))
+                    }
                 }
             case .code(let text):
                 // pre: the page's surface-hover ground, 8 px inside it, the width of the text.
@@ -128,9 +148,19 @@ enum MarkdownRenderer {
                 let para = NSMutableParagraphStyle()
                 para.textBlocks = [ground]
                 para.lineHeightMultiple = 1.15
-                out.append(NSAttributedString(string: text + "\n", attributes: [
+                let source = NSMutableAttributedString(string: text + "\n", attributes: [
                     .font: Design.monoFont(round(style.size * 0.87)), .foregroundColor: Design.Ink.text, .paragraphStyle: para,
-                ]))
+                ])
+                for token in CodeHighlight.tokens(text) {
+                    let ink: NSColor = switch token.kind {
+                    case .comment: Design.Ink.textMuted
+                    case .string: .systemTeal
+                    case .number: .systemOrange
+                    case .keyword: .systemPurple
+                    }
+                    source.addAttribute(.foregroundColor, value: ink, range: token.range)
+                }
+                out.append(source)
                 out.append(spacer(style.gap))
             case .table(let header, let alignments, let rows):
                 out.append(table(header: header, alignments: alignments, rows: rows, images: images, style: style))
@@ -182,6 +212,12 @@ enum MarkdownRenderer {
                     .font: Design.monoFont(round(font.pointSize * 0.87)),
                     .foregroundColor: Design.Ink.text, .backgroundColor: Design.Ink.codeBg,
                 ]))
+            case .children:
+                break // Rendered separately from the parent's paragraph.
+            case .italic(let inner):
+                linked(inner, [.obliqueness: 0.2])
+            case .strike(let inner):
+                linked(inner, [.strikethroughStyle: NSUnderlineStyle.single.rawValue])
             case .bold(let inner):
                 out.append(inline(inner, font: NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask), images: images))
             case .cardLink(let target, let label):

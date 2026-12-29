@@ -1,15 +1,7 @@
 import Foundation
 
-// A port of web/js/markdown.js: the same deliberately small grammar, read into
-// a block tree a view draws instead of an HTML string. Headings (one level
-// down), paragraphs joined across wrapped lines, flat bulleted and numbered
-// lists, fenced and inline code, **bold**, tables with alignment, Obsidian wiki
-// links, and a card's attachments. No raw HTML, no external links, no italic,
-// no quotes, no nesting: text that is none of these stays text.
-//
-// The JS escapes its whole input first; here nothing is markup to begin with,
-// since every string in the tree is drawn as text. The rules read the same text
-// the JS rules read, with the same patterns.
+// Shared by chat, cards and documents. Only explicit wiki and attachment
+// resolvers create links. Raw HTML and unknown markup stay selectable text.
 
 public enum MarkdownAlignment: Sendable, Equatable {
     case none, left, center, right
@@ -19,6 +11,9 @@ public indirect enum MarkdownInline: Sendable, Equatable {
     case text(String)
     case code(String)
     case bold([MarkdownInline])
+    case italic([MarkdownInline])
+    case strike([MarkdownInline])
+    case children([MarkdownBlock])
     /// A wiki link to a card; target is the note name the click resolves.
     case cardLink(target: String, label: [MarkdownInline])
     /// A wiki link to a document (checked after the cards: a shared name is the card's).
@@ -34,6 +29,7 @@ public enum MarkdownBlock: Sendable, Equatable {
     /// Level 2 to 5: a body's "#" is one level under the sheet's own title.
     case heading(level: Int, [MarkdownInline])
     case paragraph([MarkdownInline])
+    case quote([MarkdownBlock])
     /// start is set only where it says something: never for 1, never for a
     /// bulleted list, never for a number too large to be exact.
     case list(ordered: Bool, start: Int?, items: [[MarkdownInline]])
@@ -62,7 +58,7 @@ private func rx(_ pattern: String) -> NSRegularExpression { try! NSRegularExpres
 // \d in ICU is any Unicode digit and in JS only ASCII: [0-9] where the JS says \d.
 private let fenceOpen = rx(#"^(`{3,}|~{3,})"#)
 private let fenceClose = rx(#"^(`{3,}|~{3,})\s*\z"#)
-private let bullet = rx(#"^[-*]\s+"#)
+private let bullet = rx(#"^[-*+]\s+"#)
 private let ordered = rx(#"^([0-9]+)\.\s+"#)
 private let thematicBreak = rx(#"^\s*([-*_])\1{2,}\s*\z"#)
 private let heading = rx(#"^(#{1,4})\s+(.*)\z"#)
@@ -71,7 +67,7 @@ private let tableSeparator = rx(#"^\s*\|[\s:|-]*-[\s:|-]*\|\s*\z"#)
 private let continuation = rx(#"^\s+\S"#)
 private let wikiLink = rx(#"\[\[([^\[\]\r\n]+?)\]\]"#)
 private let codeSpan = rx(#"`([^`]+)`"#)
-private let bold = rx(#"\*\*([^*]+)\*\*"#)
+private let quoted = rx(#"^ {0,3}> ?"#)
 private let attachmentLink = rx(#"(!?)\[([^\]\n]*)\]\(([^)\s]+)\)"#)
 
 private extension NSRegularExpression {
@@ -121,14 +117,12 @@ func linkParts(_ inner: String) -> (target: String, label: String) {
 // Constructs already read are lifted out of the text as private-use markers,
 // the way markdown.js lifts them out as <n>: code spans first, then
 // attachments, then links, so nothing is read twice and no construct opens
-// inside another's text. A marker is open + index + end; bold is begin..finish.
+// inside another's text. A marker is open + index + end.
 private let codeMark: Unicode.Scalar = "\u{E000}"
 private let markEnd: Unicode.Scalar = "\u{E001}"
 private let fileMark: Unicode.Scalar = "\u{E002}"
 private let linkMark: Unicode.Scalar = "\u{E003}"
-private let boldBegin: Unicode.Scalar = "\u{E004}"
-private let boldFinish: Unicode.Scalar = "\u{E005}"
-private let marks: Set<Unicode.Scalar> = [codeMark, markEnd, fileMark, linkMark, boldBegin, boldFinish]
+private let marks: Set<Unicode.Scalar> = [codeMark, markEnd, fileMark, linkMark]
 
 private enum LinkKind { case card, doc, missing }
 
@@ -175,60 +169,95 @@ private struct Inline {
             links.append((kind, restored(target), kind == .missing && label.isEmpty ? g[0] : label))
             return "\(linkMark)\(links.count - 1)\(markEnd)"
         }
-        return tree(emboldened(lifted))
+        return tree(lifted)
     }
 
-    private func emboldened(_ text: String) -> String {
-        bold.replace(text) { g in "\(boldBegin)\(g[1])\(boldFinish)" }
+    // A new fragment can end in an open delimiter. Pair markers in one
+    // pass, keeping unmatched text literal without rescanning every suffix.
+    private func emphasis(_ chars: [Unicode.Scalar]) -> [Int: (end: Int, width: Int)] {
+        var stack: [(index: Int, width: Int)] = []
+        var pairs: [Int: (end: Int, width: Int)] = [:]
+        var i = 0
+        func word(_ c: Unicode.Scalar) -> Bool { c == "_" || CharacterSet.alphanumerics.contains(c) }
+        while i < chars.count {
+            let c = chars[i]
+            guard c == "*" || c == "_" || c == "~" else { i += 1; continue }
+            let before: Unicode.Scalar = i > 0 ? chars[i - 1] : " "
+            let width = i + 1 < chars.count && chars[i + 1] == c ? 2 : 1
+            if before == "\\" || (c == "~" && width == 1) { i += width; continue }
+            if let open = stack.last, chars[open.index] == c, width >= open.width,
+               i > open.index + open.width, !before.properties.isWhitespace,
+               i + open.width == chars.count || !word(chars[i + open.width]) {
+                pairs[open.index] = (i, open.width)
+                stack.removeLast()
+                i += open.width
+                continue
+            }
+            if stack.count < 12, !word(before), i + width < chars.count,
+               !chars[i + width].properties.isWhitespace {
+                stack.append((i, width))
+            }
+            i += width
+        }
+        return pairs
     }
 
     /// The marked text as runs: markers become their constructs, the rest text.
     private func tree(_ text: String) -> [MarkdownInline] {
-        var out: [MarkdownInline] = []
-        var run = String.UnicodeScalarView()
-        func flush() {
-            if !run.isEmpty { out.append(.text(String(run))) }
-            run = String.UnicodeScalarView()
-        }
         let scalars = Array(text.unicodeScalars)
+        let pairs = emphasis(scalars)
         var i = 0
-        func number() -> Int {
-            var digits = ""
-            while scalars[i] != markEnd { digits.unicodeScalars.append(scalars[i]); i += 1 }
-            i += 1
-            return Int(digits)!
-        }
-        while i < scalars.count {
-            let c = scalars[i]
-            i += 1
-            switch c {
-            case codeMark:
-                flush()
-                out.append(.code(spans[number()]))
-            case fileMark:
-                flush()
-                out.append(files[number()])
-            case linkMark:
-                flush()
-                let link = links[number()]
-                let label = tree(emboldened(link.label))
-                switch link.kind {
-                case .card: out.append(.cardLink(target: link.target, label: label))
-                case .doc: out.append(.docLink(target: link.target, label: label))
-                case .missing: out.append(.missingLink(label: label, title: known.missingTitle))
-                }
-            case boldBegin:
-                flush()
-                var inner = String.UnicodeScalarView()
-                while scalars[i] != boldFinish { inner.append(scalars[i]); i += 1 }
-                i += 1
-                out.append(.bold(tree(String(inner))))
-            default:
-                run.append(c)
+        func read(until end: Int) -> [MarkdownInline] {
+            var out: [MarkdownInline] = []
+            var run = String.UnicodeScalarView()
+            func flush() {
+                if !run.isEmpty { out.append(.text(String(run))) }
+                run = String.UnicodeScalarView()
             }
+            func number() -> Int {
+                var digits = ""
+                while scalars[i] != markEnd { digits.unicodeScalars.append(scalars[i]); i += 1 }
+                i += 1
+                return Int(digits)!
+            }
+            while i < end {
+                if let pair = pairs[i] {
+                    flush()
+                    let marker = scalars[i]
+                    i += pair.width
+                    let inner = read(until: pair.end)
+                    i += pair.width
+                    if marker == "~" { out.append(.strike(inner)) }
+                    else if pair.width == 2 { out.append(.bold(inner)) }
+                    else { out.append(.italic(inner)) }
+                    continue
+                }
+                let c = scalars[i]
+                i += 1
+                switch c {
+                case codeMark:
+                    flush()
+                    out.append(.code(spans[number()]))
+                case fileMark:
+                    flush()
+                    out.append(files[number()])
+                case linkMark:
+                    flush()
+                    let link = links[number()]
+                    let label = tree(link.label)
+                    switch link.kind {
+                    case .card: out.append(.cardLink(target: link.target, label: label))
+                    case .doc: out.append(.docLink(target: link.target, label: label))
+                    case .missing: out.append(.missingLink(label: label, title: known.missingTitle))
+                    }
+                default:
+                    run.append(c)
+                }
+            }
+            flush()
+            return out
         }
-        flush()
-        return out
+        return read(until: scalars.count)
     }
 }
 
@@ -244,9 +273,12 @@ private struct Parser {
     /// The open list, if any, and the lines of the item being gathered.
     var list: (ordered: Bool, start: Int?, items: [[MarkdownInline]])?
     var item: [String]?
+    var children: [MarkdownBlock] = []
+    let depth: Int
     var para: [String] = []
 
-    init(text: String, known: Known) {
+    init(text: String, known: Known, depth: Int = 0) {
+        self.depth = depth
         // shortcut: the marker characters are dropped from the input; they are
         // private-use and draw nothing, so no text a person can see is lost.
         let clean = String(String.UnicodeScalarView(text.unicodeScalars.filter { !marks.contains($0) }))
@@ -266,7 +298,11 @@ private struct Parser {
 
     mutating func flushItem() {
         guard let lines = item else { return }
-        let runs = inline(lines.joined(separator: " "))
+        var runs = inline(lines.joined(separator: " "))
+        if !children.isEmpty {
+            runs.append(.children(children))
+            children = []
+        }
         list?.items.append(runs)
         item = nil
     }
@@ -333,14 +369,34 @@ private struct Parser {
                 code.append(line)
                 continue
             }
-            // An indented line in an open list continues its item, unless it is
-            // an item itself: nested lists stay where they were, not glued in.
+            if depth < 12, quoted.test(line) {
+                closeBlocks()
+                var body: [String] = []
+                repeat {
+                    body.append(quoted.replace(lines[i]) { _ in "" })
+                    i += 1
+                } while i < lines.count && quoted.test(lines[i])
+                i -= 1
+                var sub = Parser(text: body.joined(separator: "\n"), known: known, depth: depth + 1)
+                out.append(.quote(sub.run()))
+                continue
+            }
             if item != nil, continuation.test(line) {
                 let text = trimmed(line)
-                if !bullet.test(text), !ordered.test(text) {
+                if depth < 12 && (bullet.test(text) || ordered.test(text)) {
+                    let width = line.prefix(while: \.isWhitespace).count
+                    var body: [String] = []
+                    repeat {
+                        body.append(String(lines[i].dropFirst(width)))
+                        i += 1
+                    } while i < lines.count && lines[i].prefix(while: \.isWhitespace).count >= width
+                    i -= 1
+                    var sub = Parser(text: body.joined(separator: "\n"), known: known, depth: depth + 1)
+                    children += sub.run()
+                } else {
                     item?.append(text)
-                    continue
                 }
+                continue
             }
             if bullet.test(line) {
                 flushPara()
@@ -402,5 +458,30 @@ private struct Parser {
         // An unterminated fence closes at the end.
         if fence != nil { out.append(.code(code.joined(separator: "\n"))) }
         return out
+    }
+}
+
+/// Lexical hints for fenced examples. Tokens reference the original UTF-16
+/// ranges, so highlighting never changes the text copied from a code block.
+public enum CodeHighlight {
+    public enum Kind: Sendable { case comment, string, number, keyword }
+    public struct Token: Sendable {
+        public let range: NSRange
+        public let kind: Kind
+    }
+
+    private static let pattern = rx(##"(//[^\n]*|#[^\n]*|/\*[\s\S]*?\*/)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(\b(?:0x[\da-fA-F]+|\d+\.?\d*)\b)|\b(?:func|fn|fun|function|def|import|from|package|export|public|private|class|struct|interface|type|enum|return|if|else|elif|for|in|of|while|switch|case|break|continue|default|const|let|var|new|async|await|throw|try|catch|true|false|null|nil|defer|go|range|map|int|string|bool|void|select|where|as|end|then|fi|do|done)\b"##)
+
+    public static func tokens(_ code: String) -> [Token] {
+        guard code.utf8.count <= 64 * 1024 else { return [] }
+        let range = NSRange(location: 0, length: code.utf16.count)
+        return pattern.matches(in: code, range: range).map { match in
+            let kind: Kind
+            if match.range(at: 1).location != NSNotFound { kind = .comment }
+            else if match.range(at: 2).location != NSNotFound { kind = .string }
+            else if match.range(at: 3).location != NSNotFound { kind = .number }
+            else { kind = .keyword }
+            return Token(range: match.range, kind: kind)
+        }
     }
 }

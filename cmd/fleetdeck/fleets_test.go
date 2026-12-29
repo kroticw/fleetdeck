@@ -442,3 +442,48 @@ func TestRecordedClaudeHelperCannotBecomeOrchestrator(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDevBriefIsPrivatePerFleetAndSharedByWizardAndSnapshot(t *testing.T) {
+	path, cfg, c, _ := twoFleetPanel(t, "")
+	base := filepath.Dir(path)
+	binary := filepath.Join(base, "fleetdeck-dev.app", "Contents", "MacOS", "fleetdeck")
+	o := runOpts{configPath: path, owner: 1234, port: 7818}
+	c.devBriefDir = o.devBriefDir(binary)
+	if c.devBriefDir != base {
+		t.Fatal("missing dev brief directory")
+	}
+	shared := o
+	shared.shareSessions = true
+	if shared.devBriefDir(binary) != "" || o.devBriefDir("/Applications/fleetdeck.app/Contents/MacOS/fleetdeck") != "" {
+		t.Fatal("non-isolated brief moved")
+	}
+	seen := map[string]bool{}
+	for _, f := range cfg.FleetList() {
+		mainBrief := filepath.Join(f.DocsPaths[0], "orchestrator.md")
+		if err := os.WriteFile(mainBrief, []byte("main panel"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		w := fleetAppointer(o, f, deadDaemon(t), c)
+		p, err := w.Preview("en")
+		if err != nil || filepath.Dir(p.Path) != base || seen[p.Path] || !strings.Contains(p.Brief, f.DocsPaths[0]) || !strings.Contains(p.Brief, path) || !strings.Contains(p.Message, p.Path) {
+			t.Fatalf("wrong brief for %s: %q %v", f.Name, p.Path, err)
+		}
+		seen[p.Path] = true
+		if err := orchestrator.WriteBrief(p.Path, []byte(p.Brief)); err != nil {
+			t.Fatal(err)
+		}
+		if raw, err := os.ReadFile(mainBrief); err != nil || string(raw) != "main panel" {
+			t.Fatal("operator brief changed")
+		}
+	}
+	snap := c.Collect(t.Context())
+	if len(snap.Boards) != 2 {
+		t.Fatal("missing fleet")
+	}
+	for _, b := range snap.Boards {
+		if !seen[b.BriefPath] || b.BriefMissing || b.BriefForeign {
+			t.Fatal("snapshot and wizard disagree", b.BriefPath)
+		}
+		delete(seen, b.BriefPath)
+	}
+}

@@ -3,6 +3,7 @@ package codexruntime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 
@@ -19,8 +20,26 @@ type historyTurn struct {
 	Items  []json.RawMessage `json:"items"`
 }
 
+func (c *nativeControl) historyCall(ctx context.Context, params, page any) error {
+	reader := c
+	if c.historySocket != "" {
+		var err error
+		reader, err = openNativeWithLimit(ctx, c.historySocket, nil, 8<<20)
+		if err != nil {
+			return err
+		}
+		defer reader.Close()
+	}
+	err := reader.call(ctx, "thread/turns/list", params, page)
+	if err != nil && reader.oversized.Load() {
+		return ErrFrameTooLarge
+	}
+	return err
+}
+
 func listTurns(ctx context.Context, native *nativeControl, thread, cursor string, limit int) ([]historyTurn, string, error) {
-	params := map[string]any{"threadId": thread, "itemsView": "full", "sortDirection": "desc", "limit": max(1, min(limit, 50))}
+	limit = max(1, min(limit, 50))
+	params := map[string]any{"threadId": thread, "itemsView": "full", "sortDirection": "desc", "limit": limit}
 	if cursor != "" {
 		params["cursor"] = cursor
 	}
@@ -28,8 +47,16 @@ func listTurns(ctx context.Context, native *nativeControl, thread, cursor string
 		Data       []historyTurn `json:"data"`
 		NextCursor *string       `json:"nextCursor"`
 	}
-	if err := native.call(ctx, "thread/turns/list", params, &page); err != nil {
-		return nil, "", err
+	for {
+		err := native.historyCall(ctx, params, &page)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, ErrFrameTooLarge) || limit <= 1 {
+			return nil, "", err
+		}
+		limit /= 2
+		params["limit"] = limit
 	}
 	next := ""
 	if page.NextCursor != nil {
@@ -39,6 +66,11 @@ func listTurns(ctx context.Context, native *nativeControl, thread, cursor string
 }
 
 type historyItem struct {
+	Arguments        json.RawMessage
+	Result           json.RawMessage
+	ContentItems     json.RawMessage
+	Error            json.RawMessage
+	Namespace        string
 	Type             string          `json:"type"`
 	ID               string          `json:"id"`
 	ClientID         string          `json:"clientId"`
@@ -189,21 +221,27 @@ func entry(cwd string, raw json.RawMessage) (executor.Entry, string, bool) {
 	case "mcpToolCall", "dynamicToolCall":
 		st := mapCodexToolStatus(item.Status, nil)
 		name := item.Tool
-		if item.Server != "" && name != "" {
-			name = item.Server + "/" + name
+		server := item.Server
+		if server == "" {
+			server = item.Namespace
 		}
-		return executor.Entry{
-			ID:        item.ID,
-			Role:      "tool",
-			Text:      "tool " + st,
-			ToolSteps: []string{st},
-			Tool: &executor.ToolDetail{
-				Category: "tool",
-				Name:     name,
-				Target:   name,
-				Status:   st,
-			},
-		}, "", true
+		if server != "" && name != "" {
+			name = server + "/" + name
+		}
+		result := executor.InspectionValue(item.Result)
+		if result == "" {
+			result = executor.InspectionValue(item.ContentItems)
+		}
+		if msg := executor.InspectionValue(item.Error); msg != "" {
+			result = msg
+			st = "failed"
+		}
+		out := executor.ToolInspection(executor.InspectionValue(item.Arguments), result)
+		detail := &executor.ToolDetail{Category: "tool", Name: executor.CleanTarget(cwd, name, false), Status: st, HasFullOutput: out != "" && item.ID != ""}
+		if item.DurationMs != nil {
+			detail.DurationMs = max(0, *item.DurationMs)
+		}
+		return executor.Entry{ID: item.ID, Role: "tool", Text: "tool " + st, ToolSteps: []string{st}, Tool: detail}, out, true
 	}
 	return executor.Entry{}, "", false
 }
@@ -213,20 +251,62 @@ func readHistory(ctx context.Context, native *nativeControl, thread, cursor stri
 }
 
 func readHistoryWithCWD(ctx context.Context, native *nativeControl, thread, cwd, cursor string, limit int, outputs map[string]string) (History, error) {
-	turns, next, err := listTurns(ctx, native, thread, cursor, limit)
+	return readHistoryForRecord(ctx, native, Record{ThreadID: thread, CWD: cwd}, cursor, limit, outputs)
+}
+
+// The runtime's delivery journal names the accepted turn even if Codex
+// returns a provider-generated ID for its initial user message.
+func readHistoryForRecord(ctx context.Context, native *nativeControl, r Record, cursor string, limit int, outputs map[string]string) (History, error) {
+	return readStoredHistory(ctx, native, nil, r, cursor, limit, outputs)
+}
+
+func readStoredHistory(ctx context.Context, native *nativeControl, store *Store, r Record, cursor string, limit int, outputs map[string]string) (History, error) {
+	turns, next, err := listTurns(ctx, native, r.ThreadID, cursor, limit)
 	if err != nil {
 		return History{}, err
 	}
 	h := History{Next: next}
+	byTurn := make(map[string]string)
+	for op, receipt := range r.Operations {
+		if receipt.TurnID != "" && receipt.Receipt == executor.Accepted {
+			byTurn[receipt.TurnID] = "chat:" + strings.TrimPrefix(strings.ToLower(op), "chat:")
+		}
+	}
 	for _, turn := range slices.Backward(turns) {
+		from := len(h.Entries)
+		client := byTurn[turn.ID]
 		for _, raw := range turn.Items {
-			if e, out, ok := entry(cwd, raw); ok {
+			if e, out, ok := entry(r.CWD, raw); ok {
+				if e.Role == "user" && client != "" {
+					if !strings.HasPrefix(e.ID, "chat:") {
+						e.ID = client
+					}
+					client = ""
+				}
 				h.Entries = append(h.Entries, e)
 				if out != "" && outputs != nil && e.ID != "" {
 					outputs[e.ID] = out
 				}
 			}
 		}
+		if turn.Status == "interrupted" || turn.Status == "failed" {
+			if part, ok := store.Partial(r, turn.ID); ok {
+				h.Entries = mergePartial(h.Entries, from, part)
+			}
+		}
+	}
+	// Reserve room for controls and the IPC envelope. Re-query with
+	// the same cursor so Codex supplies a correct continuation.
+	raw, err := json.Marshal(h)
+	if err != nil {
+		return History{}, err
+	}
+	if len(raw) > 3*maxFrameSize/4 {
+		if limit <= 1 || len(turns) <= 1 {
+			return History{}, ErrFrameTooLarge
+		}
+		clear(outputs)
+		return readStoredHistory(ctx, native, store, r, cursor, max(1, min(limit, len(turns))/2), outputs)
 	}
 	return h, nil
 }

@@ -1,10 +1,14 @@
 package transcript
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/kroticw/fleetdeck/internal/executor"
 )
 
 func TestLastWordsAreTheNewestThingTheSessionSaid(t *testing.T) {
@@ -117,5 +121,60 @@ func TestRecoveryDialogueUsesOnlyConversationInOrder(t *testing.T) {
 	got, err := RecentDialogue(path, 5, 200)
 	if err != nil || strings.Join(got, "|") != "user · task|assistant · done|assistant · verified" {
 		t.Fatal(got, err)
+	}
+}
+
+func TestCodexPageKeepsSafeToolSummariesAndStableIDs(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	lines := []string{
+		`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"go"}]}}`,
+		`{"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","status":"completed","call_id":"c","input":"private body"}}`,
+		`{"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"c","output":"private body"}}`,
+		`{"type":"response_item","payload":{"type":"function_call","name":"apply_patch","arguments":"private body","call_id":"d"}}`,
+	}
+	data := strings.Join(lines, "\n") + "\n"
+	if _, err = f.WriteString(data); err != nil {
+		t.Fatal(err)
+	}
+	rows, _, err := CodexPage(t.Context(), f, int64(len(data)))
+	if err != nil || len(rows) != 3 || rows[0].ID == "" || rows[1].Tool == nil || rows[1].Tool.Category != "execute" || rows[2].Tool == nil || rows[2].Tool.Category != "edit" {
+		t.Fatalf("missing visible actions: %v rows=%d", err, len(rows))
+	}
+	raw, err := json.Marshal(rows)
+	if err != nil || strings.Contains(string(raw), "private body") {
+		t.Fatal("raw tool data in journal page")
+	}
+	n, err := f.WriteString(lines[0] + "\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer, _, err := CodexPage(t.Context(), f, int64(len(data)+n))
+	if err != nil || len(newer) != 4 || newer[0].ID != rows[0].ID || newer[3].ID == rows[0].ID {
+		t.Fatal("unstable local IDs")
+	}
+}
+
+func TestOfflineInterruptedAnswer(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "journal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	data := `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"ask"}]}}
+{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t1"}}
+{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t2"}}
+`
+	if _, err = f.WriteString(data); err != nil {
+		t.Fatal(err)
+	}
+	rows, _, err := CodexPageWithPartials(t.Context(), f, int64(len(data)), func(id string) (executor.Entry, bool) {
+		return executor.Entry{ID: "a", Role: "assistant", Text: "partial", Delivery: "interrupted"}, id == "t1"
+	})
+	if err != nil || len(rows) != 2 || rows[0].Text != "ask" || rows[1].Delivery != "interrupted" {
+		t.Fatal("missing local answer", err)
 	}
 }

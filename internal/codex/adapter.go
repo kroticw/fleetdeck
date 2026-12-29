@@ -46,7 +46,14 @@ func NewAdapter(rt Runtimes) executor.Adapter {
 	}
 	page := func(ctx context.Context, key executor.Key, cursor string) (executor.HistoryPage, error) {
 		var h executor.HistoryPage
-		err := call(ctx, key, "history", map[string]any{"limit": 50, "cursor": cursor}, &h)
+		c, err := codexruntime.Connect(ctx, rt.StateDir, key)
+		if err != nil {
+			return h, err
+		}
+		if c.ChatVersion == 0 {
+			return h, codexruntime.ErrLegacyChat
+		}
+		err = c.Call(ctx, "history", map[string]any{"limit": 10, "cursor": cursor}, &h)
 		return h, err
 	}
 	return executor.Adapter{
@@ -78,11 +85,22 @@ func NewAdapter(rt Runtimes) executor.Adapter {
 		},
 		Steer: func(ctx context.Context, key executor.Key, m executor.Message) (executor.Receipt, error) {
 			var receipt executor.Receipt
-			err := call(ctx, key, "steer", map[string]string{"operationId": m.OperationID, "text": m.Text}, &receipt)
+			c, err := codexruntime.Connect(ctx, rt.StateDir, key)
+			if err != nil {
+				return receipt, err
+			}
+			if c.ChatVersion == 0 {
+				return receipt, codexruntime.ErrLegacyChat
+			}
+			err = c.Call(ctx, "steer", map[string]string{"operationId": m.OperationID, "text": m.Text}, &receipt)
 			return receipt, err
 		},
 		Chat: func(ctx context.Context, key executor.Key, q executor.ChatAction) error {
-			return call(ctx, key, "chat.action", q, nil)
+			c, err := codexruntime.Connect(ctx, rt.StateDir, key)
+			if err != nil {
+				return err
+			}
+			return c.Chat(ctx, q)
 		},
 		SwitchView: func(_ context.Context, _ executor.Key, mode string, _ bool) error {
 			if mode != "chat" && mode != "terminal" {
@@ -136,8 +154,21 @@ func NewAdapter(rt Runtimes) executor.Adapter {
 			return said, err
 		},
 		Requests: func(ctx context.Context, key executor.Key) ([]executor.PendingRequest, error) {
+			// A stopped runtime has no socket and cannot own pending requests.
+			store, err := codexruntime.OpenStore(rt.StateDir)
+			if err != nil {
+				return nil, err
+			}
+			record, err := store.Read(string(key))
+			_ = store.Close()
+			if err != nil {
+				return nil, err
+			}
+			if !serving(record.Lifecycle) {
+				return nil, nil
+			}
 			var pending []executor.PendingRequest
-			err := call(ctx, key, "requests", nil, &pending)
+			err = call(ctx, key, "requests", nil, &pending)
 			return pending, err
 		},
 		Respond: func(ctx context.Context, key executor.Key, a executor.Answer) error {

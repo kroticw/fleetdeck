@@ -1,4 +1,5 @@
 import Foundation
+import AI
 
 public struct ChatToolDetail: Decodable, Equatable, Sendable {
     public let category: String
@@ -12,6 +13,15 @@ public struct ChatToolDetail: Decodable, Equatable, Sendable {
     public let diffTruncated: Bool?
     public let errorTail: String?
     public let hasFullOutput: Bool?
+
+    public var displayTarget: String? {
+        guard let target, !target.isEmpty, target != name else { return nil }
+        return target
+    }
+
+    public var expandable: Bool {
+        displayTarget != nil || hasFullOutput == true || diff?.isEmpty == false || errorTail?.isEmpty == false
+    }
 
     public init(category: String, name: String? = nil, target: String? = nil, status: String,
                 durationMs: Int64? = nil, additions: Int? = nil, deletions: Int? = nil,
@@ -57,7 +67,7 @@ public struct ChatEntry: Decodable, Identifiable, Equatable, Sendable {
     public let toolSteps: [String]?
     public let imageCount: Int?
     public var streaming: Bool?
-    public let delivery: String?
+    public var delivery: String?
     public let mentions: [String]?
     public let tool: ChatToolDetail?
     public let subagent: ChatSubagentDetail?
@@ -149,6 +159,34 @@ public struct ChatPage: Decodable, Sendable {
     }
 }
 
+/// A numbered frame may carry several AG-UI text changes. The byte offset
+/// makes a repeated delta safe when a history read races the stream.
+public struct LiveUpdate: Decodable, Sendable {
+    public let offset: Int
+    public let event: Payload
+    public struct Payload: Decodable, Sendable {
+        public let type: String
+        public let messageId: String?
+        public let delta: String?
+    }
+}
+
+public struct ChatCursor: Sendable {
+    public private(set) var last: UInt64 = 0
+    public enum Action { case apply, ignore, reload }
+    public init() {}
+    public mutating func reset() { last = 0 }
+    public mutating func receive(_ event: ChatStreamEvent) -> Action {
+        guard let seq = event.seq else { return .apply }
+        if event.kind != "snapshot" {
+            guard seq > last else { return .ignore }
+            guard seq == last + 1 else { reset(); return .reload }
+        }
+        last = seq
+        return .apply
+    }
+}
+
 public struct ChatStreamEvent: Decodable, Sendable {
     public let seq: UInt64?
     public let next: String?
@@ -158,6 +196,7 @@ public struct ChatStreamEvent: Decodable, Sendable {
     public let entry: ChatEntry?
     public let itemId: String?
     public let delta: String?
+    public let updates: [LiveUpdate]?
     public let entries: [ChatEntry]?
     public let controls: ChatControls?
     public let requests: [CodexRequest]?
@@ -173,54 +212,101 @@ public struct ChatHistory: Sendable {
     public private(set) var entries: [ChatEntry] = []
     public private(set) var groups: [ChatGroup] = []
     public private(set) var next = ""
+    private var unpersisted: Set<String> = []
+    private var awaitingEcho: Set<String> = []
+    private var positionalBeforeSend: [String: Set<String>] = [:]
+    private var reducers: [String: UIMessageReducer] = [:]
     public init() {}
 
-    public mutating func refresh(_ page: ChatPage) {
-        let rows = page.entries ?? []
-        let pendingOptimistic = entries.filter { opt in
-            guard opt.delivery == "sending" else { return false }
-            let rawID = opt.id.hasPrefix("chat:") ? String(opt.id.dropFirst(5)) : opt.id
-            return !rows.contains { r in
-                r.id == opt.id || r.id == rawID
+    public mutating func acknowledge(_ id: String) {
+        guard let index = entries.lastIndex(where: { $0.id == id && $0.delivery == "sending" }) else { return }
+        entries[index].delivery = "accepted"
+        awaitingEcho.insert(id)
+        groups = ChatGroup.group(entries)
+    }
+
+    public mutating func refresh(_ page: ChatPage, acknowledging id: String? = nil) {
+        if let id { acknowledge(id) }
+        var rows = page.entries ?? []
+        let existing = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        let order = Dictionary(rows.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: min)
+        // Native IDs win. For journals without IDs, consume each previously
+        // unseen positional row once, in submission order, after acceptance.
+        var echoed: [String: String] = [:]
+        for local in entries where awaitingEcho.contains(local.id) && order[local.id] == nil {
+            guard let before = positionalBeforeSend[local.id],
+                  let echo = rows.first(where: { $0.id.hasPrefix("row-") && !before.contains($0.id) &&
+                      $0.role == "user" && $0.text == local.text }) else { continue }
+            echoed[local.id] = echo.id
+            awaitingEcho.remove(local.id)
+            positionalBeforeSend[local.id] = nil
+            for pending in Array(positionalBeforeSend.keys) { positionalBeforeSend[pending]?.insert(echo.id) }
+        }
+        for i in rows.indices {
+            let row = rows[i]
+            unpersisted.remove(row.id)
+            positionalBeforeSend[row.id] = nil
+            positionalBeforeSend["chat:" + row.id] = nil
+            awaitingEcho.remove(row.id)
+            awaitingEcho.remove("chat:" + row.id)
+            if let local = existing[row.id], local.streaming == true,
+               local.text != row.text, local.text.hasPrefix(row.text) {
+                if row.delivery == "interrupted" {
+                    rows[i].text = local.text
+                    rows[i].streaming = false
+                } else {
+                    rows[i] = local
+                }
             }
         }
-        // ACP sends transient updates only. Keep the visible summary in this
-        // chat, anchored to its preceding row, without writing it to disk.
-        var summaries: [String: ChatEntry] = [:]
-        for (index, entry) in entries.enumerated() where index > 0 && entry.id.hasPrefix("thought:") {
-            var collapsed = entry
-            collapsed.streaming = false
-            summaries[entries[index - 1].id] = collapsed
-        }
-        var mergedRows: [ChatEntry] = []
-        for (index, row) in rows.enumerated() {
-            mergedRows.append(row)
-            if let summary = summaries[row.id],
-               index + 1 == rows.count || rows[index + 1].role != "thinking" {
-                mergedRows.append(summary)
-            }
-        }
-        if !pendingOptimistic.isEmpty {
-            mergedRows.append(contentsOf: pendingOptimistic)
-        }
+        // Insert outstanding rows relative to their preceding known ID. A
+        // partial page must not erase a command that was already visible.
+        let boundary: Int
         if let cursor = page.next, !cursor.isEmpty, let first = rows.first,
-           let boundary = entries.firstIndex(where: { $0.id == first.id }) {
-            if entries[boundary...].elementsEqual(mergedRows) { return }
-            entries.replaceSubrange(boundary..., with: mergedRows)
+           let index = entries.firstIndex(where: { $0.id == first.id }) {
+            boundary = index
         } else {
+            boundary = 0
             next = page.next ?? ""
-            guard entries != mergedRows else { return }
-            entries = mergedRows
         }
+        var extras: [String: [ChatEntry]] = [:]
+        var anchor = ""
+        for var row in entries.dropFirst(boundary) {
+            let rawID = row.id.hasPrefix("chat:") ? String(row.id.dropFirst(5)) : row.id
+            let matched = echoed[row.id] ?? (order[row.id] == nil ? rawID : row.id)
+            if let position = order[matched] {
+                // An older acknowledgement can arrive after its reply. Never
+                // move the insertion point for newer submissions backwards.
+                if position > (order[anchor] ?? -1) { anchor = matched }
+                continue
+            }
+            let pending = row.delivery == "sending" || awaitingEcho.contains(row.id)
+            guard pending || unpersisted.contains(row.id) || row.role == "tool" || row.streaming == true || row.id.hasPrefix("thought:") else { continue }
+            if row.role == "thinking" { row.streaming = false }
+            extras[anchor, default: []].append(row)
+        }
+        var merged: [ChatEntry] = []
+        for row in rows {
+            merged.append(row)
+            if let extra = extras[row.id] { merged += extra }
+        }
+        merged += extras[""] ?? []
+        guard !entries[boundary...].elementsEqual(merged) else { return }
+        entries.replaceSubrange(boundary..., with: merged)
+        reducers.removeAll()
         groups = ChatGroup.group(entries)
     }
 
     public mutating func insertOptimistic(_ entry: ChatEntry) {
+        positionalBeforeSend[entry.id] = Set(entries.lazy.filter { $0.id.hasPrefix("row-") }.map(\.id))
         entries.append(entry)
         groups = ChatGroup.group(entries)
     }
 
     public mutating func removeEntry(id: String) {
+        awaitingEcho.remove(id)
+        unpersisted.remove(id)
+        positionalBeforeSend[id] = nil
         entries.removeAll { $0.id == id }
         groups = ChatGroup.group(entries)
     }
@@ -228,6 +314,7 @@ public struct ChatHistory: Sendable {
     /// Drops an optimistic bubble the engine never echoed. A real row that
     /// reuses the same id is left alone.
     public mutating func settleOptimistic(id: String) {
+        positionalBeforeSend[id] = nil
         let before = entries.count
         entries.removeAll { $0.id == id && $0.delivery == "sending" }
         if entries.count != before { groups = ChatGroup.group(entries) }
@@ -240,29 +327,81 @@ public struct ChatHistory: Sendable {
         groups = ChatGroup.group(entries)
     }
 
-    public mutating func applyDelta(itemID: String, delta: String) {
-        guard !itemID.isEmpty, !delta.isEmpty else { return }
-        if let idx = entries.lastIndex(where: { $0.id == itemID }) {
-            entries[idx].text += delta
-            entries[idx].streaming = true
+    @discardableResult
+    public mutating func applyDelta(itemID: String, delta: String, offset: Int? = nil) -> Bool {
+        guard !itemID.isEmpty, !delta.isEmpty else { return true }
+        let index = entries.lastIndex(where: { $0.id == itemID })
+        let prior = index.map { entries[$0].text } ?? ""
+        var suffix = delta
+        if let offset {
+            guard offset >= 0, offset <= prior.utf8.count else { return false }
+            let overlap = prior.utf8.count - offset
+            let prefix = prior.utf8.dropFirst(offset)
+            if overlap >= delta.utf8.count { return prefix.starts(with: delta.utf8) }
+            guard delta.utf8.starts(with: prefix) else { return false }
+            suffix = String(decoding: delta.utf8.dropFirst(overlap), as: UTF8.self)
+        }
+        if reducers[itemID] == nil {
+            var reducer = UIMessageReducer(messageID: itemID)
+            reducer.apply(.textStart(id: itemID))
+            if !prior.isEmpty { reducer.apply(.textDelta(id: itemID, delta: prior)) }
+            reducers[itemID] = reducer
+        }
+        reducers[itemID]?.apply(.textDelta(id: itemID, delta: suffix))
+        var row = index.map { entries[$0] } ?? ChatEntry(id: itemID, role: "assistant", text: "")
+        row.text = reducers[itemID]?.message.text ?? prior + suffix
+        row.streaming = true
+        replace(row, at: index)
+        return true
+    }
+
+    /// Scope automatic disclosure to the newest prompt, even across partial replies.
+    public func isActive(_ group: ChatGroup, working: Bool) -> Bool {
+        working && (group.first.role == "thinking" || !group.tools.isEmpty) &&
+            group.promptID == groups.last?.promptID
+    }
+
+    private mutating func replace(_ row: ChatEntry, at index: Int?) {
+        if row.role == "assistant" || row.role == "user" { unpersisted.insert(row.id) }
+        if let index {
+            guard entries[index] != row else { return }
+            entries[index] = row
+            if row.role != "tool", groups.last?.id == row.id {
+                groups[groups.count - 1] = ChatGroup(first: row, previousPrompt: groups.last?.promptID)
+                return
+            }
         } else {
-            entries.append(ChatEntry(id: itemID, role: "assistant", text: delta, streaming: true))
+            entries.append(row)
+            if row.role != "tool" { groups.append(ChatGroup(first: row, previousPrompt: groups.last?.promptID)); return }
         }
         groups = ChatGroup.group(entries)
     }
 
     public mutating func upsert(_ entry: ChatEntry) {
-        if let idx = entries.lastIndex(where: { $0.id == entry.id }) {
-            guard entries[idx] != entry else { return }
-            entries[idx] = entry
-        } else {
-            entries.append(entry)
-        }
-        groups = ChatGroup.group(entries)
+        positionalBeforeSend[entry.id] = nil
+        awaitingEcho.remove(entry.id)
+        reducers[entry.id] = nil
+        replace(entry, at: entries.lastIndex(where: { $0.id == entry.id }))
+    }
+}
+
+/// An explicit choice while the turn runs never pins a completed group open.
+public struct ChatDisclosure: Sendable {
+    private var liveOverride: Bool?
+    private var historyOpen = false
+    public init() {}
+    public func open(active: Bool) -> Bool { active ? (liveOverride ?? true) : historyOpen }
+    public mutating func set(_ expanded: Bool, active: Bool) {
+        if active { liveOverride = expanded } else { historyOpen = expanded }
     }
 }
 
 public struct ChatGroup: Identifiable, Sendable {
+    fileprivate let promptID: String?
+    fileprivate init(first: ChatEntry, previousPrompt: String?) {
+        self.first = first
+        promptID = first.role == "user" || first.role == "assignment" ? first.id : previousPrompt
+    }
     public let first: ChatEntry
     public var id: String { first.id }
     public private(set) var tools: [ChatEntry] = []
@@ -276,7 +415,7 @@ public struct ChatGroup: Identifiable, Sendable {
         var groups = [Self]()
         for row in rows {
             if row.role != "tool" || groups.last?.first.role != "tool" {
-                groups.append(Self(first: row))
+                groups.append(Self(first: row, previousPrompt: groups.last?.promptID))
             }
             if row.role == "tool" { groups[groups.count - 1].append(row) }
         }
@@ -441,6 +580,17 @@ public enum ChatLinks {
     }
 }
 
+public struct ChatComposerActions: Sendable {
+    public enum Primary: Sendable { case send, stop, steer }
+    public let primary: Primary
+    public let queue: Bool
+
+    public init(busy: Bool, hasDraft: Bool, canSteer: Bool) {
+        queue = busy && hasDraft
+        primary = busy ? (hasDraft && canSteer ? .steer : .stop) : .send
+    }
+}
+
 public enum ChatKey {
     case compose, newline, select, send, ignore
 
@@ -526,10 +676,11 @@ public struct ChatControls: Decodable, Sendable, Equatable {
     public let queuePaused: Bool?
     public let queue: [QueuedItem]?
     public let session: SessionMeta?
+    public let historyWarning: String?
 
     enum CodingKeys: String, CodingKey {
         case model, effort, efforts, models, commands, images, working, changing, started
-        case viewMode, canSwitchView, canInterrupt, canSteer, canQueue, queuePaused, queue, session
+        case historyWarning, viewMode, canSwitchView, canInterrupt, canSteer, canQueue, queuePaused, queue, session
     }
 
     public init(from decoder: Decoder) throws {
@@ -550,6 +701,7 @@ public struct ChatControls: Decodable, Sendable, Equatable {
         canQueue = try c.decodeIfPresent(Bool.self, forKey: .canQueue)
         queuePaused = try c.decodeIfPresent(Bool.self, forKey: .queuePaused)
         queue = try c.decodeIfPresent([QueuedItem].self, forKey: .queue)
+        historyWarning = try c.decodeIfPresent(String.self, forKey: .historyWarning)
         session = try c.decodeIfPresent(SessionMeta.self, forKey: .session)
     }
 }

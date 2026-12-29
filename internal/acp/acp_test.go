@@ -75,11 +75,15 @@ func TestApplyToolUpdatePreservesLegacyFieldsAndBuildsStructuredDiff(t *testing.
 		t.Fatalf("unexpected tool detail: %+v", entries[0].Tool)
 	}
 
+	published := entries[0]
 	idx, out := ApplyToolUpdate("/Users/op/repo", &entries, tracked, ToolUpdate{
 		ToolCallID: "call-1",
 		Status:     "failed",
 		RawOutput:  json.RawMessage(`{"stderr":"TOKEN=sk-1234567890abcdef\nsyntax error on line 12"}`),
 	}, start.Add(350*time.Millisecond))
+	if published.Tool.Status != "in_progress" {
+		t.Fatal("live tool update mutated a previously published frame")
+	}
 	if idx != 0 || entries[0].Text != "edit failed" || len(entries[0].ToolSteps) != 2 {
 		t.Fatalf("unexpected updated entry: %+v", entries[0])
 	}
@@ -97,5 +101,35 @@ func TestIsMutatingPermission(t *testing.T) {
 	}
 	if IsMutatingPermission("read", "Read file") || IsMutatingPermission("search", "Search code") {
 		t.Fatal("expected read and search to be non-mutating")
+	}
+}
+
+func TestGenericToolInspectionMergesPartialUpdatesWithoutPersistingInput(t *testing.T) {
+	var rows []executor.Entry
+	calls := map[string]*TrackedTool{}
+	now := time.Now()
+	_, _ = ApplyToolUpdate("", &rows, calls, ToolUpdate{ToolCallID: "m", Kind: "tool", Title: "mcp__docs__list", Status: "in_progress", RawInput: json.RawMessage(`{"query":"needle","password":"sensitive1"}`)}, now)
+	_, out := ApplyToolUpdate("", &rows, calls, ToolUpdate{ToolCallID: "m", Status: "completed", RawOutput: json.RawMessage(`{"rows":["result123"],"nested":{"apiKey":"sensitive2"}}`)}, now.Add(time.Second))
+	raw, _ := json.Marshal(rows)
+	if len(rows) != 1 || !rows[0].Tool.HasFullOutput || !strings.Contains(out, "needle") || !strings.Contains(out, "result123") || strings.Contains(out, "sensitive") {
+		t.Fatal("unsafe or incomplete detail")
+	}
+	if strings.Contains(string(raw), "needle") || strings.Contains(string(raw), "result123") {
+		t.Fatal("raw payload in history")
+	}
+}
+
+func TestToolUpdateWithoutKindKeepsCommandAndDiff(t *testing.T) {
+	var rows []executor.Entry
+	calls := map[string]*TrackedTool{}
+	now := time.Now()
+	ApplyToolUpdate("", &rows, calls, ToolUpdate{ToolCallID: "run", Kind: "execute", RawInput: json.RawMessage(`{"cmd":"echo ok"}`)}, now)
+	_, out := ApplyToolUpdate("", &rows, calls, ToolUpdate{ToolCallID: "run", Status: "completed", RawOutput: json.RawMessage(`"ok"`)}, now)
+	if rows[0].Tool.Target != "echo ok" || out != "ok" {
+		t.Fatal("missing command detail")
+	}
+	ApplyToolUpdate("", &rows, calls, ToolUpdate{ToolCallID: "d", Content: []json.RawMessage{json.RawMessage(`{"type":"diff","path":"example","oldText":"a","newText":"b"}`)}}, now)
+	if rows[1].Tool.Diff == "" {
+		t.Fatal("lost explicit diff when kind was omitted")
 	}
 }

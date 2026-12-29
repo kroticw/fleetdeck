@@ -20,6 +20,15 @@ import (
 	"github.com/kroticw/fleetdeck/internal/server"
 )
 
+// The installed panel and the shared-session view refer to the same
+// working order. An independent dev panel must never replace that file.
+func (o runOpts) devBriefDir(binary string) string {
+	if o.shareSessions || o.owner == 0 || o.port == 0 || !inDevApp(binary) {
+		return ""
+	}
+	return filepath.Dir(o.configPath)
+}
+
 var errSharedLead = errors.New("change the orchestrator in the main Fleetdeck window when sharing sessions")
 
 // newFleets is server.Deps.Fleet: for a fleet named in a request, its board,
@@ -204,6 +213,7 @@ func newFleets(o runOpts, dc *daemon.Client, collector *Collector) func(name str
 // it is handed this fleet's working order.
 func fleetAppointer(o runOpts, f fleet.Fleet, dc *daemon.Client, collector *Collector) *orchestrator.Appointer {
 	a := appointer(o, fleetConfig(collector.Config(), f), dc, collector)
+	a.Paths.BriefFile = collector.devBrief(f)
 	a.Pin = func(short string) error {
 		return pinOrchestrator(o.configPath, collector, f.Name, short)
 	}

@@ -19,14 +19,16 @@ import (
 // sends a notification on the current connection; drop closes it, and the
 // next connection is served afresh.
 type fakeNative struct {
-	mu      sync.Mutex
-	methods []string
-	resumes []json.RawMessage
-	socket  string
-	status  string
-	conns   int
-	push    chan any
-	drop    chan struct{}
+	mu          sync.Mutex
+	methods     []string
+	resumes     []json.RawMessage
+	socket      string
+	status      string
+	conns       int
+	rejectStart bool
+	historyPage func(int, string) map[string]any
+	push        chan any
+	drop        chan struct{}
 }
 
 func newFakeNative(t *testing.T) *fakeNative {
@@ -35,6 +37,7 @@ func newFakeNative(t *testing.T) *fakeNative {
 	f.socket = nativeServer(t, func(ctx context.Context, conn *websocket.Conn) {
 		f.mu.Lock()
 		f.conns++
+		conn.SetReadLimit(10 << 20)
 		f.mu.Unlock()
 		incoming := make(chan nativeMessage)
 		go func() {
@@ -81,9 +84,25 @@ func newFakeNative(t *testing.T) *fakeNative {
 			}
 			status := f.status
 			f.mu.Unlock()
+			if m.Method == "turn/start" && f.rejectStart {
+				if !write(map[string]any{"id": m.ID, "error": map[string]any{"code": -32600, "message": "rejected"}}) {
+					return
+				}
+				continue
+			}
 			result := map[string]any{}
 			if m.Method == "thread/turns/list" || m.Method == "thread/backgroundTerminals/list" {
 				result["data"] = []any{}
+			}
+			if m.Method == "thread/turns/list" && f.historyPage != nil {
+				var params struct {
+					Limit             int
+					Cursor, ItemsView string
+				}
+				_ = json.Unmarshal(m.Params, &params)
+				if params.ItemsView == "full" {
+					result = f.historyPage(params.Limit, params.Cursor)
+				}
 			}
 			if m.Method == "model/list" {
 				// Two pages, so the cursor is followed.

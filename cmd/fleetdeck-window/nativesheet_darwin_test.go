@@ -89,7 +89,7 @@ func TestTheSessionSheetLeavesNothingBehind(t *testing.T) {
 
 func TestChatMenusConsumeEscapeBeforeAllThreeSheets(t *testing.T) {
 	for name, states := range map[string]map[string]string{"session": surfaceResult.sheet.states, "card": surfaceResult.card.states, "review": surfaceResult.review.states} {
-		if got := states["chat escape"]; got != "menus dismissed, draft retained" {
+		if got := states["chat escape"]; got != "menus dismissed, turn interrupted, draft retained" {
 			t.Errorf("%s did not route Escape to the chat first: %s", name, got)
 		}
 	}

@@ -39,6 +39,7 @@ import (
 // Claude stream-json <-> daemon PTY view transitions, @file search, and live
 // role-scoped MCP tool execution across all four engines.
 type chatBridge struct {
+	shared    bool
 	broker    *chathub.Broker
 	queues    *chathub.QueueManager
 	files     *chathub.FileIndex
@@ -48,36 +49,39 @@ type chatBridge struct {
 	mu            sync.Mutex
 	knownUnblocks map[string]bool
 	lastActivity  map[string]string
-	localNotices  map[string][]executor.Entry
+	localNotices  map[string][]localNotice
 }
 
-func newChatBridge(ctx context.Context, o runOpts) *chatBridge {
+func newChatBridge(ctx context.Context, o runOpts, current func() config.Config) *chatBridge {
 	b := &chatBridge{
+		shared:        o.shareSessions,
 		broker:        chathub.NewBroker(),
 		queues:        chathub.NewQueueManager(),
 		files:         chathub.NewFileIndex(),
 		knownUnblocks: make(map[string]bool),
 		lastActivity:  make(map[string]string),
-		localNotices:  make(map[string][]executor.Entry),
+		localNotices:  make(map[string][]localNotice),
 	}
 	if o.standSocket == "" && !o.shareSessions {
-		b.clauderaw = clauderaw.New(ctx, func() []string {
-			cfg := config.Default()
-			if o.live != nil {
-				cfg = o.live()
-			}
-			if len(cfg.Agent.Command) > 0 {
-				return cfg.Agent.Command
-			}
-			home, _ := os.UserHomeDir()
-			bin, err := orchestrator.FindClaude(home, exec.LookPath, claudePlaces)
-			if err != nil {
-				return nil
-			}
-			return []string{bin}
-		})
+		b.clauderaw = clauderaw.New(ctx, chatCommand(current))
 	}
 	return b
+}
+
+// Resolve from the collector on each launch. runOpts is passed by value
+// before other panel services populate its live configuration callback.
+func chatCommand(current func() config.Config) func() []string {
+	return func() []string {
+		if command := current().Agent.Command; len(command) > 0 {
+			return slices.Clone(command)
+		}
+		home, _ := os.UserHomeDir()
+		bin, err := orchestrator.FindClaude(home, exec.LookPath, claudePlaces)
+		if err != nil {
+			return nil
+		}
+		return []string{bin}
+	}
 }
 
 func (b *chatBridge) notifySessionChanged(key executor.Key) {
@@ -85,6 +89,9 @@ func (b *chatBridge) notifySessionChanged(key executor.Key) {
 		return
 	}
 	id := string(key)
+	if b.broker.Signal(chathub.SessionTopic(id)) {
+		return
+	}
 	b.broker.Publish(chathub.SessionTopic(id), chathub.Event{
 		Kind:    "refresh",
 		Session: id,
@@ -216,6 +223,9 @@ func (b *chatBridge) observeSnapshot(ctx context.Context, snap state.Snapshot, d
 		}
 	}
 
+	if b.shared {
+		return
+	}
 	// Track newly unblocked cards (`depends_on` satisfied) and notify fleet orchestrator.
 	for _, fb := range snap.Boards {
 		for _, c := range fb.Cards {
@@ -308,6 +318,71 @@ func wireChatDeps(ctx context.Context, o runOpts, dc *daemon.Client, collector *
 	d.ChatBroker = b.broker
 	d.SessionQueue = b.queues
 
+	d.WatchChat = func(ctx context.Context, key executor.Key, changed func()) {
+		a, _, err := reg.ForKey(string(key))
+		if err != nil || a.ID != executor.Codex {
+			return
+		}
+		for ctx.Err() == nil {
+			client, err := codexruntime.Connect(ctx, o.runtimeDir(), key)
+			if err == nil {
+				if !client.ChatWatch {
+					return
+				}
+				_ = client.WatchChat(ctx, changed)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}
+	d.ChatLive = func(ctx context.Context, key executor.Key) (executor.HistoryPage, error) {
+		var page executor.HistoryPage
+		a, _, err := reg.ForKey(string(key))
+		if err != nil {
+			return page, err
+		}
+		if a.ID != executor.Codex {
+			if a.ID == executor.Claude && b.clauderaw != nil {
+				if live, ok := b.clauderaw.Page(key, nil); ok {
+					prepareConversation(live.Entries)
+					b.enrichPage(string(key), o, collector, d.Snapshot(), &live)
+					return live, nil
+				}
+			}
+			return d.Conversation(ctx, string(key), "")
+		}
+		client, err := codexruntime.Connect(ctx, o.runtimeDir(), key)
+		if err != nil {
+			return page, err
+		}
+		if client.ChatVersion == 0 {
+			var status codexruntime.Status
+			if err = client.Call(ctx, "status", nil, &status); err != nil || !status.Native {
+				return page, executor.ErrUnavailable
+			}
+			if status.ThreadID != client.Record.ThreadID {
+				return page, codexruntime.ErrIdentity
+			}
+			if status.Activity == "working" {
+				if latest, readErr := legacyThread(ctx, collector.Config(), client.Record, "", 1); readErr == nil {
+					page.Entries = latest.Entries
+				}
+			}
+			page.Controls = &executor.ChatControls{HistoryWarning: "legacy", Working: status.Activity == "working", CanSwitchView: true, CanInterrupt: true}
+		} else if err = client.Call(ctx, "chat.live", nil, &page); err != nil {
+			return page, err
+		}
+		if page.Controls != nil && !page.Controls.Working {
+			page.Entries = nil
+		}
+		prepareConversation(page.Entries)
+		b.enrichPage(string(key), o, collector, d.Snapshot(), &page)
+		return page, nil
+	}
+
 	prevConv := d.Conversation
 	d.Conversation = func(cCtx context.Context, session, cursor string) (executor.HistoryPage, error) {
 		provider, key, err := executor.ParseKey(session)
@@ -324,31 +399,44 @@ func wireChatDeps(ctx context.Context, o runOpts, dc *daemon.Client, collector *
 				if cursor == "" {
 					b.enrichPage(session, o, collector, d.Snapshot(), &page)
 				}
+				b.mergeNotices(session, &page)
 				return page, nil
 			}
 		}
-		page, err := prevConv(cCtx, session, cursor)
-		if err != nil && provider == executor.Codex {
-			// Fall back to on-disk Codex rollout history for stopped sessions.
-			cfg := collector.Config()
-			if a, _, fErr := reg.ForKey(session); fErr == nil {
-				if row, sErr := findSession(cCtx, a, session); sErr == nil && row.NativeID != "" {
-					if home, hErr := codexHome(cfg.Codex, userenv.Environ()); hErr == nil {
-						if localPage, lErr := codex.LocalHistory(cCtx, home, row.NativeID, cursor); lErr == nil {
-							prepareConversation(localPage.Entries)
-							ctrl := &executor.ChatControls{
-								ViewMode:      "chat",
-								CanSwitchView: true,
-								CanQueue:      true,
-							}
-							localPage.Controls = ctrl
-							if cursor == "" {
-								b.enrichPage(session, o, collector, d.Snapshot(), &localPage)
-							}
-							return localPage, nil
-						}
+		var page executor.HistoryPage
+		offset, local := strings.CutPrefix(cursor, "local:")
+		if provider == executor.Codex && local {
+			if offset == "" {
+				return page, executor.ErrConflict
+			}
+			page, err = localCodexPage(cCtx, o, collector.Config(), reg, session, offset)
+		} else {
+			page, err = prevConv(cCtx, session, cursor)
+			if provider == executor.Codex && errors.Is(err, codexruntime.ErrLegacyChat) {
+				if client, cErr := codexruntime.Connect(cCtx, o.runtimeDir(), key); cErr == nil && client.ChatVersion == 0 {
+					if history, hErr := legacyThread(cCtx, collector.Config(), client.Record, cursor, 10); hErr == nil {
+						page, err = history, nil
+						page.Controls = &executor.ChatControls{HistoryWarning: "legacy", CanSwitchView: true, CanInterrupt: true}
 					}
 				}
+			}
+		}
+		if err != nil && provider == executor.Codex && cursor == "" {
+			cause := err
+			page, err = localCodexPage(cCtx, o, collector.Config(), reg, session, "")
+			if errors.Is(cause, codexruntime.ErrLegacyChat) {
+				page.Controls = &executor.ChatControls{HistoryWarning: "legacy"}
+				err = nil
+			} else if errors.Is(cause, codexruntime.ErrFrameTooLarge) {
+				live, liveErr := d.ChatLive(cCtx, key)
+				if liveErr == nil && live.Controls != nil {
+					page.Controls = live.Controls
+					page.Controls.HistoryWarning = "local"
+					err = nil
+				}
+			}
+			if err != nil {
+				return executor.HistoryPage{}, cause
 			}
 		}
 		if err != nil {
@@ -371,6 +459,7 @@ func wireChatDeps(ctx context.Context, o runOpts, dc *daemon.Client, collector *
 		if cursor == "" {
 			b.enrichPage(session, o, collector, d.Snapshot(), &page)
 		}
+		b.mergeNotices(session, &page)
 		return page, nil
 	}
 
@@ -529,22 +618,48 @@ func wireChatDeps(ctx context.Context, o runOpts, dc *daemon.Client, collector *
 			return hErr
 		}
 
-		// Auto-resume stopped sessions when operator sends a message or attachment!
-		isLive := true
-		if a.ID == executor.Claude && b.clauderaw != nil && b.clauderaw.Has(key) {
-			isLive = true
-		} else if s, fErr := findSession(cCtx, a, session); fErr == nil && s.Lifecycle == "stopped" {
-			isLive = false
-		}
-		if !isLive && (strings.TrimSpace(q.Text) != "" || len(q.Images) > 0) {
-			if a.ID == executor.Claude && b.clauderaw != nil && (o.views == nil || o.views.explicit(session) != "terminal") {
-				if rErr := b.adoptStoppedClaudeIntoChat(cCtx, o, collector, key); rErr != nil && d.ResumeSession != nil {
+		// Only the send request wakes a session. The owning panel finishes
+		// the resume before the executor sees the original message once.
+		hasMessage := strings.TrimSpace(q.Text) != "" || len(q.Images) > 0
+		rawLive := a.ID == executor.Claude && b.clauderaw != nil && b.clauderaw.Has(key)
+		if hasMessage && !rawLive {
+			row, lookupErr := findSession(cCtx, a, session)
+			if lookupErr != nil && d.Snapshot != nil {
+				for _, s := range d.Snapshot().Sessions {
+					if s.Short == session {
+						row.Lifecycle = s.Lifecycle
+						break
+					}
+				}
+			}
+			switch row.Lifecycle {
+			case "dead":
+				return executor.ErrNotResumable
+			case "stopped":
+				if q.Mode == "steer" {
+					return executor.ErrConflict
+				}
+				if a.ID == executor.Claude && b.clauderaw != nil && (o.views == nil || o.views.explicit(session) != "terminal") {
+					if err := b.adoptStoppedClaudeIntoChat(cCtx, o, collector, key); err != nil {
+						return err
+					}
+				} else {
+					if d.ResumeSession == nil {
+						return executor.ErrNotResumable
+					}
 					if err := d.ResumeSession(session); err != nil {
 						return err
 					}
 				}
-			} else if d.ResumeSession != nil {
-				if err := d.ResumeSession(session); err != nil {
+				if (a.ID == executor.Junie || a.ID == executor.Antigravity) && a.SwitchView != nil {
+					if err := a.SwitchView(cCtx, key, "chat", false); err != nil {
+						return err
+					}
+				}
+				if o.views != nil {
+					o.views.pin(key, "chat")
+				}
+				if err := cCtx.Err(); err != nil {
 					return err
 				}
 			}
@@ -1233,10 +1348,12 @@ func (b *chatBridge) handleMCPTool(ctx context.Context, o runOpts, collector *Co
 	return nil, executor.ErrUnsupported
 }
 
-// suppress unused import if codexruntime is only used in sibling files
-var _ = codexruntime.ProtocolVersion
+type localNotice struct {
+	after string
+	entry executor.Entry
+}
 
-func (b *chatBridge) appendNotice(session, text string) {
+func (b *chatBridge) appendNotice(session, text string, page executor.HistoryPage) {
 	if b == nil || strings.TrimSpace(text) == "" {
 		return
 	}
@@ -1247,8 +1364,17 @@ func (b *chatBridge) appendNotice(session, text string) {
 		Text: text,
 		At:   &now,
 	}
+	// A provider snapshot excludes local commands. Anchor to a provider
+	// row instead of the previous notice, which can age out of the cache.
+	n := localNotice{entry: entry}
+	for _, row := range slices.Backward(page.Entries) {
+		if row.ID != "" && !strings.HasPrefix(row.ID, "sys:") {
+			n.after = row.ID
+			break
+		}
+	}
 	b.mu.Lock()
-	list := append(b.localNotices[session], entry)
+	list := append(b.localNotices[session], n)
 	if len(list) > 20 {
 		list = slices.Clone(list[len(list)-20:])
 	}
@@ -1272,16 +1398,35 @@ func (b *chatBridge) clearNotices(session string) {
 	b.mu.Lock()
 	delete(b.localNotices, session)
 	b.mu.Unlock()
-	b.notifySessionChanged(executor.Key(session))
+	if b.broker != nil {
+		b.broker.Publish(chathub.SessionTopic(session), chathub.Event{Kind: "refresh", Session: session})
+	}
 }
 
-func (b *chatBridge) getNotices(session string) []executor.Entry {
-	if b == nil {
-		return nil
-	}
+// Merge on history reads only. Live subscribers already received the upsert.
+// A notice preceding all provider activity belongs on the oldest page.
+func (b *chatBridge) mergeNotices(session string, page *executor.HistoryPage) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	return slices.Clone(b.localNotices[session])
+	notices := slices.Clone(b.localNotices[session])
+	b.mu.Unlock()
+	if len(notices) == 0 {
+		return
+	}
+	byAnchor := make(map[string][]executor.Entry)
+	for _, n := range notices {
+		byAnchor[n.after] = append(byAnchor[n.after], n.entry)
+	}
+	rows := make([]executor.Entry, 0, len(page.Entries)+len(notices))
+	if page.Next == "" {
+		rows = append(rows, byAnchor[""]...)
+	}
+	for _, row := range page.Entries {
+		rows = append(rows, row)
+		if row.ID != "" {
+			rows = append(rows, byAnchor[row.ID]...)
+		}
+	}
+	page.Entries = rows
 }
 
 func (b *chatBridge) enrichPage(session string, o runOpts, collector *Collector, snap state.Snapshot, page *executor.HistoryPage) {
@@ -1379,7 +1524,20 @@ func (b *chatBridge) enrichPage(session string, o runOpts, collector *Collector,
 	}
 
 	// Ensure Fleetdeck's own role-scoped MCP bridge / dynamic toolset appears in MCP inventory.
-	grant := b.resolveGrant(collector, o.teams, session, executor.Worker)
+	// Only the role determines the tool count. Never scan card files for
+	// display metadata on each live frame. Actual grants still use resolveGrant.
+	grant := mcpbridge.Grant{Role: executor.Worker}
+	for _, f := range cfg.FleetList() {
+		if f.Orchestrator == session {
+			grant.Role = executor.Orchestrator
+			break
+		}
+	}
+	if o.teams != nil {
+		if _, _, job, ok := o.teams.Assignment(session); ok {
+			grant.Role, grant.AgentRole = executor.Helper, job.Role
+		}
+	}
 	roleTools := mcpbridge.ToolsForGrant(grant)
 	if len(roleTools) > 0 && !slices.ContainsFunc(meta.MCPServers, func(s executor.MCPServerInfo) bool { return s.Name == "fleetdeck" }) {
 		if b.mcp != nil || provider == executor.Codex {
@@ -1395,10 +1553,6 @@ func (b *chatBridge) enrichPage(session string, o runOpts, collector *Collector,
 	canCompact := provider == executor.Codex || provider == executor.Claude
 	builtins := executor.BuiltinChatCommands(len(ctrl.Models) > 0 || provider == executor.Claude, len(ctrl.Efforts) > 0, hasPerm, canCompact)
 	ctrl.Commands = executor.MergeCommands(builtins, ctrl.Commands)
-
-	if notices := b.getNotices(session); len(notices) > 0 {
-		page.Entries = append(slices.Clone(page.Entries), notices...)
-	}
 }
 
 func readConfiguredClaudeMCPNames() []executor.MCPServerInfo {
@@ -1465,7 +1619,7 @@ func (b *chatBridge) tryHandleSlashCommand(ctx context.Context, session string, 
 		if d.Conversation != nil {
 			page, _ = d.Conversation(ctx, session, "")
 		}
-		b.appendNotice(session, formatMCPNotice(session, page.Controls, ru))
+		b.appendNotice(session, formatMCPNotice(session, page.Controls, ru), page)
 		return true, nil
 
 	case "status":
@@ -1477,7 +1631,7 @@ func (b *chatBridge) tryHandleSlashCommand(ctx context.Context, session string, 
 		if d.Snapshot != nil {
 			snap = d.Snapshot()
 		}
-		b.appendNotice(session, formatStatusNotice(session, page.Controls, snap, ru))
+		b.appendNotice(session, formatStatusNotice(session, page.Controls, snap, ru), page)
 		return true, nil
 
 	case "model":
@@ -1513,7 +1667,11 @@ func (b *chatBridge) tryHandleSlashCommand(ctx context.Context, session string, 
 			if ru {
 				msg = "Запущено нативное сжатие контекста сессии Codex (`/compact`)."
 			}
-			b.appendNotice(session, msg)
+			var page executor.HistoryPage
+			if d.Conversation != nil {
+				page, _ = d.Conversation(ctx, session, "")
+			}
+			b.appendNotice(session, msg, page)
 			return true, nil
 		}
 	}
@@ -1679,4 +1837,50 @@ func formatCompactTokens(n int64) string {
 	default:
 		return fmt.Sprintf("%d", n)
 	}
+}
+
+// Native cursors are opaque. Only the verified rollout reader can interpret
+// a local byte offset, even if the runtime has recovered since the last read.
+func localCodexPage(ctx context.Context, o runOpts, cfg config.Config, reg *executor.Registry, session, offset string) (executor.HistoryPage, error) {
+	var empty executor.HistoryPage
+	_, key, err := reg.ForKey(session)
+	if err != nil {
+		return empty, err
+	}
+	store, err := codexruntime.OpenStore(o.runtimeDir())
+	if err != nil {
+		return empty, err
+	}
+	defer func() { _ = store.Close() }()
+	row, err := store.Read(string(key))
+	if err != nil || row.ThreadID == "" {
+		return empty, executor.ErrUnavailable
+	}
+	home, err := codexHome(cfg.Codex, userenv.Environ())
+	if err != nil {
+		return empty, err
+	}
+	page, err := codex.LocalHistoryWithPartials(ctx, home, row.ThreadID, offset, func(turn string) (executor.Entry, bool) { return store.Partial(row, turn) })
+	if err != nil {
+		return empty, err
+	}
+	prepareConversation(page.Entries)
+	if page.Next != "" {
+		page.Next = "local:" + page.Next
+	}
+	page.Controls = &executor.ChatControls{ViewMode: "chat", CanSwitchView: true, CanQueue: true, Images: row.Lifecycle == "stopped" || row.Lifecycle == "unknown"}
+	if row.Lifecycle == "live" {
+		page.Controls.HistoryWarning = "offline"
+	}
+	return page, nil
+}
+
+// The old runtime cannot safely page history on its control socket. Use
+// the saved thread on an independent, read-only connection instead.
+func legacyThread(ctx context.Context, cfg config.Config, record codexruntime.Record, cursor string, limit int) (executor.HistoryPage, error) {
+	home, err := codexHome(resumeLaunch(record, cfg.Codex), userenv.Environ())
+	if err != nil {
+		return executor.HistoryPage{}, err
+	}
+	return codexruntime.ReadThreadPage(ctx, filepath.Join(home, "app-server-control", "app-server-control.sock"), record, cursor, limit)
 }

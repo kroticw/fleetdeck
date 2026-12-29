@@ -26,10 +26,11 @@ struct ExecutorChat: View {
     @State private var queuedItems: [ChatControls.QueuedItem] = []
     @State private var queuePaused = false
     @State private var sentAt: Date?
+    @State private var observedStart: Date?
     @State private var changing = false
     @State private var stopping = false
     @State private var revision = 0
-    @State private var lastSeq: UInt64 = 0
+    @State private var cursor = ChatCursor()
     @State private var posting = false
     @State private var error = ""
     @State private var readError = ""
@@ -38,7 +39,7 @@ struct ExecutorChat: View {
     @Environment(\.accent) private var accent
 
     private var showingTerminal: Bool { pending.terminalMode && terminal != nil }
-    private var waiting: Bool { !pending.requests.isEmpty || pending.answering }
+    private var waiting: Bool { session?.isResumable != true && (!pending.requests.isEmpty || pending.answering) }
     private var session: Session? { snapshot?.sessions.first { $0.short == short } }
     private var state: SessionHead.State { SessionHead.of(snapshot, short: short).state }
     private var provider: String {
@@ -52,13 +53,48 @@ struct ExecutorChat: View {
     private var commands: [ChatCommand] { controls?.commands ?? [] }
     private var unifiedSuggestions: [ChatSuggestion] { draft.unifiedSuggestions }
     private var supported: Bool { commands.isEmpty || ChatCommand.supported(draft.text, commands) }
-    private var busy: Bool { sentAt != nil || controls?.working == true || state == .working }
+    @State private var disconnected = false
+    private var busy: Bool {
+        if disconnected || session?.isResumable == true { return false }
+        if short.hasPrefix("codex:"), let controls, controls.historyWarning != "legacy" {
+            return sentAt != nil || controls.working
+        }
+        return sentAt != nil || controls?.working == true || state == .working
+    }
+    private var active: Bool { !disconnected && (busy || waiting || pending.resumingChat) }
+    private var turnStart: Date? {
+        if let ms = controls?.started, ms > 0, controls?.working == true {
+            return Date(timeIntervalSince1970: Double(ms) / 1000)
+        }
+        return observedStart ?? sentAt
+    }
+
+    private func chatFailure(_ failure: Refusal, sending: Bool = false) -> String {
+        switch failure.text {
+        case "legacy Codex runtime supports text only": return strings["chat_legacy"]
+        case "executor unavailable" where short.hasPrefix("codex:"): return strings["chat_offline"]
+        case "runtime protocol frame exceeds limit": return strings["chat_large"]
+        case "use up to four PNG or JPEG images, 6 MiB total, 16 megapixels each": return strings["chat_image_limit"]
+        default:
+            if sending && (failure.status == 0 || failure.status >= 500) {
+                return failure.text + " " + strings["chat_again"]
+            }
+            return failure.text
+        }
+    }
+    private func lostConnection() {
+        guard short.hasPrefix("codex:"), session?.isResumable != true else { return }
+        disconnected = true
+        sentAt = nil
+        stopping = false
+        readError = strings["chat_offline"]
+    }
     private var sessionUsable: Bool { session?.isLive == true || session?.isResumable == true }
     private var hasDraftContent: Bool {
         !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.pictures.isEmpty
     }
     private var canSend: Bool {
-        !posting && !changing && controls?.changing != true && !waiting && !draft.retryAvailable &&
+        !posting && !pending.resumingTerminal && !changing && controls?.changing != true && !waiting && !draft.retryAvailable &&
         supported && sessionUsable && !busy && hasDraftContent
     }
     private var canSteer: Bool {
@@ -67,6 +103,9 @@ struct ExecutorChat: View {
     }
     private var canSendImmediate: Bool {
         busy ? canSteer : canSend
+    }
+    private var canInterrupt: Bool {
+        busy && session != nil && !posting && !stopping && controls?.canInterrupt != false
     }
     private var canEnqueue: Bool {
         !posting && busy && hasDraftContent && sessionUsable
@@ -111,6 +150,7 @@ struct ExecutorChat: View {
             if !interrupt, draft.openPicker(for: draft.text) { return }
             guard !posting, interrupt || canSend else { return }
         }
+        let waking = !interrupt && session?.isResumable == true
         let pictures = interrupt ? [] : draft.pictures
         let explicitTarget = interrupt ? nil : (draft.targetHandle ?? defaultTarget)
         let clientID: String? = !interrupt ? UUID().uuidString.lowercased() : nil
@@ -119,7 +159,7 @@ struct ExecutorChat: View {
             interrupt: interrupt,
             mode: mode,
             target: explicitTarget,
-            mentions: draft.mentions.isEmpty ? nil : draft.mentions,
+            mentions: interrupt || draft.mentions.isEmpty ? nil : draft.mentions,
             images: pictures.isEmpty ? nil : pictures.map(\.payload),
             clientId: clientID
         )
@@ -136,13 +176,14 @@ struct ExecutorChat: View {
             if !pictures.isEmpty { draft.remember(pictures, clientID: clientID) }
             scroll = ChatScroll()
         }
-        if !interrupt {
+        if !interrupt && !waking {
             draft.text = ""
             draft.targetHandle = nil
             draft.mentions = []
             draft.pictures.removeAll()
         }
         posting = true
+        pending.resumingChat = waking
         stopping = interrupt
         if !interrupt { sentAt = Date() }
         error = ""
@@ -151,23 +192,31 @@ struct ExecutorChat: View {
         draft.showEfforts = false
         draft.showPermissions = false
         Task {
-            let failure = await SessionSheetModel.post(endpoints.conversation(id: short), message)
+            let failure = await SessionSheetModel.post(endpoints.conversation(id: short), message, timeout: waking ? 180 : 30)
             posting = false
+            pending.resumingChat = false
             revision += 1
             if let failure {
                 sentAt = nil
                 stopping = false
-                if let optimisticID { history.removeEntry(id: optimisticID) }
-                if !interrupt, draft.text.isEmpty, draft.pictures.isEmpty {
+                if let optimisticID { history.settleOptimistic(id: optimisticID) }
+                if !interrupt, !waking, draft.text.isEmpty, draft.pictures.isEmpty {
                     draft.text = message.text
                     draft.pictures = pictures
                 }
-                error = failure.text + " " + strings["chat_again"]
+                error = chatFailure(failure, sending: true)
+                if failure.text == "executor unavailable" { lostConnection() }
             } else if !interrupt {
+                if waking {
+                    draft.text = ""
+                    draft.targetHandle = nil
+                    draft.mentions = []
+                    draft.pictures.removeAll()
+                }
                 if let id = message.clientId { draft.submitted(id, text: message.text, pictures: pictures) }
                 draft.focus += 1
                 if isCommand { sentAt = nil }
-                await fetchSnapshotPage()
+                await fetchSnapshotPage(acknowledging: optimisticID)
             }
         }
     }
@@ -205,7 +254,9 @@ struct ExecutorChat: View {
         req.httpMethod = "POST"
         req.timeoutInterval = 20
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONEncoder().encode(body)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        req.httpBody = try? encoder.encode(body)
         do {
             let (data, resp) = try await URLSession.shared.data(for: req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
@@ -304,6 +355,9 @@ struct ExecutorChat: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: snapshot) { _, next in syncAutocompleteContext(next) }
         .onAppear { syncAutocompleteContext(snapshot) }
+        .onChange(of: active, initial: true) { _, nowActive in
+            observedStart = nowActive ? (sentAt ?? Date()) : nil
+        }
         .onChange(of: draft.text) { _, next in
             if let trigger = ChatLinks.activeTrigger(in: next), trigger.prefix == "@" {
                 querySessionFiles(trigger.query)
@@ -315,8 +369,9 @@ struct ExecutorChat: View {
                 try? await Task.sleep(for: .seconds(2))
             }
         }
-        .task(id: showingTerminal ? "term" : "chat:\(short)") {
-            guard !showingTerminal, !short.isEmpty else { return }
+        // Keep receiving the same turn while the terminal is visible.
+        .task(id: short) {
+            guard !short.isEmpty else { return }
             await streamChatEvents()
         }
     }
@@ -349,9 +404,11 @@ struct ExecutorChat: View {
         }
     }
 
-    private func applyPage(_ rows: ChatPage) {
-        readError = ""
-        history.refresh(rows)
+    private func applyPage(_ rows: ChatPage, acknowledging id: String? = nil) {
+        let warning = rows.controls?.historyWarning
+        disconnected = warning == "offline"
+        readError = warning == "legacy" ? "" : (warning.map { strings["chat_" + $0] } ?? "")
+        history.refresh(rows, acknowledging: id)
         if let ctrl = rows.controls {
             if controls != ctrl {
                 controls = ctrl
@@ -369,20 +426,23 @@ struct ExecutorChat: View {
         }
     }
 
-    private func fetchSnapshotPage() async {
+    private func fetchSnapshotPage(acknowledging id: String? = nil) async {
         let result: Result<ChatPage, Refusal> = await SessionSheetModel.get(pageURL(""))
         guard !Task.isCancelled else { return }
         switch result {
-        case .success(let rows): applyPage(rows)
-        case .failure(let failure): readError = failure.text
+        case .success(let rows): applyPage(rows, acknowledging: id)
+        case .failure(let failure):
+            if let id { history.acknowledge(id) }
+            lostConnection()
+            readError = chatFailure(failure)
         }
     }
 
     private func streamChatEvents() async {
-        await fetchSnapshotPage()
         while !Task.isCancelled {
-            let wsURL = endpoints.chatWS(id: short, after: lastSeq)
+            let wsURL = endpoints.chatWS(id: short, after: cursor.last)
             let task = URLSession.shared.webSocketTask(with: wsURL)
+            task.maximumMessageSize = 16 << 20
             task.resume()
             var connectedOnce = false
             while !Task.isCancelled {
@@ -395,8 +455,22 @@ struct ExecutorChat: View {
                     case .string(let s): data = Data(s.utf8)
                     @unknown default: continue
                     }
-                    guard let ev = try? JSONDecoder().decode(ChatStreamEvent.self, from: data) else { continue }
-                    if let seq = ev.seq, seq > lastSeq { lastSeq = seq }
+                    guard let ev = try? JSONDecoder().decode(ChatStreamEvent.self, from: data) else {
+                        cursor.reset()
+                        break
+                    }
+                    switch cursor.receive(ev) {
+                    case .ignore: continue
+                    case .reload: throw URLError(.cannotDecodeContentData)
+                    case .apply: break
+                    }
+                    for update in ev.updates ?? [] where update.event.type == "TEXT_MESSAGE_CONTENT" {
+                        guard let id = update.event.messageId, let delta = update.event.delta,
+                              history.applyDelta(itemID: id, delta: delta, offset: update.offset) else {
+                            cursor.reset()
+                            throw URLError(.cannotDecodeContentData)
+                        }
+                    }
                     handleStreamEvent(ev)
                 } catch {
                     break
@@ -404,6 +478,7 @@ struct ExecutorChat: View {
             }
             task.cancel(with: .goingAway, reason: nil)
             guard !Task.isCancelled else { return }
+            if connectedOnce { lostConnection() }
             if !connectedOnce {
                 // Fallback periodic refresh if WebSocket is unavailable in a test stand.
                 await fetchSnapshotPage()
@@ -429,7 +504,18 @@ struct ExecutorChat: View {
             if let entry = ev.entry {
                 history.upsert(entry)
             }
-        case "controls_updated":
+        case "offline":
+            lostConnection()
+        case "live", "controls_updated":
+            if ev.kind == "live" {
+                if let warning = ev.controls?.historyWarning, warning != "legacy" {
+                    readError = strings["chat_" + warning]
+                } else if disconnected {
+                    readError = ""
+                }
+                disconnected = false
+                for entry in ev.entries ?? [] { history.upsert(entry) }
+            }
             if let ctrl = ev.controls {
                 controls = ctrl
                 draft.updateCommands(commands)
@@ -486,11 +572,12 @@ struct ExecutorChat: View {
                         if !olderError.isEmpty { Text(olderError).foregroundStyle(Design.danger) }
                     }
                     ForEach(history.groups) { group in
+                        let activeGroup = history.isActive(group, working: active)
                         if group.tools.isEmpty {
-                            ChatRow(entry: group.first, provider: provider, strings: strings,
+                            ChatRow(entry: group.first, active: activeGroup, provider: provider, strings: strings,
                                     previews: draft.previews[group.first.id], onWikiLink: openWikiTarget)
                         } else {
-                            ToolSummary(group: group, short: short, endpoints: endpoints, t: strings)
+                            ToolSummary(group: group, active: activeGroup, short: short, endpoints: endpoints, t: strings)
                         }
                     }
                     RequestsView(model: pending, inChat: true)
@@ -512,7 +599,7 @@ struct ExecutorChat: View {
                 older = ""
                 guard history.next == cursor else { return }
                 switch result {
-                case .failure(let failure): olderError = failure.text
+                case .failure(let failure): olderError = chatFailure(failure)
                 case .success(let page):
                     olderError = ""
                     let anchor = history.groups.first?.id
@@ -550,16 +637,20 @@ struct ExecutorChat: View {
     }
 
     private var status: String {
+        if pending.resumingChat || pending.resumingTerminal { return strings["dock_resuming"] }
+        if disconnected { return strings["chat_offline"] }
         if waiting { return strings["dock_state_waiting"] }
         if stopping { return strings["chat_stopping"] }
         if changing || controls?.changing == true { return strings["chat_switching"] }
         if session?.isResumable == true { return strings["dock_state_stopped"] }
         if busy {
             guard sentAt == nil || controls?.working == true, let last = history.groups.last else { return strings["chat_wait"] }
-            if last.first.role == "assistant" { return strings["chat_replying"] }
+            if last.first.role == "thinking" && last.first.streaming == true { return strings["chat_thinking_live"] }
+            if last.first.role == "assistant" && last.first.streaming == true { return strings["chat_replying"] }
             if let tool = last.current { return tool.label(strings) }
             return strings["chat_wait"]
         }
+        if state == .failed || history.entries.last?.role == "error" { return strings["chat_failed"] }
         if controls != nil || state == .idle { return strings["chat_ready"] }
         return strings[state.wordKey]
     }
@@ -569,11 +660,11 @@ struct ExecutorChat: View {
             if busy && !waiting || changing {
                 ProgressView().controlSize(.small)
             } else {
-                Circle().fill(waiting ? Design.attn : (session?.isResumable == true ? Design.textMuted : Design.ok))
+                Circle().fill(waiting || disconnected || state == .failed ? Design.attn : (session?.isResumable == true ? Design.textMuted : Design.ok))
                     .frame(width: 7, height: 7)
             }
             Text(status).lineLimit(2)
-            if busy, !waiting, let start = sentAt ?? controls?.started.map({ Date(timeIntervalSince1970: Double($0) / 1000) }) {
+            if active, let start = turnStart {
                 Text(start, style: .timer).monospacedDigit().fixedSize()
             }
         }.font(Design.ui(Design.fsSm, .medium)).foregroundStyle(Design.textMuted)
@@ -647,7 +738,7 @@ struct ExecutorChat: View {
                 Label(strings["chat_paused"], systemImage: "pause.circle")
                     .font(.callout).foregroundStyle(Design.attn)
             } else {
-                if !draft.pictures.isEmpty { thumbnails }
+                if !draft.pictures.isEmpty { thumbnails.disabled(pending.resumingChat) }
                 if !unifiedSuggestions.isEmpty { suggestionList }
                 else if !supported && draft.dismissed != draft.text {
                     Text(strings["chat_unavailable"]).font(.callout).foregroundStyle(Design.attn)
@@ -670,7 +761,9 @@ struct ExecutorChat: View {
                                   send(interrupt: false)
                               }
                           },
+                          interrupt: busy ? { if canInterrupt { send(interrupt: true) } } : nil,
                           paste: { draft.add($0, clipboard: true, strings: strings) })
+                    .disabled(pending.resumingChat || pending.resumingTerminal)
                     .onAppear { pending.chatDraft = draft }
                     .task {
                         await Task.yield()
@@ -699,7 +792,7 @@ struct ExecutorChat: View {
             HStack(spacing: 8) {
                 if controls?.images != false {
                     icon("paperclip", strings["chat_attach"]) { draft.pick(strings) }
-                        .disabled(waiting || posting || draft.pictures.count >= 4)
+                        .disabled(waiting || posting || pending.resumingTerminal || draft.pictures.count >= 4)
                 }
                 if let controls, !(controls.models ?? []).isEmpty {
                     Button {
@@ -756,23 +849,33 @@ struct ExecutorChat: View {
                     }
                 }
                 Spacer(minLength: 0)
-                if busy {
+                let actions = ChatComposerActions(busy: busy, hasDraft: hasDraftContent, canSteer: controls?.canSteer != false)
+                if actions.queue {
                     Button(strings["chat_queue_add"]) { send(interrupt: false, mode: "queue") }
                         .buttonStyle(CapsuleButtonStyle(height: 36))
                         .help(strings["chat_queue_hint"])
                         .disabled(!canEnqueue)
                 }
-                icon("stop.fill", strings["agy_interrupt"]) { send(interrupt: true) }
-                    .disabled(posting || stopping || session == nil || !busy)
-                icon("arrow.up", strings[busy ? "chat_send_now_hint" : "request_send"], primary: true) {
-                    send(interrupt: false, mode: busy ? "steer" : nil)
+                if actions.primary == .stop {
+                    icon("stop.fill", strings["agy_interrupt"], primary: true) { send(interrupt: true) }
+                        .disabled(!canInterrupt)
+                } else {
+                    icon("arrow.up", strings[busy ? "chat_send_now_hint" : "request_send"], primary: true) {
+                        send(interrupt: false, mode: busy ? "steer" : nil)
+                    }
+                    .disabled(!canSendImmediate)
                 }
-                .disabled(!canSendImmediate)
             }
             .font(Design.ui(13.5, .medium))
         }
         .padding(12)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Design.radiusXl))
+        .background(Design.surfaceRaised, in: RoundedRectangle(cornerRadius: Design.radiusXl))
+        .overlay {
+            RoundedRectangle(cornerRadius: Design.radiusXl)
+                .strokeBorder(draft.focused ? accent.strong : Design.textMuted.opacity(0.52),
+                              lineWidth: draft.focused ? 2 : 1)
+                .allowsHitTesting(false)
+        }
     }
 
     private func icon(_ name: String, _ label: String, primary: Bool = false, action: @escaping () -> Void) -> some View {
@@ -910,6 +1013,7 @@ struct ExecutorChat: View {
 
 private struct ChatRow: View {
     let entry: ChatEntry
+    let active: Bool
     let provider: String
     let strings: Strings
     let previews: [NSImage]?
@@ -923,7 +1027,7 @@ private struct ChatRow: View {
                 Text(verbatim: entry.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
             }.font(.callout).foregroundStyle(Design.textMuted)
         case "thinking":
-            ThinkingRow(entry: entry, strings: strings)
+            ThinkingRow(entry: entry, active: active, strings: strings)
         case "user":
             VStack(alignment: .leading, spacing: 5) {
                 if let previews {
@@ -957,7 +1061,9 @@ private struct ChatRow: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text(provider).font(Design.ui(Design.fsSm, .semibold))
-                    if entry.streaming == true {
+                    if entry.delivery == "interrupted" {
+                        Text(strings["chat_interrupted"]).font(Design.ui(Design.fsXs))
+                    } else if entry.streaming == true {
                         ProgressView().controlSize(.mini)
                     }
                     Spacer()
@@ -1004,22 +1110,21 @@ private struct ChatRow: View {
     }
 }
 
-/// Live auto-collapsing model reasoning block: stays open while actively
-/// streaming thoughts, then collapses to a compact clickable summary row once
-/// the answer or tool call begins.
+/// A provider-published summary follows the same turn as its tools.
 private struct ThinkingRow: View {
     let entry: ChatEntry
+    let active: Bool
     let strings: Strings
-    @State private var manualOpen: Bool?
+    @State private var disclosure = ChatDisclosure()
     @Environment(\.accent) private var accent
 
-    private var live: Bool { entry.streaming == true }
-    private var expanded: Bool { manualOpen ?? live }
+    private var live: Bool { active && entry.streaming == true }
+    private var expanded: Bool { disclosure.open(active: active) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
-                manualOpen = !expanded
+                disclosure.set(!expanded, active: active)
             } label: {
                 HStack(spacing: 7) {
                     if live {
@@ -1059,23 +1164,22 @@ private struct ThinkingRow: View {
                     }
             }
         }
-        .onChange(of: live) { wasLive, isLive in
-            // Auto-collapse once reasoning ends unless the user opened it after completion.
-            if wasLive && !isLive && manualOpen == nil {
-                manualOpen = false
-            }
-        }
     }
 }
 
 private struct ToolSummary: View {
     let group: ChatGroup
+    let active: Bool
+    @State private var disclosure = ChatDisclosure()
     let short: String
     let endpoints: PanelEndpoints
     let t: Strings
 
     var body: some View {
-        DisclosureGroup {
+        DisclosureGroup(isExpanded: Binding(
+            get: { disclosure.open(active: active) },
+            set: { disclosure.set($0, active: active) }
+        )) {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(group.tools) { entry in
                     ToolDetailCard(entry: entry, short: short, endpoints: endpoints, t: t)
@@ -1103,7 +1207,7 @@ private struct ToolDetailCard: View {
     let short: String
     let endpoints: PanelEndpoints
     let t: Strings
-    @State private var showDiff = false
+    @State private var expanded = false
     @State private var fullOutput: String?
     @State private var loadingOutput = false
 
@@ -1111,66 +1215,79 @@ private struct ToolDetailCard: View {
         let tool = ChatTool(entry.text, detail: entry.tool)
         let detail = entry.tool
         VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: tool.failed ? "exclamationmark.circle.fill" : "chevron.right")
-                    .foregroundStyle(tool.failed ? Design.danger : Design.textMuted)
-                Text(detail?.name ?? t["chat_\(tool.action)"]).fontWeight(.semibold)
-                if let target = detail?.target, !target.isEmpty {
-                    Text(target).font(Design.mono(Design.fs2xs)).foregroundStyle(Design.text).lineLimit(1).truncationMode(.middle)
+            if let detail, detail.expandable {
+                Button { expanded.toggle() } label: {
+                    header(tool, detail)
                 }
-                if let add = detail?.additions, let del = detail?.deletions, (add > 0 || del > 0) {
-                    Text("+\(add)").foregroundStyle(Design.ok).monospacedDigit()
-                    Text("-\(del)").foregroundStyle(Design.danger).monospacedDigit()
+                .buttonStyle(.plain)
+                .accessibilityValue(Text(expanded ? t["chat_collapse"] : t["chat_expand"]))
+                if expanded {
+                    details(detail)
+                        .task(id: detail) { await loadOutput(detail) }
+                        .onDisappear { fullOutput = nil }
                 }
-                if let dur = detail?.durationMs, dur > 0 {
-                    Text("\(dur)ms").font(Design.mono(Design.fs2xs)).foregroundStyle(Design.textFaint)
-                }
-                Spacer(minLength: 4)
-                if let diff = detail?.diff, !diff.isEmpty {
-                    Button(t["chat_tool_diff"]) { showDiff.toggle() }.buttonStyle(ChipButtonStyle())
-                }
-                if detail?.hasFullOutput == true {
-                    Button(t["chat_tool_output"]) { loadOutput() }
-                        .buttonStyle(ChipButtonStyle())
-                        .disabled(loadingOutput)
-                }
-            }
-            if let errTail = detail?.errorTail, !errTail.isEmpty {
-                Text(verbatim: errTail)
-                    .font(Design.mono(Design.fs2xs))
-                    .foregroundStyle(Design.danger)
-                    .textSelection(.enabled)
-                    .padding(6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Design.neutralSoft, in: RoundedRectangle(cornerRadius: 6))
-            }
-            if showDiff, let diff = detail?.diff, !diff.isEmpty {
-                ScrollView(.horizontal) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        ForEach(Array(diff.components(separatedBy: "\n").enumerated()), id: \.offset) { _, line in
-                            Text(verbatim: line)
-                                .font(Design.mono(Design.fs2xs))
-                                .foregroundStyle(diffColor(line))
-                        }
-                    }
-                    .padding(6)
-                }
-                .frame(maxHeight: 220)
-                .background(Design.surface, in: RoundedRectangle(cornerRadius: 6))
-            }
-            if let fullOutput {
-                ScrollView {
-                    Text(verbatim: fullOutput)
-                        .font(Design.mono(Design.fs2xs))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(6)
-                }
-                .frame(maxHeight: 220)
-                .background(Design.surface, in: RoundedRectangle(cornerRadius: 6))
+            } else {
+                header(tool, detail)
             }
         }
         .padding(.vertical, 3)
+    }
+
+    private func header(_ tool: ChatTool, _ detail: ChatToolDetail?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if detail?.expandable == true {
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .foregroundStyle(Design.textMuted)
+            }
+            if tool.failed {
+                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Design.danger)
+            }
+            Text(detail?.name ?? t["chat_\(tool.action)"]).fontWeight(.semibold).lineLimit(expanded ? nil : 1)
+            if !expanded, let target = detail?.displayTarget {
+                Text(verbatim: target).font(Design.mono(Design.fs2xs)).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer(minLength: 4)
+            if let add = detail?.additions, let del = detail?.deletions, add > 0 || del > 0 {
+                Text("+\(add)").foregroundStyle(Design.ok).monospacedDigit()
+                Text("-\(del)").foregroundStyle(Design.danger).monospacedDigit()
+            }
+            if let dur = detail?.durationMs, dur > 0 {
+                Text("\(dur)ms").font(Design.mono(Design.fs2xs)).foregroundStyle(Design.textFaint)
+            }
+            Text(t["chat_\(tool.status)"]).font(Design.ui(Design.fsXs)).foregroundStyle(Design.textMuted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    private func details(_ detail: ChatToolDetail) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if let target = detail.displayTarget { Text(verbatim: target) }
+            if let tail = detail.errorTail, !tail.isEmpty {
+                Text(verbatim: tail).foregroundStyle(Design.danger)
+            }
+            if let diff = detail.diff, !diff.isEmpty {
+                ScrollView([.horizontal, .vertical]) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(diff.components(separatedBy: "\n").enumerated()), id: \.offset) { _, line in
+                            Text(verbatim: line).foregroundStyle(diffColor(line))
+                        }
+                    }
+                }.frame(maxHeight: 220)
+            }
+            if loadingOutput {
+                ProgressView().controlSize(.small)
+            } else if let fullOutput {
+                ScrollView {
+                    Text(verbatim: fullOutput).frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(maxHeight: 220)
+            }
+        }
+        .font(Design.mono(Design.fs2xs))
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8)
+        .background(Design.surface, in: RoundedRectangle(cornerRadius: 6))
     }
 
     private func diffColor(_ line: String) -> Color {
@@ -1180,19 +1297,19 @@ private struct ToolDetailCard: View {
         return Design.textMuted
     }
 
-    private func loadOutput() {
-        if fullOutput != nil {
-            fullOutput = nil
-            return
-        }
-        loadingOutput = true
+    private func loadOutput(_ detail: ChatToolDetail) async {
+        fullOutput = nil
+        loadingOutput = detail.hasFullOutput == true
+        guard loadingOutput else { return }
+        struct Resp: Decodable, Sendable { let output: String? }
         let url = endpoints.toolOutput(id: short, itemID: entry.id)
-        Task {
-            struct Resp: Decodable, Sendable { let output: String? }
-            if case .success(let r) = await SessionSheetModel.get(url) as Result<Resp, Refusal> {
-                fullOutput = r.output ?? ""
-            }
-            loadingOutput = false
+        let response: Result<Resp, Refusal> = await SessionSheetModel.get(url)
+        guard !Task.isCancelled else { return }
+        loadingOutput = false
+        if case .success(let result) = response, let text = result.output, !text.isEmpty {
+            fullOutput = text
+        } else {
+            fullOutput = t["chat_output_unavailable"]
         }
     }
 }

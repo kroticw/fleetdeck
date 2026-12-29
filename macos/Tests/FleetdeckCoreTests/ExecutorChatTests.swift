@@ -217,3 +217,178 @@ import Testing
     #expect(snapshot.junieChatLabel(short: "junie:unknown") == "Junie")
     #expect(snapshot.junieLabel(helper: false) == "Junie Lite")
 }
+
+@Test func codexHistoryWarningRetainsComposerAndCursor() throws {
+    let data = Data(#"{"kind":"live","controls":{"historyWarning":"local","images":true},"entries":[{"id":"two","role":"assistant","text":"reply"}]}"#.utf8)
+    let event = try JSONDecoder().decode(ChatStreamEvent.self, from: data)
+    #expect(event.controls?.historyWarning == "local")
+    #expect(event.controls?.images == true)
+    var history = ChatHistory()
+    history.refresh(ChatPage(entries: [ChatEntry(id: "one", role: "user", text: "hi")], next: "old"))
+    for row in event.entries ?? [] { history.upsert(row) }
+    #expect(history.entries.map(\.id) == ["one", "two"])
+    #expect(history.next == "old")
+}
+
+@Test func confirmedSendRemovesOnlyItsTemporaryRowWhenLocalHistoryHasDifferentIDs() {
+    var history = ChatHistory()
+    history.insertOptimistic(ChatEntry(id: "chat:one", role: "user", text: "hi", delivery: "sending"))
+    history.insertOptimistic(ChatEntry(id: "chat:two", role: "user", text: "hi", delivery: "sending"))
+    let page = ChatPage(entries: [ChatEntry(id: "row-0", role: "user", text: "hi"),
+                                  ChatEntry(id: "row-1", role: "assistant", text: "hello")])
+    history.refresh(page)
+    #expect(history.entries.count == 4)
+    history.refresh(page, acknowledging: "chat:one")
+    #expect(history.entries.map(\.id) == ["row-0", "row-1", "chat:two"])
+}
+
+@Test func acceptedChatSurvivesLagAndRepeatedText() {
+    var h = ChatHistory()
+    let old = ChatEntry(id: "old", role: "user", text: "hello")
+    h.refresh(ChatPage(entries: [old]))
+    h.insertOptimistic(ChatEntry(id: "chat:fresh", role: "user", text: "hello", delivery: "sending"))
+    h.refresh(ChatPage(entries: [old]), acknowledging: "chat:fresh")
+    #expect(h.entries.map(\.id) == ["old", "chat:fresh"])
+    #expect(h.entries.last?.delivery == "accepted")
+    h.refresh(ChatPage(entries: []))
+    #expect(h.entries.last?.id == "chat:fresh")
+    let echo = ChatEntry(id: "chat:fresh", role: "user", text: "hello")
+    h.refresh(ChatPage(entries: [old, echo]))
+    #expect(h.entries == [old, echo])
+}
+
+@Test func liveRowsOutlastLaggingPageUntilFinalEcho() {
+    var h = ChatHistory()
+    let user = ChatEntry(id: "u", role: "user", text: "run")
+    h.refresh(ChatPage(entries: [user]))
+    h.upsert(ChatEntry(id: "tool", role: "tool", text: "execute completed"))
+    h.applyDelta(itemID: "a", delta: "Привет")
+    h.refresh(ChatPage(entries: [user, ChatEntry(id: "a", role: "assistant", text: "При")]))
+    #expect(h.entries.map(\.id) == ["u", "tool", "a"])
+    #expect(h.entries.last?.text == "Привет")
+    h.refresh(ChatPage(entries: [user, ChatEntry(id: "a", role: "assistant", text: "Привет!")]))
+    #expect(h.entries.last?.text == "Привет!")
+    #expect(h.groups.last?.first.text == "Привет!")
+}
+
+@Test func replayDoesNotAppendTextTwiceOrSkipGaps() throws {
+    var cursor = ChatCursor()
+    func frame(_ seq: Int, _ kind: String) throws -> ChatStreamEvent {
+        try JSONDecoder().decode(ChatStreamEvent.self, from: Data(#"{"kind":"\#(kind)","seq":\#(seq)}"#.utf8))
+    }
+    #expect(try cursor.receive(frame(4, "snapshot")) == .apply)
+    #expect(try cursor.receive(frame(5, "live")) == .apply)
+    #expect(try cursor.receive(frame(5, "live")) == .ignore)
+    #expect(try cursor.receive(frame(7, "live")) == .reload)
+    #expect(cursor.last == 0)
+    var history = ChatHistory()
+    history.applyDelta(itemID: "a", delta: "Привет")
+    let overlap = history.applyDelta(itemID: "a", delta: "Привет!", offset: 0)
+    let duplicate = history.applyDelta(itemID: "a", delta: "Привет", offset: 0)
+    let gap = history.applyDelta(itemID: "a", delta: "gap", offset: 100)
+    #expect(overlap && duplicate && !gap)
+    #expect(history.entries.first?.text == "Привет!")
+}
+
+@Test func failedExecutorTurnDoesNotDisplayWaitingForAnAnswer() throws {
+    let snapshot = try Snapshot.decode(Data(#"{"sessions":[{"short":"cc11ee22","state":"error","lifecycle":"live"}]}"#.utf8))
+    let state = SessionHead.of(snapshot, short: "cc11ee22").state
+    #expect(state.wordKey == "chat_failed")
+    let blocked = try Snapshot.decode(Data(#"{"sessions":[{"short":"cc11ee22","state":"blocked","waiting":"no","lifecycle":"live"}]}"#.utf8))
+    #expect(SessionHead.of(blocked, short: "cc11ee22").state.wordKey == "chat_failed")
+}
+
+@Test func lateLocalEchoKeepsTwoDistinctSubmissionsAndTheirOrder() {
+    var history = ChatHistory()
+    let earlier = ChatEntry(id: "row-codex-1", role: "user", text: "hi")
+    history.refresh(ChatPage(entries: [earlier]))
+    for id in ["chat:a", "chat:b"] {
+        history.insertOptimistic(ChatEntry(id: id, role: "user", text: "hi", delivery: "sending"))
+        history.refresh(ChatPage(entries: [earlier]), acknowledging: id)
+    }
+    #expect(history.entries.map(\.id) == ["row-codex-1", "chat:a", "chat:b"])
+    let echo = ChatEntry(id: "row-codex-100", role: "user", text: "hi")
+    history.refresh(ChatPage(entries: [earlier, echo]))
+    history.refresh(ChatPage(entries: [earlier, echo]))
+    #expect(history.entries.map(\.id) == ["row-codex-1", "row-codex-100", "chat:b"])
+}
+
+@Test func staleSnapshotKeepsAlreadyEchoedUserAndFinalReply() {
+    var h = ChatHistory()
+    h.insertOptimistic(ChatEntry(id: "chat:1", role: "user", text: "hi", delivery: "sending"))
+    h.upsert(ChatEntry(id: "chat:1", role: "user", text: "hi"))
+    h.upsert(ChatEntry(id: "a", role: "assistant", text: "answer"))
+    h.refresh(ChatPage(entries: []), acknowledging: "chat:1")
+    #expect(h.entries.map(\.id) == ["chat:1", "a"])
+}
+
+@Test func onlyTheCurrentTurnExpandsIncludingCompletedTools() {
+    var history = ChatHistory()
+    history.refresh(ChatPage(entries: [
+        ChatEntry(id:"u1", role:"user", text:"one"),
+        ChatEntry(id:"t1", role:"tool", text:"read completed"),
+        ChatEntry(id:"a1", role:"assistant", text:"ready"),
+        ChatEntry(id:"u2", role:"user", text:"two"),
+        ChatEntry(id:"s2", role:"thinking", text:"Checking the file"),
+        ChatEntry(id:"t2", role:"tool", text:"read completed")
+    ]))
+    history.applyDelta(itemID: "a2", delta: "first")
+    #expect(history.groups.filter { history.isActive($0, working: true) }.map(\.id) == ["s2","t2"])
+    #expect(history.groups.allSatisfy { !history.isActive($0, working: false) })
+    history.insertOptimistic(ChatEntry(id: "u3", role:"user", text:"three", delivery:"sending"))
+    #expect(history.groups.allSatisfy { !history.isActive($0, working: true) })
+}
+
+@Test func activityDisclosureClosesAtFinishAndAllowsManualReopening() {
+    var disclosure = ChatDisclosure()
+    #expect(disclosure.open(active: true))
+    disclosure.set(false, active: true)
+    #expect(!disclosure.open(active: true))
+    disclosure.set(true, active: true)
+    #expect(!disclosure.open(active: false))
+    disclosure.set(true, active: false)
+    #expect(disclosure.open(active: false))
+}
+
+@Test func receivedTextIsVisibleWithoutSyntheticTyping() {
+    var history = ChatHistory()
+    history.applyDelta(itemID:"reply", delta:"привет")
+    #expect(history.groups.last?.first.text == "привет")
+    history.applyDelta(itemID:"reply", delta:" 👋")
+    #expect(history.groups.last?.first.text == "привет 👋")
+    history.upsert(ChatEntry(id:"reply", role:"assistant", text:"привет 👋 весь ответ"))
+    #expect(history.groups.last?.first.text == "привет 👋 весь ответ")
+}
+
+@Test func interruptedSnapshotSettlesTheLiveBubble() {
+    var history = ChatHistory()
+    history.applyDelta(itemID: "a", delta: "Незаконченный ответ")
+    history.refresh(ChatPage(entries: [ChatEntry(id: "a", role: "assistant", text: "Незаконченный", delivery: "interrupted")]))
+    #expect(history.entries.count == 1)
+    #expect(history.entries.first?.delivery == "interrupted")
+    #expect(history.entries.first?.streaming != true)
+    #expect(history.entries.first?.text == "Незаконченный ответ")
+}
+
+@Test func composerShowsExactlyOnePrimaryActionAndOnlyQueuesDrafts() {
+    let idle = ChatComposerActions(busy: false, hasDraft: false, canSteer: true)
+    #expect(idle.primary == .send && !idle.queue)
+    let waiting = ChatComposerActions(busy: true, hasDraft: false, canSteer: true)
+    #expect(waiting.primary == .stop && !waiting.queue)
+    let typing = ChatComposerActions(busy: true, hasDraft: true, canSteer: true)
+    #expect(typing.primary == .steer && typing.queue)
+    let queueOnly = ChatComposerActions(busy: true, hasDraft: true, canSteer: false)
+    #expect(queueOnly.primary == .stop && queueOnly.queue)
+    #expect(ChatComposerActions(busy: false, hasDraft: true, canSteer: true).primary == .send)
+}
+
+@Test func toolRowsOfferOnlyRealDetailsAndNeverRepeatTheName() {
+    let empty = ChatToolDetail(category: "tool", name: "notes/list", target: "notes/list", status: "completed")
+    #expect(!empty.expandable && empty.displayTarget == nil)
+    let command = ChatToolDetail(category: "execute", name: "Command", target: "echo hello", status: "completed")
+    #expect(command.expandable && command.displayTarget == "echo hello")
+    #expect(ChatToolDetail(category: "tool", status: "completed", hasFullOutput: true).expandable)
+    #expect(ChatToolDetail(category: "edit", status: "completed", diff: "+new").expandable)
+    #expect(ChatToolDetail(category: "tool", status: "failed", errorTail: "failed").expandable)
+    #expect(!ChatToolDetail(category: "tool", status: "pending", diff: "", errorTail: "").expandable)
+}

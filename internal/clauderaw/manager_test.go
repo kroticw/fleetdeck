@@ -146,3 +146,16 @@ for line in sys.stdin:
 		t.Fatalf("expected structured tool diff and final assistant message, got %+v", page.Entries)
 	}
 }
+
+func TestRejectedTurnClearsBusyAndShowsOneError(t *testing.T) {
+	const message = "Not logged in"
+	h := &host{streamIdx: 1, working: true, controls: executor.ChatControls{Working: true}, entries: []executor.Entry{
+		{ID: "user", Role: "user", Text: "message"}, {ID: "provider-error", Role: "assistant", Text: message, Streaming: true},
+	}}
+	if !h.handleLine([]byte(`{"type":"result","is_error":true,"result":"Not logged in"}`)) {
+		t.Fatal("result was ignored")
+	}
+	if h.working || h.controls.Working || len(h.entries) != 2 || h.entries[1].Role != "error" || h.entries[1].Streaming || h.entries[1].ID != "provider-error" {
+		t.Fatal("expected a single settled error")
+	}
+}

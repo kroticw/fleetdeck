@@ -62,13 +62,27 @@ Antigravity starts the first assignment in the selected interface. In the termin
 
 Open a live worker from Sessions, a card or its review. Chat shows the conversation. Expand the task brief to read the original assignment. Select a reply to copy part of it, or use the copy button for the whole reply. Scroll up to pause following new text. The down arrow returns to the latest message. For a long Codex session, choose **Load earlier messages** at the top of the chat to read older turns.
 
+Chat, cards and documents support italic and strikethrough text, block quotes, nested lists and basic syntax highlighting in fenced code. Switching to Terminal keeps the chat stream open. Text appears as the executor delivers it. Older Codex processes may only supply completed replies and reject images until the main application is updated and the session resumes on the new version.
+
+When Codex reports an interrupted or failed turn, Fleetdeck saves the unfinished assistant message locally alongside the session state. It appears as **Interrupted** after reopening the conversation. Only text already received can be recovered. The saved fragment excludes attachments, tool output and reasoning. It is never sent as another prompt.
+
 In Junie chats, the reply label shows the session’s current model, including on earlier replies. If the session has no model information, it says **Junie**.
 
 In native chat, select an option or enter a supported free-form answer, then press **Reply**. Permissions have separate decisions. When Junie asks whether to trust a project, check the folder and choose **Do not trust** or **Trust for this session**. Fleetdeck sends no decision until you choose. For operations requiring a terminal, including Claude Code approvals, choose Terminal before starting the session. A failed or interrupted request is never retried automatically.
 
-Press Enter to send or Shift+Enter for a new line. During a reply, Enter and the up-arrow button send immediately. Codex and Claude receive a follow-up during the current turn. Junie and Antigravity cancel that turn before submitting the new request. Use Option+Enter or **Queue** to wait until the reply finishes. In Antigravity, type `/` to filter the commands the current session advertises. Use the arrow keys and Enter to choose one, add arguments if needed, then press Enter to run it. Escape dismisses the menu. Selecting a model affects only this conversation. The label changes after Antigravity confirms the selection.
+Select a tool row with a disclosure arrow to inspect its details. When available, the session supplies filtered arguments and results on demand. Fleetdeck keeps these details in memory, so they may become unavailable after a restart. Local command results such as `/mcp` and `/status` stay at their original position in the conversation until cleared or the panel exits.
+
+Press Enter to send or Shift+Enter for a new line. During a reply, an empty composer shows **Stop**. With a draft, **Queue** appears and the arrow returns if the executor supports immediate follow-ups. Press Esc in the composer to dismiss suggestions first or interrupt a reply without losing the draft. Enter and the arrow send immediately when supported. Codex and Claude receive a follow-up during the current turn. Junie and Antigravity cancel that turn before submitting the new request. Use Option+Enter or **Queue** to wait until the reply finishes. In Antigravity, type `/` to filter the commands the current session advertises. Use the arrow keys and Enter to choose one, add arguments if needed, then press Enter to run it. Escape dismisses the menu. Selecting a model affects only this conversation. The label changes after Antigravity confirms the selection.
 
 When the session supports images, use the paperclip or paste with ⌘V. You can send an image alone or with text. Attach up to four PNG or JPEG files, 6 MiB total and 16 megapixels per image. Clipboard TIFF images are converted to PNG. Remove an image with its × button. Fleetdeck keeps small previews in memory while the chat is open. Its journal stores only the image count. The agent receives the image. Check the conversation before retrying an uncertain delivery.
+
+To continue a stopped session, type a message and press Enter or the send arrow. Fleetdeck resumes the same conversation before delivering the message. Typing alone leaves the session stopped. If startup fails, the draft and attachments stay in the composer. To open a terminal without sending a message, click **Resume** in the card chat header. These actions require a resumable session.
+
+The input border highlights the focused chat. During a turn, the status line shows the current action and elapsed time. Tool groups and available summaries for that turn open automatically and collapse when it finishes. Click a group to inspect it again. Text appears as the executor supplies it. A complete reply sent in one update appears all at once.
+
+Chat keeps an accepted message visible while the history catches up. Reconnecting replays recent updates without sending your message again. Expand a group of actions to inspect commands, file changes and results when available. Older Codex processes use a separate read-only connection for history. If a turn exceeds the size limit, the local journal can still show messages and action summaries.
+
+After an update, the main window restarts older managed Codex runtimes when they are idle and have no pending questions or approvals. The conversation and card link stay intact. Stopped sessions use the new version on resume. While waiting for an upgrade, use plain text.
 
 ## Appointing the orchestrator
 

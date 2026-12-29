@@ -162,6 +162,13 @@ final class ChatDraft {
         } else { index = 0 }
     }
 
+    func escape(_ event: NSEvent, interrupt: (() -> Void)?) -> Bool {
+        if dismissMenu() { return true }
+        guard let interrupt, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return false }
+        if !event.isARepeat { interrupt() }
+        return true
+    }
+
     func dismissMenu() -> Bool {
         guard showModels || showEfforts || showPermissions || !unifiedSuggestions.isEmpty else { return false }
         dismissed = text
@@ -191,6 +198,7 @@ final class ChatDraft {
     var showPermissions = false
     var error = ""
     var height: CGFloat = 32
+    var focused = false
     var focus = 0
 
     func choose(_ command: ChatCommand) {
@@ -259,6 +267,20 @@ final class ChatDraft {
 }
 
 final class ChatTextView: NSTextView {
+    var focusChanged: ((Bool) -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        focusChanged?(true)
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        focusChanged?(false)
+        return true
+    }
+
     var keyAction: ((NSEvent) -> Bool)?
     var pasteImages: (([Data]) -> Void)?
     var pasteSource: () -> NSPasteboard = { .general }
@@ -301,6 +323,7 @@ struct ChatInput: NSViewRepresentable {
     let blocked: Bool
     let send: () -> Void
     var enqueue: (() -> Void)? = nil
+    var interrupt: (() -> Void)? = nil
     let paste: (([Data]) -> Void)?
 
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
@@ -341,6 +364,9 @@ struct ChatInput: NSViewRepresentable {
         view.textColor = .labelColor
         view.font = .systemFont(ofSize: 15)
         view.delegate = context.coordinator
+        view.focusChanged = { [weak draft] focused in
+            DispatchQueue.main.async { [weak draft] in draft?.focused = focused }
+        }
         view.textContainerInset = NSSize(width: 0, height: 5)
         view.isVerticallyResizable = true
         view.isHorizontallyResizable = false
@@ -364,7 +390,7 @@ struct ChatInput: NSViewRepresentable {
                 if draft.index < 0 { draft.index = event.keyCode == 125 ? 0 : menu.count - 1 }
                 else { draft.index = (draft.index + (event.keyCode == 125 ? 1 : -1) + menu.count) % menu.count }
             case 53:
-                return draft.dismissMenu()
+                return draft.escape(event, interrupt: interrupt)
             case 48:
                 // Tab completes the highlighted suggestion without running it, like a console.
                 guard !menu.isEmpty, menu.indices.contains(draft.index), draft.unifiedSuggestions == menu else { return false }
@@ -403,6 +429,8 @@ struct ChatInput: NSViewRepresentable {
 
     static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
         guard let view = scroll.documentView as? ChatTextView else { return }
+        view.focusChanged?(false)
+        view.focusChanged = nil
         view.delegate = nil
         view.keyAction = nil
         view.pasteImages = nil
@@ -432,5 +460,14 @@ func probeChatEscape(_ host: NSView, _ model: RequestModel, _ route: (NSEvent) -
     guard !draft.suggestions.isEmpty, route(event), draft.suggestions.isEmpty, draft.text == "/us" else { return "command menu" }
     draft.showModels = true
     guard route(event), !draft.showModels, draft.text == "/us", !draft.dismissMenu() else { return "model menu" }
-    return "menus dismissed, draft retained"
+    let editor = ChatTextView(frame: .zero)
+    host.addSubview(editor)
+    defer { editor.removeFromSuperview() }
+    var stops = 0
+    editor.keyAction = { event in draft.escape(event) { stops += 1 } }
+    draft.text = "pending clarification"
+    draft.showEfforts = true
+    guard window.makeFirstResponder(editor), route(event), stops == 0, !draft.showEfforts,
+          route(event), stops == 1, draft.text == "pending clarification" else { return "escape routing failed" }
+    return "menus dismissed, turn interrupted, draft retained"
 }

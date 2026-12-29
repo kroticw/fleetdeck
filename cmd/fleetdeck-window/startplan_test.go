@@ -7,8 +7,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/kroticw/fleetdeck/internal/codexruntime"
 	appconfig "github.com/kroticw/fleetdeck/internal/config"
+	"github.com/kroticw/fleetdeck/internal/executor"
+	"github.com/kroticw/fleetdeck/internal/fleet"
 )
 
 // planStart is what the window works out before anything of it is made: the
@@ -161,5 +165,107 @@ func TestSharingSessionsIsExplicitAndOnlyForDevWindows(t *testing.T) {
 	}
 	if got := strings.Join(plan.keeper.Args, " "); got != "--owner-pid 1234 --port 7818 --config "+devConfigPath(home, 7818)+" --dev-share-sessions" {
 		t.Fatalf("unexpected panel args: %s", got)
+	}
+}
+
+func saveDevLead(t *testing.T, dev, id, board string) {
+	t.Helper()
+	store, err := codexruntime.OpenStore(filepath.Join(filepath.Dir(dev), "runtime"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	key := executor.Key("codex:" + id)
+	owner, err := store.Acquire(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = owner.Close() }()
+	if err := owner.Save(codexruntime.Record{
+		Version: codexruntime.ProtocolVersion, Key: key, Nonce: strings.Repeat("n", 32), PID: 1234, CreatedAt: time.Now(),
+		Board: board, CWD: board, Role: executor.Orchestrator, Lifecycle: "stopped", ThreadID: id,
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDevOrchestratorPinsAreLocalToTheFleetBoardAndPort(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "config.yaml")
+	const mainID = "12345678-1234-4123-8123-123456789abc"
+	const localID = "22345678-1234-4123-8123-123456789abc"
+	const otherID = "32345678-1234-4123-8123-123456789abc"
+	const anotherLocalID = "42345678-1234-4123-8123-123456789abc"
+	original := strings.Replace(operatorConfig, "session: 06a1f607", "session: codex:"+mainID, 1)
+	writeFile(t, path, original)
+	if err := appconfig.AddFleet(path, fleet.Fleet{Name: "second", BoardPath: "/work/second/board", Orchestrator: "codex:" + otherID}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev := devConfigPath(home, 7818)
+	in := startInput{dev: true, url: "http://127.0.0.1:7818/", home: home, operatorConfig: path, exe: devExe(t), pid: 1234}
+	check := func(first, second string) {
+		t.Helper()
+		if _, err := planStart(in); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := appconfig.Load(dev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.OrchestratorSession != first || len(cfg.Fleets) != 1 || cfg.Fleets[0].Orchestrator != second {
+			t.Fatalf("unexpected pins: %+v", cfg.FleetList())
+		}
+	}
+	// The main panel and another dev port both know the old key.
+	for _, base := range []string{home, filepath.Dir(devConfigPath(home, 7819))} {
+		writeFile(t, filepath.Join(base, "runtime", mainID+".json"), "{}")
+	}
+	check("", "")
+	cfg, err := appconfig.Load(dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.OrchestratorSession = "codex:" + localID
+	cfg.Fleets[0].Orchestrator = "codex:" + anotherLocalID
+	if err := appconfig.Save(dev, cfg); err != nil {
+		t.Fatal(err)
+	}
+	saveDevLead(t, dev, localID, cfg.BoardPath)
+	saveDevLead(t, dev, anotherLocalID, cfg.Fleets[0].BoardPath)
+	check("codex:"+localID, "codex:"+anotherLocalID)
+	after, err := os.ReadFile(path)
+	if err != nil || string(after) != string(before) {
+		t.Fatal("operator config was changed")
+	}
+	cfg.BoardPath = "/new/obsidian/board"
+	cfg.Fleets[0].Name = "renamed"
+	if err := appconfig.Save(dev, cfg); err != nil {
+		t.Fatal(err)
+	}
+	check("", "")
+	in.shareSessions = true
+	check("codex:"+mainID, "codex:"+otherID)
+}
+
+func TestDevKeepsARecordedPinAndTheSharedClaudePin(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "config.yaml")
+	writeFile(t, path, operatorConfig)
+	const id = "22345678-1234-4123-8123-123456789abc"
+	if err := appconfig.AddFleet(path, fleet.Fleet{Name: "second", BoardPath: "/work/second/board", Orchestrator: "codex:" + id}); err != nil {
+		t.Fatal(err)
+	}
+	dev := devConfigPath(home, 7818)
+	saveDevLead(t, dev, id, "/work/second/board")
+	if _, err := planStart(startInput{dev: true, url: "http://127.0.0.1:7818/", home: home, operatorConfig: path, exe: devExe(t), pid: 1234}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := appconfig.Load(dev)
+	if err != nil || cfg.OrchestratorSession != "06a1f607" || cfg.Fleets[0].Orchestrator != "codex:"+id {
+		t.Fatal("available pin was dropped", err)
 	}
 }
